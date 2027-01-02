@@ -384,11 +384,8 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
             stubs.push_str(&format!("    (void)a{i};\n"));
         }
         stubs.push_str(&format!(
-            "    fputs({:?}, stderr);\n    exit(1);\n",
-            format!(
-                "error: {}\n",
-                vyrn_frontend::trap::extern_unavailable(&name)
-            )
+            "    stop({:?});\n",
+            vyrn_frontend::trap::extern_unavailable(&name)
         ));
         if ret != "void" {
             stubs.push_str("    return 0;\n");
@@ -414,6 +411,10 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
         if w2c_header.contains("vyrn_turns(") {
             block.push_str("#define VYRN_TURNS 1\n");
         }
+    }
+    if !stubs.is_empty() || !calls.is_empty() {
+        // `stop` ends the program because of `why`, as a check that fails does.
+        block.push_str("#define VYRN_STOPS 1\nstatic void stop(const char* why);\n");
     }
     if !stubs.is_empty() {
         block.push_str("struct w2c_vyrn {\n    int unused;\n};\nstatic struct w2c_vyrn g_vyrn;\n");
@@ -458,8 +459,7 @@ fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
     }
     let _ = writeln!(
         c,
-        "    const char* e = {f}(enter_c(), s);\n    leave_c();\n    if (e) {{\n        \
-         fprintf(stderr, \"error: %s\\n\", e);\n        exit(1);\n    }}"
+        "    const char* e = {f}(enter_c(), s);\n    leave_c();\n    if (e) stop(e);"
     );
     let _ = match ret {
         "void" => Ok(()),

@@ -910,7 +910,7 @@ static void guarded_wake(int64_t id, u64 payload) {
 #endif
             *sp = top;
             trap = WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
-            if (!trap) w2c_prog_0x5F_vyrn_overflow(&g_inst);
+            if (!trap) w2c_prog_0x5F_vyrn_stop(&g_inst, 0);
         }
         g_guarded = 0;
         if (trap != EXITED) {
@@ -1388,6 +1388,26 @@ guest w2c_vyrn__par_hostTake(struct w2c_vyrn__par* w, uint32_t id, guest to) {
 }
 #endif
 
+#ifdef VYRN_STOPS
+static void stop(const char* why) {
+#ifdef VYRN_PAR
+    w2c_prog* i = t_worker ? &t_inst : &g_inst;
+#else
+    w2c_prog* i = &g_inst;
+#endif
+    /* The line as a String: `len` and `cap`, then the bytes. */
+    const u64 n = strlen(why) + 8;
+    const guest at = w2c_prog_0x5F_vyrn_malloc(i, n + 16);
+    char* p = (char*)i->w2c_memory.data + at;
+    memcpy(p, &n, 8);
+    memcpy(p + 8, &n, 8);
+    memcpy(p + 16, "error: ", 7);
+    memcpy(p + 23, why, n - 8);
+    p[15 + n] = '\n';
+    w2c_prog_0x5F_vyrn_stop(i, at);
+}
+#endif
+
 #ifdef _WIN32
 /* `s` as UTF-8, which every string of the module is. */
 static char* utf8(const WCHAR* s) {
@@ -1469,12 +1489,12 @@ int main(int argc, char** argv) {
         /* `_start` ends in `proc_exit`; a plain return is exit 0 too. */
         return 0;
     }
-    /* A stack overflow goes back to the module, whose overflow export flushes
+    /* A stack overflow goes back to the module, whose stop export flushes
        stdout and traps with Vyrn's sentence, then exits. */
     if (overflowed(trap)) {
         *sp = top;
         trap = (wasm_rt_trap_t)WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
-        if (trap == WASM_RT_TRAP_NONE) w2c_prog_0x5F_vyrn_overflow(&g_inst);
+        if (trap == WASM_RT_TRAP_NONE) w2c_prog_0x5F_vyrn_stop(&g_inst, 0);
     }
     /* A trap the program did not spell: a wasm `unreachable`, an out-of-bounds
        access. Not program output, so the wording is this host's, in the shape

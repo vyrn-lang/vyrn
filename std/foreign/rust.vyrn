@@ -349,7 +349,7 @@ fn written(c: ForeignCall) -> String {
     }
     return """
         //@ \{c.file}:\{c.line}
-        #[unsafe(no_mangle)] pub unsafe extern "C" fn \{c.entry}(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { crate::vyrn::guard(\{quoted(named(c.callee))}, || unsafe { let call = crate::vyrn::Call;
+        #[unsafe(no_mangle)] pub unsafe extern "C" fn \{c.entry}(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { crate::vyrn::guard(\{quoted(named(c.callee))}, \{quoted("\{c.file}:\{c.line}")}, || unsafe { let call = crate::vyrn::Call;
         \{b.before}\{answered(c, call, slot)}
         }) }
 

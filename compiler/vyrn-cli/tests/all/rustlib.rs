@@ -42,9 +42,8 @@ fn clang() -> Option<()> {
     require_tools("clang", "CLANG", found).map(drop)
 }
 
-/// What the command `args` says of `program`, a program over the crate `kinds` in a directory of
-/// its own: whether it succeeded, stdout and stderr.
-fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String, String) {
+/// `program`, a program over the crate `kinds`, in a directory of its own.
+fn placed(tag: &str, program: &str) -> Scratch {
     let dir = scratch(tag);
     let from = project().to_string_lossy().replace('\\', "/");
     let manifest = std::fs::read_to_string(project().join("vyrn.json")).expect("read vyrn.json");
@@ -52,6 +51,12 @@ fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String, String) {
     let manifest = (manifest.replace("@./", &format!("@{from}/"))).replace("\"rust/extra.rs\"", "");
     std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
     std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
+    dir
+}
+
+/// What the command `args` says of [`placed`]'s program: whether it succeeded, stdout and stderr.
+fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String, String) {
+    let dir = placed(tag, program);
     let out = (vyrn().args(args).arg("main.vyrn"))
         .current_dir(&dir)
         .output()
@@ -71,16 +76,18 @@ fn a_run_calls_the_crate() {
     assert_eq!(norm(&out.stdout), PRINTS);
 }
 
+/// Rust says nothing of its own, and what the program printed before is there.
 #[test]
 fn a_panic_of_rust_ends_the_program() {
     let Some(()) = clang() else { return };
-    let program = "extern \"kinds\" fn boom(text: String)\n\
-                   fn main() -> Int64 {\n    boom(\"way\")\n    return 0\n}\n";
-    let (ok, _, err) = said("rustlib-panic", program, &["run"]);
-    assert!(
-        !ok && err.contains("error: the Rust function boom panicked: no way"),
-        "{err}"
-    );
+    let program = "import { print } from \"std/io\"\n\
+                   extern \"kinds\" fn boom(text: String)\n\
+                   fn main() -> Int64 {\n    print(\"before\")\n    boom(\"way\")\n    return 0\n}\n";
+    let says = "error: the Rust function boom panicked at kinds/src/lib.rs:";
+    for said in ends(&placed("rustlib-panic", program), says) {
+        assert!(said.ends_with(": no way (main.vyrn:2)\n"), "{said}");
+        assert_eq!(said.lines().count(), 1, "{said}");
+    }
 }
 
 /// Each declaration that disagrees with the crate is refused at its line.

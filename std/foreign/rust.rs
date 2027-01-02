@@ -6,7 +6,9 @@
 #![allow(dead_code)]
 
 use std::ffi::{CString, c_char, c_void};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind, set_hook, take_hook};
+use std::sync::{Mutex, OnceLock};
+use std::thread::{self, ThreadId};
 
 /// A number of Vyrn as the crate takes it, and the other way. `usize` and `isize` are 64-bit
 /// numbers in Vyrn.
@@ -51,23 +53,61 @@ impl Fits<bool> for () {
     }
 }
 
-/// Runs `call`. A panic of it ends the program with this message, and not the process.
+/// The thread that calls the crate, and where its last panic started.
+static CALLER: OnceLock<ThreadId> = OnceLock::new();
+static PLACE: Mutex<String> = Mutex::new(String::new());
+
+/// Runs `call` of the function `name`, declared at `line` of the program. A panic of it ends the
+/// program with this message, and not the process.
 #[inline(always)]
-pub fn guard(name: &str, call: impl FnOnce()) -> *const c_char {
+pub fn guard(name: &str, line: &str, call: impl FnOnce()) -> *const c_char {
+    if CALLER.get().is_none() {
+        listen();
+    }
     match catch_unwind(AssertUnwindSafe(call)) {
         Ok(()) => std::ptr::null(),
-        Err(why) => ended(name, why),
+        Err(why) => ended(name, line, why),
     }
 }
 
+/// Keeps quiet about a panic of this thread, which [`ended`] tells. One of a thread that the crate
+/// started is told as before.
 #[cold]
-fn ended(name: &str, why: Box<dyn std::any::Any + Send>) -> *const c_char {
+fn listen() {
+    let caller = thread::current().id();
+    if CALLER.set(caller).is_err() {
+        return;
+    }
+    let before = take_hook();
+    set_hook(Box::new(move |why| {
+        if thread::current().id() != caller {
+            return before(why);
+        }
+        let at = why.location().map(|l| format!(" at {}:{}", short(l.file()), l.line()));
+        if let Ok(mut place) = PLACE.lock() {
+            *place = at.unwrap_or_default();
+        }
+    }));
+}
+
+/// The path of a crate's file from the crate's own folder on, which names its version.
+fn short(file: &str) -> &str {
+    let Some(at) = file.rfind("/src/").or_else(|| file.rfind("\\src\\")) else {
+        return file;
+    };
+    let start = file[..at].rfind(['/', '\\']).map_or(0, |k| k + 1);
+    &file[start..]
+}
+
+#[cold]
+fn ended(name: &str, line: &str, why: Box<dyn std::any::Any + Send>) -> *const c_char {
     let why = match (why.downcast_ref::<&str>(), why.downcast_ref::<String>()) {
         (Some(s), _) => s,
         (_, Some(s)) => s.as_str(),
         _ => "it gives no reason",
     };
-    let text = format!("the Rust function {name} panicked: {why}").replace('\0', " ");
+    let place = PLACE.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default();
+    let text = format!("the Rust function {name} panicked{place}: {why} ({line})").replace('\0', " ");
     // The program ends with it.
     CString::new(text).unwrap_or_default().into_raw()
 }

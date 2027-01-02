@@ -467,7 +467,7 @@ fn settle_waits(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime:
         let mut out = [Val::I32(0)];
         if !store.data().x.waits.net.sockets.listening() {
             from_host(store, inst);
-            enter(store, wake, &args, &mut out)?;
+            enter(&mut *store, wake, &args, &mut out)?;
         } else if let Err((e, task)) = guarded(store, inst, entry, wake, &args, &mut out) {
             if task < 0 {
                 return Err(e);
@@ -514,11 +514,16 @@ impl Entry {
 
 /// Calls `f`. A module a debugger may stop runs on a stack of its own, which it is stopped
 /// on, so its call is a future; nothing but the module is waited for.
-fn enter(store: &mut Store<Host>, f: Func, args: &[Val], out: &mut [Val]) -> wasmtime::Result<()> {
-    if !store.data().x.debugged {
-        return f.call(&mut *store, args, out);
+fn enter(
+    mut store: impl wasmtime::AsContextMut<Data = Host>,
+    f: Func,
+    args: &[Val],
+    out: &mut [Val],
+) -> wasmtime::Result<()> {
+    if !store.as_context().data().x.debugged {
+        return f.call(&mut store, args, out);
     }
-    let mut ran = std::pin::pin!(f.call_async(&mut *store, args, out));
+    let mut ran = std::pin::pin!(f.call_async(&mut store, args, out));
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     loop {
         if let std::task::Poll::Ready(r) = ran.as_mut().poll(&mut cx) {
@@ -549,7 +554,7 @@ fn guarded(
     });
     let top = stack_top(store, inst);
     from_host(store, inst);
-    let ran = enter(store, f, args, out);
+    let ran = enter(&mut *store, f, args, out);
     let ran = ran.map_err(|e| settle(e, store, inst, top));
     ran.map_err(|e| {
         if let Some((sp, top, at, mem, nesting)) = saved {
@@ -558,10 +563,33 @@ fn guarded(
         }
         let mut host = [Val::I64(0)];
         if let Some(trapped) = inst.get_func(&mut *store, TRAPPED) {
-            let _ = enter(store, trapped, &[], &mut host);
+            let _ = enter(&mut *store, trapped, &[], &mut host);
         }
         (e, host[0].i64().unwrap_or(0))
     })
+}
+
+/// Ends the program because of `why` in a call of the host's, as a check that fails does
+/// ([`vyrn_codegen::wasm::STOP_EXPORT`]). Returns what the call answers.
+fn stop(c: &mut Caller<'_, Host>, why: &str) -> wasmtime::Error {
+    let line = trap::line(why);
+    let export = |c: &mut Caller<'_, Host>, name: &str| {
+        let f = c.get_export(name).and_then(|e| e.into_func());
+        f.ok_or_else(|| wasmtime::Error::msg(format!("the module exports no {name}")))
+    };
+    let said = (|| {
+        let malloc = export(c, "__vyrn_malloc")?;
+        let stop = export(c, vyrn_codegen::wasm::STOP_EXPORT)?;
+        let size = (STR_HDR + line.len()) as i64;
+        let mut base = [Val::I32(0)];
+        enter(&mut *c, malloc, &[Val::I64(size)], &mut base)?;
+        let at = addressed(base[0]).ok_or_else(|| wasmtime::Error::msg("no address"))?;
+        let mem = (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
+        place_string(mem.data_mut(&mut *c), at, line.as_bytes())
+            .ok_or_else(|| wasmtime::Error::msg("no room"))?;
+        enter(&mut *c, stop, &base, &mut [])
+    })();
+    said.err().unwrap_or_else(|| wasi::Exit(1).into())
 }
 
 /// Writes `bytes` into the guest as a String it owns: a block from its `__vyrn_malloc`, with
@@ -576,7 +604,7 @@ fn guest_string(
     from_host(store, inst);
     let size = (STR_HDR + bytes.len()) as i64;
     let mut base = [Val::I32(0)];
-    enter(store, malloc, &[Val::I64(size)], &mut base)?;
+    enter(&mut *store, malloc, &[Val::I64(size)], &mut base)?;
     let base = addressed(base[0]).ok_or_else(|| wasmtime::Error::msg("no address"))?;
     let mem = (store.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
     place_string(mem.data_mut(&mut *store), base, bytes)
@@ -696,7 +724,7 @@ pub fn host_trap(e: &wasmtime::Error) -> String {
 
 /// Hands a stack overflow back to the module: restores the stack pointer to
 /// `top`, its value before the call, and calls the module's
-/// [`vyrn_codegen::wasm::OVERFLOW_EXPORT`], which flushes standard output and
+/// [`vyrn_codegen::wasm::STOP_EXPORT`], which flushes standard output and
 /// traps [`trap::STACK_EXHAUSTED`] as a check does. Returns that call's exit, or
 /// `e` for any other trap.
 ///
@@ -723,10 +751,14 @@ fn settle(
     if !overflow {
         return e;
     }
-    let export = inst.get_func(&mut *store, vyrn_codegen::wasm::OVERFLOW_EXPORT);
+    let export = inst.get_func(&mut *store, vyrn_codegen::wasm::STOP_EXPORT);
     match (sp, top, export) {
         (Some(sp), Some(top), Some(f)) if sp.set(&mut *store, top).is_ok() => {
-            enter(store, f, &[], &mut []).err().unwrap_or(e)
+            let none = match top {
+                Val::I64(_) => Val::I64(0),
+                _ => Val::I32(0),
+            };
+            enter(&mut *store, f, &[none], &mut []).err().unwrap_or(e)
         }
         _ => wasmtime::Trap::StackOverflow.into(),
     }
@@ -969,10 +1001,9 @@ fn link_host<A: Address>(
         let Some(ty) = imp.ty().func().cloned() else {
             continue;
         };
-        let msg = trap::line(&trap::extern_unavailable(imp.name()));
+        let why = trap::extern_unavailable(imp.name());
         linker.func_new("vyrn", imp.name(), ty, move |mut caller, _, _| {
-            caller.data_mut().wasi.write_err(msg.as_bytes());
-            Err(wasi::Exit(1).into())
+            Err(stop(&mut caller, &why))
         })?;
     }
     // The check oracle's import ([`vyrn_lower::check::Mode::Count`]).
@@ -1029,8 +1060,7 @@ fn link_foreign(
             c.data_mut().x.outside = Some(k);
             let mem = (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
             if let Err(why) = loaded.call(k, mem.data_mut(&mut c), &mut slots) {
-                c.data_mut().wasi.write_err(trap::line(&why).as_bytes());
-                return Err(wasi::Exit(1).into());
+                return Err(stop(&mut c, &why));
             }
             if let Some(o) = out.first_mut() {
                 *o = match ret {

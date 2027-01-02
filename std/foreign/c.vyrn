@@ -253,7 +253,8 @@ fn checkedMember(record: String, m: Member) -> String {
 /// The C of one call as its arguments are read.
 type Body = { name: String, before: String, args: Array<String>, after: String }
 
-/// The function of the call `c`, with the call itself at the declaration's line.
+/// The function of the call `c`, with the call itself at the declaration's line. `VYRN_AT` ends
+/// what it says with the declaration's place.
 fn written(c: ForeignCall) -> String {
     let mut b = Body { name: named(c.callee), before: "", args: [], after: "" }
     let mut slot = 0
@@ -267,6 +268,8 @@ fn written(c: ForeignCall) -> String {
     let call = "\{b.name}(\{String.join(b.args, ", ")})"
     let (value, check, result) = answered(c, call, copied, slot)
     return """
+        #undef VYRN_AT
+        #define VYRN_AT \{quoted(" (\{c.file}:\{c.line})")}
         VYRN_EXPORT const char* \{c.entry}(unsigned char* m, uint64_t* s) {
         (void)m;
         (void)s;
@@ -284,7 +287,7 @@ fn written(c: ForeignCall) -> String {
 fn answered(c: ForeignCall, call: String, copied: Bool, slot: Int64) -> (String, String, String) {
     let name = named(c.callee)
     let (back, maybe) = returned(c.result)
-    let missing = "if (!r) return \"\{name} gave NULL, and its declaration has no Option\";\n"
+    let missing = "if (!r) return \"\{name} gave NULL, and its declaration has no Option\" VYRN_AT;\n"
     return match back {
         Nothing => (
             call.copy(),
@@ -326,13 +329,13 @@ fn text(
     let missing = if maybe {
         ""
     } else {
-        "if (!r) return \"\{name} gave NULL, and its declaration has no Option\";\n"
+        "if (!r) return \"\{name} gave NULL, and its declaration has no Option\" VYRN_AT;\n"
     }
     return (
         "const void* r = \{call}",
         "_Static_assert(VYRN_IS_TEXT(\{call}), \"\{name} returns no text\");\n",
         """
-        \{missing}if (r && !vyrn_keep(r, \{if copied { "1" } else { "0" }}, (uint64_t*)(m + (size_t)s[\{slot}]))) return VYRN_MEMORY;
+        \{missing}if (r && !vyrn_keep(r, \{if copied { "1" } else { "0" }}, (uint64_t*)(m + (size_t)s[\{slot}]))) return VYRN_MEMORY VYRN_AT;
         s[0] = r != 0;
 
         """
@@ -342,7 +345,7 @@ fn text(
 impl Body {
     /// The C text that refuses an argument with a NUL in it.
     fn holdsNul(self) -> String {
-        return "\"\{self.name} takes a text that holds a NUL, where C would end it\""
+        return "\"\{self.name} takes a text that holds a NUL, where C would end it\" VYRN_AT"
     }
 
     /// Adds the argument `a`, which begins at slot `s`.
@@ -364,7 +367,7 @@ impl Body {
                 char b\{i}[256];
                 const char* p\{i} __attribute__((cleanup(vyrn_drop_text))) =
                     vyrn_text(\{at}, s[\{s + 1}], b\{i});
-                if (!p\{i}) return VYRN_MEMORY;
+                if (!p\{i}) return VYRN_MEMORY VYRN_AT;
 
                 """,
                 "p\{i}"
@@ -375,7 +378,7 @@ impl Body {
                 char b\{i}[256];
                 const char* p\{i} __attribute__((cleanup(vyrn_drop_text))) =
                     s[\{s}] ? vyrn_text(m + (size_t)s[\{s + 1}], s[\{s + 2}], b\{i}) : 0;
-                if (s[\{s}] && !p\{i}) return VYRN_MEMORY;
+                if (s[\{s}] && !p\{i}) return VYRN_MEMORY VYRN_AT;
 
                 """,
                 "p\{i}"
@@ -383,7 +386,7 @@ impl Body {
             MaybeScalar(_) => ("", "0"),
             Elements(kind, writes) => (
                 """
-                if (s[\{s + 1}] > 0x7fffffff) return VYRN_LONG;
+                if (s[\{s + 1}] > 0x7fffffff) return VYRN_LONG VYRN_AT;
                 \{array(kind, writes)} p\{i} = (\{array(kind, writes)})\{at};
                 unsigned _BitInt(31) n\{i} = (unsigned _BitInt(31))s[\{s + 1}];
 
@@ -409,7 +412,7 @@ impl Body {
             let missing = if maybe {
                 ""
             } else {
-                "if (!p\{i}) return \"\{self.name} gave NULL, and its declaration has no Option\";\n"
+                "if (!p\{i}) return \"\{self.name} gave NULL, and its declaration has no Option\" VYRN_AT;\n"
             }
             self.after = "\{self.after}\{missing}*a\{i} = (uint64_t)(uintptr_t)p\{i};\n"
         }

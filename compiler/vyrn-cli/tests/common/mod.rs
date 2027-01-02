@@ -6,7 +6,7 @@
 #![allow(dead_code)] // each test binary uses a subset.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 /// Examples expected to diverge, with the reason. Shrink it; never grow it silently.
 pub const KNOWN_DIVERGENT: &[(&str, &str)] = &[];
@@ -847,4 +847,28 @@ pub fn deadline(test: &'static str, secs: u64) -> Deadline {
 pub fn std_files(std: &Path) -> Vec<PathBuf> {
     let modules = vyrn_frontend::laws::std_modules(std).expect("read std");
     modules.into_iter().map(|(_, path)| path).collect()
+}
+
+/// Holds `main.vyrn` in `dir` to print `before` and then end with an error that has `says` in it,
+/// under `vyrn run` and as a binary. Returns the two errors.
+#[allow(dead_code)]
+pub fn ends(dir: &Path, says: &str) -> [String; 2] {
+    let of = |how: &str, out: Output| {
+        let said = norm(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{how}:\n{said}");
+        assert_eq!(norm(&out.stdout), "before\n", "{how}:\n{said}");
+        let right = said.starts_with("error: ") && said.contains(says);
+        assert!(right, "{how}:\n{said}");
+        said
+    };
+    let exe = dir.join("main.exe");
+    let run = |args: &[&str]| {
+        let out = vyrn().args(args).current_dir(dir).output();
+        out.expect("run vyrn")
+    };
+    let ran = run(&["run", "main.vyrn"]);
+    let built = run(&["build", "main.vyrn", "-o", "main.exe"]);
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let built = Command::new(&exe).output().expect("run the binary");
+    [of("run", ran), of("build", built)]
 }

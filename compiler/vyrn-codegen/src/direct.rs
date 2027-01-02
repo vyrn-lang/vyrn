@@ -1166,9 +1166,17 @@ fn compile_linked(
         }
     });
     m.export("_start", start);
-    // A stack overflow is the engine's trap and unwinds past `trapAt`, so the host calls this
-    // after one: the stack row's trap flushes what `print` buffered, as any check's does.
-    let overflow = m.func(&[], &[], &[], 0, |b| {
+    // A stack overflow is the engine's trap and unwinds past `trapAt`, and a library's failure is
+    // the host's, so the host calls this after one: a trap of the module's own writes out what
+    // `print` holds, as any check's does.
+    let stop = m.func(&[width.val()], &[], &[], 0, |b| {
+        b.ins(&Instruction::LocalGet(0))
+            .addr(0)
+            .addr_ne()
+            .ins(&Instruction::If(BlockType::Empty))
+            .ins(&Instruction::LocalGet(0))
+            .ins(&Instruction::Call(cx.rt.trap))
+            .ins(&Instruction::End);
         b.ins(&Instruction::I32Const(
             vyrn_frontend::trap::Rule::StackExhausted.index() as i32,
         ))
@@ -1177,7 +1185,7 @@ fn compile_linked(
         .ins(&Instruction::Call(cx.rt.trap_at))
         .ins(&Instruction::Unreachable);
     });
-    m.export(crate::wasm::OVERFLOW_EXPORT, overflow);
+    m.export(crate::wasm::STOP_EXPORT, stop);
     // An `export extern fn`, under its own name. An export is also a sweep root. One that waits
     // is exported as a step that starts its task, the root after `main`'s: it takes the host's id
     // for the task before the declared parameters and returns nothing, and its root's end hands
@@ -1341,7 +1349,12 @@ fn compile_linked(
     // The caller owns a `String` argument and a `String` result, and
     // across this boundary the caller is JS, so `__vyrn_free` goes out too. The two go out
     // together because the free list belongs to the allocator.
+    // A host also gives [`crate::wasm::STOP_EXPORT`] its reason in a block.
     if replied
+        || program
+            .functions
+            .iter()
+            .any(|f| f.foreign.is_some() || f.is_extern)
         || user.iter().any(|f| {
             f.is_export_extern && (f.params.iter().any(|p| p.ty.is_bytes()) || f.ret.is_bytes())
         })
