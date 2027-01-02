@@ -1,0 +1,32 @@
+// A record of the same fields neither builds a type with a private field nor reads it,
+// and none stands for a type that declares its release, or the other way.
+import { Held, Permit, giveBack, held, permit } from "./a_shape_says_too_little_of_a_private_field_lib"
+
+type Mine = { gate: Int64 }
+type Id = { id: Int64 }
+type Secret = { secret: Int64 }
+type Door = { id: Int64 }
+
+impl Owned for Door {
+    fn release(consume self) { }
+}
+
+fn gate(m: Mine) -> Int64 { return m.gate }
+
+fn id(i: Id) -> Int64 { return i.id }
+
+fn secret(s: Secret) -> Int64 { return s.secret }
+
+fn part(p: Pick<Permit, gate>) -> Int64 { return p.gate }
+
+fn main() -> Int64 {
+    let built = giveBack(Mine { gate: 0 })
+    let named: Permit = Mine { gate: 0 }
+    let all: Array<Mine> = [permit()]
+    let picked = part(permit())
+    let door = id(Door { id: 1 })
+    let opened: Door = Id { id: 1 }
+    // The fields of a `Held` that this module may name are `id`.
+    let shown = id(held())
+    return gate(permit()) + secret(held()) + shown
+}
