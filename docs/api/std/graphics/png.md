@@ -6,18 +6,10 @@ A pixel is `0xAARRGGBB`, as `std/graphics/draw` and `std/graphics/scene` take it
 and palettes of 1 to 16 bits, with and without alpha, in one pass or seven. Of 16 bits the upper
 8 stay. Profiles of color, times and texts are skipped.
 
-## Png
-
-```vyrn
-type Png = { wide: Int64, high: Int64, pixels: Array<UInt32> }
-```
-
-A picture: `high` rows of `wide` pixels `0xAARRGGBB`, from the top.
-
 ## readPng
 
 ```vyrn
-fn readPng(data: Array<UInt8>, most: Int64 where value >= 0 = 67108864) -> Result<Png, InflateError>
+fn readPng(data: Array<UInt8>, most: Int64 where value >= 0 = 67108864) -> Result<Image, ImageError>
 ```
 
 Reads a PNG of at most `most` pixels. A small file can hold a large picture, so choose `most` for
