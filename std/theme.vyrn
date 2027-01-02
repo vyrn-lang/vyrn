@@ -441,26 +441,29 @@ fn themeRuleFaults(
     }
 }
 
-/// Whether `value` could end its declaration: a `;`, a brace, a quote, a comment, a
-/// `<`, or parentheses that do not pair.
+/// Whether `value` could reach past its declaration: a `;`, a brace, a quote, a comment, a
+/// `<`, parentheses or brackets that do not pair, or the `!` of `!important`, which wins over
+/// every rule of an axis.
 fn themeOpen(value: String) -> Bool {
-    for bad in [";", "{", "}", "<", "\"", "'", "\\", "/*"] {
+    for bad in [";", "{", "}", "<", "\"", "'", "\\", "/*", "!"] {
         if value.contains(bad) {
             return true
         }
     }
-    let mut depth = 0
+    let mut closes: Array<UInt8> = []
     for b in bytes(value) {
-        if b == '(' {
-            depth = depth + 1
-        } else if b == ')' {
-            depth = depth - 1
-        }
-        if depth < 0 {
-            return true
+        match b {
+            '(' => closes.push(')'),
+            '[' => closes.push(']'),
+            ')' | ']' => {
+                if closes.pop() != Some(b) {
+                    return true
+                }
+            },
+            _ => {},
         }
     }
-    return depth != 0
+    return closes.length > 0
 }
 
 /// The properties the `var()` calls of `value` name.
@@ -534,10 +537,21 @@ test "a hole, a stray default and an unknown property are each named" {
 }
 
 test "a value stays inside its declaration" {
-    for bad in ["red; color: blue", "red }", "calc(1px", "1px)", "url(\"x\")", "a /* b"] {
+    for bad in [
+        "red; color: blue",
+        "red }",
+        "calc(1px",
+        "1px)",
+        "url(\"x\")",
+        "a /* b",
+        "[",
+        "([)]",
+        "red !important",
+    ] {
         assert(themeOpen(bad))
     }
     assert(themeOpen("light-dark(#fff, rgb(0 0 0 / 50%))") == false)
+    assert(themeOpen("[full-start] minmax(1rem, 1fr) [full-end]") == false)
 }
 
 test "every var() of a value is found" {
