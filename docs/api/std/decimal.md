@@ -3,9 +3,11 @@
 `Decimal`, a decimal number held exactly: `0.1 + 0.2 == 0.3`, for prices
 and other amounts a `Float64` only comes near.
 
-It has as many digits as it needs, so `+`, `-` and `*` never round and
-never overflow. A quotient may have no end, so `divide` says how many
-places to keep and how to round, and there is no `/`.
+It has as many digits as it needs, so `+`, `-` and `*` never overflow, and
+they never round up to 1,000,000 places after the point. A product with more
+is rounded to that many, so no two numbers from outside stop the program.
+A quotient may have no end, so `divide` says how many places to keep and
+how to round, and there is no `/`.
 
 ## Decimal
 
@@ -113,4 +115,5 @@ The number without its sign.
 fn Decimal.unitsAt(self: Decimal, scale: Int64) -> BigInt
 ```
 
-The units at a scale no less than the number's own.
+The number in units of its last of `scale` digits after the point: 12.5 at 2 is
+1250. Stops the program if the number has more digits there; `round` it first.

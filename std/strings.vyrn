@@ -486,10 +486,7 @@ impl String {
         if self.byteLength >= len || fill.byteLength == 0 {
             return self.copy()
         }
-        let mut pad = ""
-        while pad.byteLength < len - self.byteLength {
-            pad = pad + fill
-        }
+        let pad = fill.repeat((len - self.byteLength - 1) / fill.byteLength + 1)
         return (String.slice(pad, 0, len - self.byteLength) ?? pad) + self
     }
 
@@ -498,10 +495,7 @@ impl String {
         if self.byteLength >= len || fill.byteLength == 0 {
             return self.copy()
         }
-        let mut pad = ""
-        while pad.byteLength < len - self.byteLength {
-            pad = pad + fill
-        }
+        let pad = fill.repeat((len - self.byteLength - 1) / fill.byteLength + 1)
         return self + (String.slice(pad, 0, len - self.byteLength) ?? pad)
     }
 
@@ -1546,4 +1540,10 @@ test "the ASCII first-letter methods change only an ASCII first letter" {
     assertEq("@[".toAsciiLowerFirst(), "@[")
     assertEq("\u{e4}x".toAsciiUpperFirst(), "\u{e4}x")
     assertEq("\u{c4}x".toAsciiLowerFirst(), "\u{c4}x")
+}
+
+test "a pad of a long filling is cut to the width" {
+    assertEq("7".padStart(6, "ab"), "ababa7")
+    assertEq("7".padEnd(6, "ab"), "7ababa")
+    assertEq("7".padStart(1000000, "0").byteLength, 1000000)
 }

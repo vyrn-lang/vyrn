@@ -478,3 +478,67 @@ fn a_float_no_program_text_names_still_prints() {
         );
     }
 }
+
+/// Reading a number of a stranger costs no more than its length allows: four times the text may
+/// take a float eight times as long and a long number twelve, for a product of long numbers is
+/// split in three smaller ones. Quadratic work takes sixteen. The best of five runs counts.
+#[test]
+fn a_strangers_numbers_take_time_by_their_length() {
+    let src = r#"
+fn floats(text: String) -> Bool {
+    return match fromJson<Array<Float64>>(text) { Valid(xs) => xs.length > 0, Invalid(_) => false }
+}
+
+fn float(text: String) -> Bool { return (Float64.parse(text) ?? -1.0) >= 0.0 }
+
+fn whole(text: String) -> Bool { return BigInt.parse(text) != None }
+
+fn decimal(text: String) -> Bool { return Decimal.parse(text) != None }
+
+fn refused(text: String) -> Bool { return Decimal.parse(text) == None }
+
+fn grows(name: String, text: fn(Int64) -> String, read: fn(String) -> Bool, most: Int64) {
+    let mut took: Array<Duration> = []
+    for n in [50000, 200000] {
+        let t = text(n)
+        let mut least = Duration.hours(1)
+        for _ in 0..5 {
+            let from = monotonic()
+            let held = read(t)
+            let now = monotonic() - from
+            if !held { print("\{name}: not read") }
+            least = if now < least { now } else { least }
+        }
+        took.push(least)
+    }
+    if took[1] > took[0] * most { print("\{name}: \{took[0]}, then \{took[1]}") }
+}
+
+fn main() -> Int64 {
+    grows("large floats", n -> "[" + "1e300,".repeat(n / 6) + "1]", t -> floats(t), 8)
+    grows("small floats", n -> "[" + "1e-300,".repeat(n / 7) + "1]", t -> floats(t), 8)
+    grows("halfway floats", n -> "[" + "9007199254740993e290,".repeat(n / 21) + "1]", t -> floats(t), 8)
+    grows("one float", n -> "9".repeat(n), t -> float(t), 8)
+    grows("zeros of a float", n -> "0." + "0".repeat(n) + "1", t -> float(t), 8)
+    grows("a BigInt", n -> "9".repeat(n), t -> whole(t), 12)
+    grows("zeros of a BigInt", n -> "0".repeat(n) + "7", t -> whole(t), 12)
+    grows("a Decimal", n -> "9".repeat(n), t -> decimal(t), 12)
+    grows("places of a Decimal", n -> "1." + "0".repeat(n) + "1", t -> refused(t), 12)
+    return 0
+}
+import { print } from "std/io"
+import { monotonic } from "std/time"
+import { Duration } from "std/time/duration"
+import { Parse } from "std/parse"
+import { BigInt } from "std/bigint"
+import { Decimal } from "std/decimal"
+"#;
+    let dir = common::scratch("numbers-of-strangers");
+    std::fs::write(dir.join("grows.vyrn"), src).unwrap();
+    let out = vyrn().arg("run").arg(dir.join("grows.vyrn")).output();
+    let out = out.expect("vyrn run");
+    let errs = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{errs}");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(said, "", "these grow faster than their text");
+}

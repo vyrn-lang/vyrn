@@ -1,14 +1,20 @@
 /// `Decimal`, a decimal number held exactly: `0.1 + 0.2 == 0.3`, for prices
 /// and other amounts a `Float64` only comes near.
 ///
-/// It has as many digits as it needs, so `+`, `-` and `*` never round and
-/// never overflow. A quotient may have no end, so `divide` says how many
-/// places to keep and how to round, and there is no `/`.
+/// It has as many digits as it needs, so `+`, `-` and `*` never overflow, and
+/// they never round up to 1,000,000 places after the point. A product with more
+/// is rounded to that many, so no two numbers from outside stop the program.
+/// A quotient may have no end, so `divide` says how many places to keep and
+/// how to round, and there is no `/`.
 
 import { panic, assert, assertEq } from "std/assert"
 import { BigInt, bitLength, endsInZero } from "std/bigint"
 import { Figures } from "std/i18n/message-values"
 import { Parse } from "std/parse"
+
+/// The most digits a number has after the point, as the rule `places` of the type says.
+/// A `where` cannot read a module's value.
+let mostPlaces = 1000000
 
 /// A decimal number. `1.5` and `1.50` are one number, so `toString` writes the
 /// first and `toFixed(2)` the second.
@@ -90,7 +96,7 @@ impl Mul for Decimal {
     type Output = Decimal
 
     fn mul(self, other: Decimal) -> Decimal {
-        return Decimal.scaled(self.units * other.units, self.scale + other.scale)
+        return kept(self.units * other.units, self.scale + other.scale, mostPlaces, HalfUp)
     }
 }
 
@@ -143,18 +149,20 @@ impl Decimal {
 
     /// The number with at most `places` digits after the point.
     fn round(self, places: Int64 where value >= 0, how: Rounding) -> Decimal {
-        if self.scale <= places {
-            return self.copy()
-        }
-        let by = BigInt.of(10).pow(self.scale - places)
-        return Decimal.scaled(rounded(self.units, by, how), places)
+        return kept(self.units, self.scale, places, how)
     }
 
     /// `self / other` to `places` digits after the point. Traps if `other`
     /// is zero.
     fn divide(self, other: Decimal, places: Int64 where value >= 0, how: Rounding) -> Decimal {
+        if bitLength(other.units) == 0 {
+            panic("a Decimal divided by zero")
+        }
         // The quotient of the units is off by 10^(other.scale - self.scale).
         let shift = places + other.scale - self.scale
+        if vanishes(self.units, -shift) {
+            return Decimal.of(0)
+        }
         let ten = BigInt.of(10)
         let top = if shift > 0 { self.units * ten.pow(shift) } else { self.units.copy() }
         let bottom = if shift < 0 { other.units * ten.pow(-shift) } else { other.units.copy() }
@@ -177,18 +185,23 @@ impl Decimal {
         return Decimal { units: self.units.abs(), scale: self.scale }
     }
 
-    /// The units at a scale no less than the number's own.
+    /// The number in units of its last of `scale` digits after the point: 12.5 at 2 is
+    /// 1250. Stops the program if the number has more digits there; `round` it first.
     fn unitsAt(self, scale: Int64) -> BigInt {
         let more = scale - self.scale
+        if more < 0 {
+            panic("a Decimal with \{self.scale} digits after the point has no units at \{scale}")
+        }
         return if more > 0 { self.units * BigInt.of(10).pow(more) } else { self.units.copy() }
     }
 }
 
 impl Parse for Decimal {
     /// The number `s` writes: digits with an optional sign, fraction and
-    /// exponent, `-12.50` or `1.2e-3`; `None` for any other text. An exponent
-    /// past 9999 either way is `None` too, because its digits would fill memory,
-    /// and so is a text with more than 100,000 digits after the point.
+    /// exponent, `-12.50` or `1.2e-3`; `None` for any other text. So is
+    /// a number with more than 1,000 digits after the point, or an exponent past 9999:
+    /// a sum costs all the digits of its longest number, so one short text would
+    /// slow each sum after it.
     fn parse(s: String) -> Option<Decimal> {
         let mut digits = ""
         let mut places = 0
@@ -207,7 +220,7 @@ impl Parse for Decimal {
             digits = digits + s.substring(i + 1, end)
             count = count + places
             // A point needs a digit on each side.
-            if places == 0 || count == places || places > 100000 {
+            if places == 0 || count == places {
                 return None
             }
             i = end
@@ -223,6 +236,9 @@ impl Parse for Decimal {
             }
             places = places - n
             i = s.byteLength
+        }
+        if places > 1000 {
+            return None
         }
         let Some(units) = BigInt.parse(digits) else { return None }
         if i != s.byteLength {
@@ -255,6 +271,25 @@ fn common(a: Decimal, b: Decimal) -> Int64 {
     return if a.scale > b.scale { a.scale } else { b.scale }
 }
 
+/// `units / 10^scale` with at most `places` digits after the point.
+fn kept(units: BigInt, scale: Int64, places: Int64, how: Rounding) -> Decimal {
+    let past = scale - places
+    if past <= 0 {
+        return Decimal.scaled(units, scale)
+    }
+    if vanishes(units, past) {
+        return Decimal.of(0)
+    }
+    return Decimal.scaled(rounded(units, BigInt.of(10).pow(past), how), places)
+}
+
+/// Whether `units / 10^past` is surely below 0.1, so every rounding makes it 0. It is
+/// known from the length alone, as 8 is less than 10: a short text like `1e-999` then
+/// costs no power of ten as long as its exponent.
+fn vanishes(units: BigInt, past: Int64) -> Bool {
+    return bitLength(units) <= 3 * (past - 1)
+}
+
 /// `top / bottom` as a whole number.
 fn rounded(top: BigInt, bottom: BigInt, how: Rounding) -> BigInt {
     let d = top.divide(bottom)
@@ -276,7 +311,9 @@ fn pointed(units: BigInt, scale: Int64) -> String {
     if scale <= 0 {
         return units.toString()
     }
-    let digits = units.abs().toString().padStart(scale + 1, "0")
+    let short = units.abs().toString()
+    let zeros = scale + 1 - short.byteLength
+    let digits = if zeros > 0 { "0".repeat(zeros) + short } else { short }
     let at = digits.byteLength - scale
     let sign = if units.isNegative() { "-" } else { "" }
     return "\{sign}\{digits.substring(0, at)}.\{digits.substring(at, digits.byteLength)}"
@@ -317,7 +354,7 @@ test "text goes both ways" {
 
 test "numbers of different lengths are in order" {
     let line = [
-        "-1e9999", "-20", "-0.5", "-1e-9999", "0", "1e-9999", "0.4999", "0.5", "19.99", "1e9999",
+        "-1e9999", "-20", "-0.5", "-1e-999", "0", "1e-999", "0.4999", "0.5", "19.99", "1e9999",
     ]
     for i in 0..line.length {
         for j in 0..line.length {
@@ -344,13 +381,12 @@ test "JSON builds no number that breaks the rules of the type" {
 }
 
 test "many zeros at the end go" {
-    assertEq(dec("1." + "0".repeat(90000)).toString(), "1")
+    assertEq(dec("1." + "0".repeat(1000)).toString(), "1")
     assertEq(
-        dec("0." + "0".repeat(700) + "5" + "0".repeat(1300)),
+        dec("0." + "0".repeat(700) + "5" + "0".repeat(299)),
         dec("0." + "0".repeat(700) + "5"),
     )
     assertEq(dec("0.0"), dec("0"))
-    assertEq(Decimal.parse("0." + "1".repeat(100001)), None)
 }
 
 test "arithmetic is exact" {
@@ -373,4 +409,43 @@ test "rounding" {
     assertEq(dec("-0.004").toFixed(2), "0.00")
     assertEq(dec("1234.5").toFixed(0), "1235")
     assertEq(Decimal.scaled(BigInt.of(1999), 2).toFixed(2), "19.99")
+}
+
+/// The number JSON makes of one digit and a scale.
+fn far(digit: Int64, scale: Int64) -> Decimal {
+    let text = "{\"units\":{\"negative\":false,\"digits\":[\{digit}]},\"scale\":\{scale}}"
+    return match fromJson<Decimal>(text) {
+        Valid(d) => d,
+        Invalid(_) => panic("refused: \{text}"),
+    }
+}
+
+test "a product past the most places is rounded and does not stop the program" {
+    assertEq(far(1, 600000) * far(1, 600000), Decimal.of(0))
+    assertEq(far(3, 1000000) * far(25, 2), far(1, 1000000))
+    assertEq(far(3, 1000000) * -far(15, 1), -far(5, 1000000))
+    assertEq(far(2, 999999) * far(5, 2), far(1, 1000000))
+}
+
+test "a number with many places is written and rounded at once" {
+    assertEq(far(1, 1000000).toString().byteLength, 1000002)
+    for how in [HalfUp, HalfEven, Truncate] {
+        assertEq(far(7, 1000000).round(2, how), Decimal.of(0))
+        assertEq(far(7, 1000000).divide(dec("-3"), 2, how), Decimal.of(0))
+    }
+}
+
+test "what is not surely 0 is rounded" {
+    assertEq(dec("0.05").round(1, HalfUp).toString(), "0.1")
+    assertEq(dec("0.05").round(1, HalfEven).toString(), "0")
+    assertEq(dec("0.0051").round(2, HalfEven).toString(), "0.01")
+    assertEq(dec("0.99").round(0, HalfUp).toString(), "1")
+    assertEq(dec("0.0999").round(0, HalfUp).toString(), "0")
+    assertEq(dec("0.5").divide(dec("1"), 0, HalfUp).toString(), "1")
+}
+
+test "parse takes up to 1,000 places" {
+    assertEq(Decimal.parse("1e-1000") != None, true)
+    assertEq(Decimal.parse("1e-1001"), None)
+    assertEq(Decimal.parse("0." + "1".repeat(1001)), None)
 }
