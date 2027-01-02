@@ -1,0 +1,154 @@
+/// Keys picked so that a hash with no secret gives them one bucket, and the same number of plain
+/// keys. Each line says whether a map takes the first in about the time of the second.
+
+import { print } from "std/io"
+import { monotonic } from "std/time"
+
+/// An `Int64` of which SplitMix64's finalizer makes `i` above 20 zero bits.
+fn undone(i: Int64) -> Int64 {
+    let mut h: UInt64 = UInt64(i) << 20
+    h = h ^ (h >> 31) ^ (h >> 62)
+    h = h * 0x3196_42b2_d24d_8ec3
+    h = h ^ (h >> 27) ^ (h >> 54)
+    h = h * 0x96de_1b17_3f11_9089
+    h = h ^ (h >> 30) ^ (h >> 60)
+    return Int64(h)
+}
+
+/// What a step that multiplies by a known number and shifts makes of `h`.
+fn step(h: UInt64) -> UInt64 {
+    let m = h * 0x9e37_79b9_7f4a_7c15
+    return m ^ (m >> 32)
+}
+
+type Two = { a: UInt64, b: UInt64 }
+
+/// A record whose second half takes back what the first did to the hash.
+fn answered(i: Int64) -> Two {
+    return Two { a: UInt64(i), b: step(16 ^ UInt64(i)) }
+}
+
+type Row = {
+    a: Two,
+    b: Two,
+    c: Two,
+    d: Two,
+    e: Two,
+    f: Two,
+    g: Two,
+    h: Two,
+    i: Two,
+    j: Two,
+    k: Two,
+    l: Two,
+    last: Int64,
+}
+
+/// A pair of words that differ from zeros in top bits alone, which no secret factor moves.
+fn flip(on: Int64) -> Two {
+    return Two { a: UInt64(on & 1) << 63, b: UInt64(on & 1) << 63 | UInt64(on & 1) << 31 }
+}
+
+fn flipped(i: Int64) -> Row {
+    return Row {
+        a: flip(i),
+        b: flip(i >> 1),
+        c: flip(i >> 2),
+        d: flip(i >> 3),
+        e: flip(i >> 4),
+        f: flip(i >> 5),
+        g: flip(i >> 6),
+        h: flip(i >> 7),
+        i: flip(i >> 8),
+        j: flip(i >> 9),
+        k: flip(i >> 10),
+        l: flip(i >> 11),
+        last: i >> 12,
+    }
+}
+
+// Each pair gives FNV-1a one state in its low 32 bits, after the pairs before it.
+fn pairs() -> Array<Array<String>> {
+    return [
+        ["ebxjkjnm", "drkqugiz"],
+        ["vtpnvbls", "bedvhrjv"],
+        ["kfqmtlkm", "ikswfajf"],
+        ["acbpehos", "zkpfgmfr"],
+        ["ztixeuam", "hirewjxd"],
+        ["zuvkkqve", "jqstwtvx"],
+        ["yekczitj", "mabztfhi"],
+        ["ikgqoxvc", "wjmecynw"],
+        ["egcoleqj", "faovsrrk"],
+        ["wvmrmtew", "dbohwztu"],
+        ["spgjmdvj", "eokwdjwd"],
+        ["qqdsvytq", "kywlrwsz"],
+        ["ztscybsc", "ycmkohkg"],
+        ["bvywnicp", "lqqxjekj"],
+    ]
+}
+
+type Member = { team: Int64, name: String }
+
+fn member(i: Int64, pairs: Array<Array<String>>) -> Member {
+    let mut name = ""
+    for k in 0..pairs.length {
+        name += pairs[k][i >> k & 1]
+    }
+    return Member { team: 1, name: name }
+}
+
+/// The best of three times a map takes to hold `keys` and find each again, in nanoseconds.
+fn spent<K: Hashable + Copy>(keys: Array<K>) -> Int64 {
+    let mut best: Int64 = 9223372036854775807
+    for turn in 0..3 {
+        let start = monotonic()
+        let mut m: Map<K, Int64> = [:]
+        for i in 0..keys.length {
+            m[keys[i].copy()] = i
+        }
+        let mut sum = 0
+        for k in keys {
+            sum += m[k] ?? 0
+        }
+        let took = (monotonic() - start).toNanos()
+        if took < best && sum == keys.length * (keys.length - 1) / 2 {
+            best = took
+        }
+    }
+    return best
+}
+
+fn judge<K: Hashable + Copy>(name: String, chosen: Array<K>, plain: Array<K>) {
+    // A table that puts the 8,192 keys in one run takes hundreds of times as long.
+    print(name + (if spent(chosen) < 20 * spent(plain) { ": held" } else { ": slow" }))
+}
+
+fn main() -> Int64 {
+    let n = 8192
+    let all = pairs()
+    let mut a: Array<Int64> = []
+    let mut b: Array<Int64> = []
+    let mut c: Array<Two> = []
+    let mut d: Array<Two> = []
+    let mut e: Array<Row> = []
+    let mut f: Array<Row> = []
+    let mut g: Array<Member> = []
+    let mut h: Array<Member> = []
+    for i in 0..n {
+        a.push(undone(i))
+        b.push(i * 7919)
+        c.push(answered(i))
+        d.push(Two { a: UInt64(i * 7919), b: 3 })
+        e.push(flipped(i))
+        let mut row = flipped(0)
+        row.last = i * 7919
+        f.push(row)
+        g.push(member(i, all))
+        h.push(Member { team: i, name: all[0][0] + "\{i}" })
+    }
+    judge("integers", a, b)
+    judge("words that take a step back", c, d)
+    judge("words that differ in top bits", e, f)
+    judge("records with a text", g, h)
+    return 0
+}

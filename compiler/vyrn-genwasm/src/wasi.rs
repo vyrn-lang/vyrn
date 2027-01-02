@@ -22,9 +22,9 @@ pub type Console = std::sync::Arc<dyn Fn(i32, &[u8]) + Send + Sync>;
 pub struct Policy {
     /// This process, as `wasmtime run --dir <root> --env ..` shows it: its
     /// environment, `<root>` preopened as fd 3, stdin, the clocks and the random
-    /// source. `None` shows none of it: the environment is empty, and the file,
-    /// stdin, clock and random calls are not linked, so a guest that reaches
-    /// one traps.
+    /// source. `None` shows none of it: the environment is empty, the random call
+    /// fails, and the file, stdin and clock calls are not linked, so a guest that
+    /// reaches one traps.
     pub ambient: Option<PathBuf>,
     /// Keeps standard output in [`Wasi::stdout`] instead of writing it through.
     pub capture_stdout: bool,
@@ -611,6 +611,8 @@ fn link<X: 'static, A: Address>(
     )?;
 
     let Some(root) = policy.ambient.clone() else {
+        // `std/runtime` then hashes a map's keys from fixed words.
+        linker.func_wrap(wasi, "random_get", |_: A, _: i32| -> i32 { IO })?;
         return Ok(());
     };
 
@@ -1057,6 +1059,7 @@ mod tests {
             "fd_write",
             "fd_close",
             "proc_exit",
+            "random_get",
             "args_sizes_get",
             "args_get",
             "environ_sizes_get",

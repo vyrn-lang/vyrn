@@ -269,6 +269,8 @@ pub struct Module {
     /// [`Module::export_entry_state`]'s.
     exports: Vec<(String, u32)>,
     sweep: bool,
+    /// A function and what needs it ([`Module::only_with`]).
+    only_with: Option<(u32, Vec<u32>)>,
     /// The single data segment, packed at [`DATA_BASE`]; `pool_at` deduplicates
     /// identical contents.
     pool: Vec<u8>,
@@ -309,6 +311,7 @@ impl Module {
             bodies: Vec::new(),
             exports: Vec::new(),
             sweep: false,
+            only_with: None,
             pool: Vec::new(),
             pool_at: QuickMap::default(),
             spans: Vec::new(),
@@ -418,6 +421,19 @@ impl Module {
     /// last [`Module::fill`].
     pub fn sweep(&mut self) {
         self.sweep = true;
+    }
+
+    /// Has the sweep blank each call of `func`, which takes and returns nothing, from a module
+    /// that reaches none of `needs`.
+    pub fn only_with(&mut self, func: u32, needs: Vec<u32>) {
+        self.only_with = Some((func, needs));
+    }
+
+    /// Whether the function at `index`, no import, has its body.
+    pub fn is_filled(&self, index: u32) -> bool {
+        self.bodies[(index - self.n_imports()) as usize]
+            .body
+            .is_some()
     }
 
     /// Places `bytes` in the data segment at an `align`-aligned address and
@@ -682,7 +698,20 @@ impl Module {
     /// order. Calls, exports and names are the only places a function index
     /// appears; `reachable` panics on any other.
     fn prune(&mut self) {
-        let keep = self.reachable();
+        let mut keep = self.reachable();
+        if let Some((func, needs)) = self.only_with.take() {
+            if keep[func as usize] && !needs.iter().any(|&n| keep[n as usize]) {
+                for f in self.bodies.iter_mut().filter_map(|d| d.body.as_mut()) {
+                    // A `nop`, because a frame names its instructions by position.
+                    for i in &mut f.body {
+                        if matches!(i, Instruction::Call(c) if *c == func) {
+                            *i = Instruction::Nop;
+                        }
+                    }
+                }
+                keep = self.reachable();
+            }
+        }
         let n_imports = self.n_imports() as usize;
         let mut map = vec![u32::MAX; keep.len()];
         let mut next = 0u32;

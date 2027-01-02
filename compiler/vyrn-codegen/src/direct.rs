@@ -1114,6 +1114,16 @@ fn compile_linked(
             ended(b);
         })
     });
+    // The secret every hash of a key reads, in a program that hashes one: a `parallel` turn
+    // may hash, and calls no host.
+    let keyed: Vec<u32> = (vyrn_frontend::loader::hashers())
+        .filter_map(|n| cx.sigs.get(n).map(|s| s.index))
+        .chain([cx.rt.map_find])
+        .collect();
+    let draws = Some(cx.rt.draw_secret).filter(|&f| m.is_filled(f));
+    if let Some(draw) = draws {
+        m.only_with(draw, keyed);
+    }
     let start = m.func(&[], &[], &[], 0, |b| {
         // First, so the instrument marks every block: `auditInit` allocates its own state and
         // then arms.
@@ -1124,6 +1134,11 @@ fn compile_linked(
             }
             b.addr(table);
             b.ins(&Instruction::Call(init));
+            b.instrument_since(at);
+        }
+        if let Some(draw) = draws {
+            let at = b.here();
+            b.ins(&Instruction::Call(draw));
             b.instrument_since(at);
         }
         if has_globals {
@@ -1531,7 +1546,7 @@ const MAP_INDEX_BYTES: i32 = 16;
 
 /// Which key family a `Map` runs on: 64-bit integers, and any other key that is its
 /// bytes, which the runtime hashes inline; pointers to byte blocks, whose `Hashable`
-/// impl is the runtime's FNV lane; or any other key, hashed and compared
+/// impl is the runtime's text lane; or any other key, hashed and compared
 /// through its type's `Hashable` and `Eq` impls, holding its element stride.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MapKey {
@@ -3343,6 +3358,8 @@ fn mem_ins(
         "site" if cx.profile => return Some(crate::paths::made(SITE, w)),
         "site" => return Some((vec![], vec![I::Drop, I::I32Const(0)])),
         "utf8Table" => w.konst(rt.utf8d as u32),
+        "hashSecret" => return Some(heap_word(w, "Heap.secret")),
+        "hashFactor" => return Some(heap_word(w, "Heap.factor")),
         // The runtime reads WASI's clock and random calls and honours `VYRN_FIXED_TIME` and
         // `VYRN_FIXED_SEED`; each reader takes the interned key of its fixing variable.
         "hostNowMillis" => return clock(rt.fixed_time, rt.now_millis),
@@ -12710,6 +12727,22 @@ fn arena_on(w: Width) -> u32 {
 /// names ([`Dup::Moved`]).
 fn moved_by(w: Width) -> u32 {
     part("Heap.moved", w)
+}
+
+/// Where a module of this backend keeps the word that says its hashes have a secret, and a value
+/// for it: `std/runtime`'s `drawSecret` then draws none, so each run counts the same.
+pub fn known_secret(w: Width) -> (usize, [u8; 8]) {
+    let word = 0x1319_8a2e_0370_7345_u64;
+    (
+        (STATICS_LIMIT + part("Heap.factor", w)) as usize,
+        word.to_le_bytes(),
+    )
+}
+
+/// What [`mem_ins`] gives for the read of an `Int64` word of the heap's.
+fn heap_word(w: Width, path: &str) -> (Vec<Instruction<'static>>, Vec<Instruction<'static>>) {
+    let at = w.konst(STATICS_LIMIT + part(path, w));
+    (vec![at], vec![Instruction::I64Load(mem_arg(0, 3))])
 }
 
 /// Offset from `heapBase()` of whether the program ends (`std/runtime`'s `exited`).

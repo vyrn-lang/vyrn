@@ -3,8 +3,8 @@
 import { free, malloc } from "std/runtime"
 import { Addr, UAddr } from "std/runtime/address"
 import {
-    copy as copyBytes, fill, heapBase, load32, load32At, loadAddr, loadAddrAt, memorySize, partAt,
-    regionWord, store32, storeAddr, storeAddrAt,
+    copy as copyBytes, fieldBytes, fill, heapBase, load32At, loadAddr, loadAddrAt, memorySize,
+    partAt, regionWord, store32At, storeAddr, storeAddrAt,
 } from "std/runtime/memory"
 import { assert, panic } from "std/assert"
 
@@ -15,7 +15,8 @@ import { assert, panic } from "std/assert"
 // builds the image of its result, which travels back the same way. So no two
 // threads share memory, and the allocator needs no atomics.
 //
-// An image starts with its root, the block that holds the value itself.
+// The image of a job starts with an `Image`, and the image of a result with its root, the
+// block that holds the value itself.
 //
 // The host may refuse a job: a browser page, which may not block, has no
 // workers, and a worker has none of its own. A job that traps on a worker
@@ -102,6 +103,39 @@ export to "std/parallel/turns" fn putBack(saved: Addr, keep: Bool) {
     free(saved)
 }
 
+/// The first block of a job's image.
+intrinsic type Image {
+    // What `setAside` kept of the program's allocator.
+    saved: Addr,
+    // The block the job starts at, where it was made, and 1 where the emitter wrote that
+    // block for a run of turns.
+    root: Addr, turns: Int32,
+    // `Heap.secret` and `Heap.factor` of the program: a map keeps its keys' hashes as it
+    // travels.
+    secret: Array<Int64, 2>,
+}
+
+/// Opens the image of a job. Every block made from here to `closeImage` is part of it.
+export to "std/parallel/turns" fn openImage() -> Addr {
+    let saved = setAside()
+    let image = malloc(Int64(fieldBytes("Image")))
+    storeAddrAt(image, "Image.saved", saved)
+    copyBytes(partAt(image, "Image.secret"), partAt(heapBase(), "Heap.secret"), 16)
+    return image
+}
+
+/// Hands `image`, whose job starts at the block `root`, to a worker, and returns the job's id.
+export to "std/parallel/turns" fn sendImage(image: Addr, root: Addr, turns: Bool) -> Int32 {
+    storeAddrAt(image, "Image.root", root)
+    store32At(image, "Image.turns", if turns { 1 } else { 0 })
+    return hostStart(image - 8, blockEnd())
+}
+
+/// Gives back the memory of `image`.
+export to "std/parallel/turns" fn closeImage(image: Addr) {
+    putBack(loadAddrAt(image, "Image.saved"), false)
+}
+
 /// The end of the heap.
 export to "std/parallel/turns" fn blockEnd() -> Addr {
     return partAt(heapBase(), "Heap.blocks") + loadAddrAt(heapBase(), "Heap.top")
@@ -126,11 +160,13 @@ export extern fn parRoom(n: Addr) -> Addr {
 /// past where it was made. Returns where the image of its result starts; `parEnd` says where
 /// it ends.
 export extern fn parRun(at: Addr, by: Addr) -> Addr {
-    // `std/parallel/turns` marks its images by a size no block has.
-    if load32(at) == 4294967295 {
-        return runTurns(at + 8, by)
+    let image = at + 8
+    copyBytes(partAt(heapBase(), "Heap.secret"), partAt(image, "Image.secret"), 16)
+    let root = loadAddrAt(image, "Image.root") + by
+    if load32At(image, "Image.turns") != 0 {
+        return runTurns(root, by)
     }
-    let job = blockMoved<fn() -> Addr>(at + 8, by)
+    let job = blockMoved<fn() -> Addr>(root, by)
     return job()
 }
 
@@ -149,17 +185,14 @@ fn answer<B>(x: B) -> Addr {
 }
 
 /// Hands `job` to a worker, and returns its id. `root` is the block made for
-/// it first of its image, and every block the job owns was made since.
-fn send(root: Addr, job: consume fn() -> Addr effects alloc + trap + unbounded) -> Int32 {
+/// it in `image`, and so is every block the job owns.
+fn send(
+    image: Addr,
+    root: Addr,
+    job: consume fn() -> Addr effects alloc + trap + unbounded,
+) -> Int32 {
     blockPut(root, job)
-    // The word may still hold the mark of an image of turns that lay here before (`parRun`).
-    store32(root - 8, 1)
-    return sendImage(root - 8)
-}
-
-/// Hands the image from `at` to the end of the heap to a worker, and returns the job's id.
-export to "std/parallel/turns" fn sendImage(at: Addr) -> Int32 {
-    return hostStart(at, blockEnd())
+    return sendImage(image, root, false)
 }
 
 /// Waits for job `id`: the size of its result's image, or -1 when no worker gave one.
@@ -180,9 +213,10 @@ export to "std/parallel/turns" fn landing(id: Int32, n: Addr) -> Landed {
 }
 
 /// Starts `work` of the elements of `xs` from `lo` up to `hi` on a worker. The
-/// caller holds `setAside` around the call, so what this frame releases as it
-/// ends goes with the image.
+/// caller opened `image` and closes it after the call, so what this frame releases as
+/// it ends goes with the image.
 fn start<T, B>(
+    image: Addr,
     xs: Array<T>,
     lo: Int64,
     hi: Int64,
@@ -191,14 +225,14 @@ fn start<T, B>(
     let like: Option<fn() -> Addr> = None
     let root = blockFor(like)
     let piece = part(xs, lo, hi)
-    return send(root, () -> answer(work(piece)))
+    return send(image, root, () -> answer(work(piece)))
 }
 
-/// Starts `job` on a worker, under the caller's `setAside` as in `start`.
-fn startJob<B>(job: fn() -> B effects alloc + trap + unbounded) -> Int32 {
+/// Starts `job` on a worker, in the caller's `image` as in `start`.
+fn startJob<B>(image: Addr, job: fn() -> B effects alloc + trap + unbounded) -> Int32 {
     let like: Option<fn() -> Addr> = None
     let root = blockFor(like)
-    return send(root, () -> answer(job()))
+    return send(image, root, () -> answer(job()))
 }
 
 /// The result of job `id`, or `None` when no worker gave one. Its image lands
@@ -268,9 +302,9 @@ export fn parallelRuns<T, B>(
     let mut ids: Array<Int32> = []
     let mut lo: Int64 = 0
     while lo < xs.length && hands() > 1 && runs > 1 {
-        let saved = setAside()
-        let id = start(xs, lo, min(lo + size, xs.length), work)
-        putBack(saved, false)
+        let image = openImage()
+        let id = start(image, xs, lo, min(lo + size, xs.length), work)
+        closeImage(image)
         ids.push(id)
         lo = lo + size
     }
@@ -381,9 +415,9 @@ export fn parallelBoth<A, B>(
 ) -> Pair<A, B> {
     let mut id: Int32 = 0
     if hands() > 1 {
-        let saved = setAside()
-        id = startJob(b)
-        putBack(saved, false)
+        let image = openImage()
+        id = startJob(image, b)
+        closeImage(image)
     }
     let first = a()
     if id != 0 {

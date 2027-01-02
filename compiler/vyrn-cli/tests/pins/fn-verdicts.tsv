@@ -7451,13 +7451,15 @@ std/numbers.vyrn	toFixed	no, it keeps an index check	no, its effect set is alloc
 std/numbers.vyrn	asciiStr	no, it calls `panic`	no, its effect set is alloc, trap
 std/parallel.vyrn	setAside	no, it calls `copy`	no, its effect set is alloc, trap
 std/parallel.vyrn	putBack	no, it calls `loadAddr`	no, it calls `loadAddr`
+std/parallel.vyrn	openImage	no, it calls `storeAddr`	no, its effect set is alloc, trap
+std/parallel.vyrn	sendImage	no, it calls `storeAddr`	no, it calls `storeAddr`
+std/parallel.vyrn	closeImage	no, it calls `loadAddr`	no, it calls `loadAddr`
 std/parallel.vyrn	blockEnd	no, it calls `loadAddr`	no, it calls `loadAddr`
 std/parallel.vyrn	span	no, it calls `storeAddr`	no, its effect set is alloc, trap
 std/parallel.vyrn	parRoom	no, it calls `fill`	no, its effect set is alloc, trap
-std/parallel.vyrn	parRun	no, it calls `load32`	no, its effect set is alloc, trap
+std/parallel.vyrn	parRun	no, it calls `copy`	no, its effect set is alloc, trap
 std/parallel.vyrn	parEnd	no, it calls `blockEnd`, which is not trap-free	no, it calls `blockEnd`, which is not a kernel
-std/parallel.vyrn	send	no, it calls `store32`	no, it calls `store32`
-std/parallel.vyrn	sendImage	no, it calls `blockEnd`, which is not trap-free	no, it calls `blockEnd`, which is not a kernel
+std/parallel.vyrn	send	no, it calls `sendImage`, which is not trap-free	no, `job` is fn() -> Addr, no integer, Float32, Bool, record of them or read array of either
 std/parallel.vyrn	waitFor	yes	yes, native
 std/parallel.vyrn	landing	no, it calls `span`, which is not trap-free	no, its effect set is alloc, trap
 std/parallel.vyrn	workers	yes	yes, emulated Int64
@@ -7465,12 +7467,12 @@ std/parallel.vyrn	hands	no, it calls `loadAddr`	no, it calls `loadAddr`
 std/parallel.vyrn	share	no, it keeps a division check	no, it calls `hands`, which is not a kernel
 std/parallel.vyrn	min	yes	yes, emulated Int64
 std/parallel/turns.vyrn	runOf	no, it keeps a division check	no, it calls `hands`, which is not a kernel
-std/parallel/turns.vyrn	runOpen	no, it calls `setAside`, which is not trap-free	no, its effect set is alloc, trap
+std/parallel/turns.vyrn	runOpen	no, it calls `openImage`, which is not trap-free	no, its effect set is alloc, trap
 std/parallel/turns.vyrn	runBlock	no, it calls `malloc`, which is not trap-free	no, its effect set is alloc
-std/parallel/turns.vyrn	runSend	no, it calls `store32`	no, it calls `store32`
+std/parallel/turns.vyrn	runSend	no, it calls `sendImage`, which is not trap-free	no, it calls `sendImage`, which is not a kernel
 std/parallel/turns.vyrn	runLand	no, it calls `storeAddr`	no, its effect set is alloc, trap
 std/parallel/turns.vyrn	runAnswer	yes	yes, native
-std/parallel/turns.vyrn	runClose	no, it calls `putBack`, which is not trap-free	no, it calls `putBack`, which is not a kernel
+std/parallel/turns.vyrn	runClose	no, it calls `closeImage`, which is not trap-free	no, it calls `closeImage`, which is not a kernel
 std/parallel/turns.vyrn	unrun	no, it calls `panic`	no, its effect set is alloc, module-state, trap
 std/parallel/turns.vyrn	aboutTurns	no, it calls `askHost`, which is not trap-free	no, its effect set is alloc, module-state, device
 std/parallel/turns.vyrn	landed	no, it keeps an index check	no, its effect set is alloc, module-state, trap, waits, device
@@ -7686,8 +7688,10 @@ std/runtime.vyrn	strNew	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	strConcat	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	strAppend	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	strFromBytes	no, it calls `copy`	no, its effect set is alloc, trap
-std/runtime.vyrn	mapHash	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	drawSecret	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	mapHash	no, it calls `load32`	no, it calls `load32`
 std/runtime.vyrn	mapMix	yes	yes, emulated UInt64
+std/runtime.vyrn	mapEnd	yes	yes, emulated UInt64
 std/runtime.vyrn	hashInt64V	yes	yes, emulated Int64
 std/runtime.vyrn	hashBoolV	yes	yes, emulated Int64
 std/runtime.vyrn	hashStringV	yes	no, `s` is String, no integer, Float32, Bool, record of them or read array of either

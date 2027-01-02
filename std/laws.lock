@@ -590,11 +590,13 @@ parallel	runTurns
 parallel	blockMoved
 parallel	setAside
 parallel	putBack
+parallel	openImage
+parallel	sendImage
+parallel	closeImage
 parallel	blockEnd
 parallel	parRoom
 parallel	parRun
 parallel	parEnd
-parallel	sendImage
 parallel	waitFor
 parallel	landing
 parallel	workers
@@ -662,6 +664,8 @@ runtime/memory	store32At
 runtime/memory	store64At
 runtime/memory	storeAddrAt
 runtime/memory	utf8Table
+runtime/memory	hashSecret
+runtime/memory	hashFactor
 runtime/memory	trap
 runtime/memory	fdWrite
 runtime/memory	fdRead
@@ -702,6 +706,7 @@ runtime	strNew
 runtime	strConcat
 runtime	strAppend
 runtime	strFromBytes
+runtime	drawSecret
 runtime	hashInt64V
 runtime	hashBoolV
 runtime	hashStringV

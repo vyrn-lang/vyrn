@@ -863,6 +863,21 @@ fn open(
         },
     )?;
     store.data_mut().x.limiter = limiter;
+    if module.gauge == Gauge::Fuel || module.info.sites.is_some() {
+        let width = match wasi::wide(&module.module) {
+            true => vyrn_frontend::layout::Width::W64,
+            false => vyrn_frontend::layout::Width::W32,
+        };
+        let (at, word) = vyrn_codegen::direct::known_secret(width);
+        let memory = store
+            .data()
+            .wasi
+            .mem
+            .ok_or("the module exports no memory")?;
+        memory
+            .write(&mut store, at, &word)
+            .map_err(|e| format!("the module's memory ends before its heap: {e}"))?;
+    }
     if let Some(session) = &run.debugger {
         store.set_debug_handler(session.clone());
         store.epoch_deadline_async_yield_and_update(1);
