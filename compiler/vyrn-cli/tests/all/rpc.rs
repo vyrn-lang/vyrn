@@ -433,3 +433,50 @@ fn main() -> Int64 {
     let out = run_beside("allow", &[("api/n.vyrn", api)], app);
     assert_eq!(out, "405 POST\n200 -\n405 GET, HEAD\n405 POST\n405 POST\n");
 }
+
+/// `connectClient` writes a module that builds, and a result without a JSON form is
+/// reported at the procedure, not in the generated code.
+#[test]
+fn a_connect_client_builds_and_a_result_without_json_is_reported() {
+    let api = "export type A = { export n: Int64 }\n\
+         export fn one(req: A) -> A {\n    return req.copy()\n}\n";
+    let app = r#"import { connectClient } from "std/web/connect-rpc"
+import { A, one } from connectClient("./a")
+import { print } from "std/io"
+
+fn onOne(id: Int64, res: Validation<A>) {
+    print(match res {
+        Valid(a) => "\{id} \{a.n}",
+        Invalid(issues) => "\{id} \{issues[0].path}",
+    })
+}
+
+fn main() -> Int64 {
+    one(A { n: 1 })
+    return 0
+}
+"#;
+    let dir = std::env::temp_dir().join(format!("vyrn_rpc_connect_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a folder");
+    std::fs::write(dir.join("a.vyrn"), api).expect("the api");
+    std::fs::write(dir.join("app.vyrn"), app).expect("the app");
+    let out = vyrn()
+        .arg("check")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("vyrn check");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+
+    let api = "export type N = { export n: fn(Int64) -> Int64 }\n\
+         fn up(n: Int64) -> Int64 {\n    return n + 1\n}\n\
+         export fn feed() -> N {\n    return N { n: up }\n}\n";
+    let app = "import { connectServer } from \"std/web/connect-rpc\"\n\
+         import { connectHandle } from connectServer(\"./a\")\n\
+         fn main() -> Int64 { return 0 }\n";
+    let out = run_beside("uncodable", &[("a.vyrn", api)], app);
+    assert!(
+        out.contains("procedure `feed` returns `N`, which cannot cross the wire"),
+        "{out}"
+    );
+}

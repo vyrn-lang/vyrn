@@ -78,8 +78,9 @@ fn connectServiceName(contract: String) -> String {
     return name
 }
 
-/// Reports, through `std/generator/diagnostics`, a procedure with more than one parameter or with
-/// one that is not an exported named type; `None` for a clean contract.
+/// Reports, through `std/generator/diagnostics`, a procedure with more than one parameter, with
+/// one that is not an exported named type, or with a result that has no JSON form; `None`
+/// for a clean contract.
 /// `reportHere` anchors it, since reflection gives no declaration line.
 gen fn connectValidateContract(iface: ModuleInterface) -> Option<Code> {
     for f in iface.functions {
@@ -96,6 +97,12 @@ gen fn connectValidateContract(iface: ModuleInterface) -> Option<Code> {
                     "procedure `\{f.name}` takes `\{f.params[0].spelling}`, which this contract does not export as a named type \u{2014} a Connect parameter must be an exported named type so the generated module can decode it",
                 ))
             }
+        }
+        if f.ret != "" && f.retUncodable != "" {
+            return Some(reportHere(
+                Error,
+                "procedure `\{f.name}` returns `\{f.ret}`, which cannot cross the wire: `\{f.retUncodable}` has no JSON form",
+            ))
         }
     }
     return None
@@ -232,7 +239,7 @@ gen fn connectUnifyFn(f: FnCode) -> Code {
             if status == 200 { \{ok} }
             if status == 400 {
                 return match fromJson<ConnectError>(body) {
-                    Valid(err) => Invalid(err.details),
+                    Valid(err) => Invalid(consume err.details),
                     Invalid(issues) => Invalid(issues),
                 }
             }
