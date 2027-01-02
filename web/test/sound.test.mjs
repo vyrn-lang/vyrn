@@ -92,6 +92,10 @@ if (!skip) {
         results[`${name} ${worker}`] = await run(`(${play})(${worker}, "${name}")`);
       }
     }
+    delete served["/vyrn-sound.js"];
+    await goto(`http://127.0.0.1:${server.address().port}/`);
+    results.alone = await run(`import("/wasi-min.js").then(async ({ runVyrn }) =>
+      (await runVyrn(await (await fetch("/steps.wasm")).arrayBuffer())).stdout)`);
   }, ["--autoplay-policy=no-user-gesture-required"]);
   server.close();
   server.closeAllConnections();
@@ -136,4 +140,8 @@ test("a closed room echoes and the open air does not, with and without a worker"
     assert.ok(lengths[0] < 9600 * 1.3, `${lengths}`);
     assert.ok(lengths[1] > 14400, `${lengths}`);
   }
+});
+
+test("a page that does not serve vyrn-sound.js is told that there is no sound", { skip }, () => {
+  assert.equal(results.alone, "SDL 3 is not installed and not beside the program\n");
 });

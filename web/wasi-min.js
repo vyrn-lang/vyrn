@@ -184,7 +184,8 @@ async function foreignLibraries(module, hooks, host) {
     }
     k = past(k + 4);
     for (let records = Number(parts[k++]); records > 0; records--) k = past(k);
-    out[field] = libraries[name][field.replace(/\$c$/, "")] ?? (() => 0);
+    // `false` becomes the 0 of every number, a `BigInt` too.
+    out[field] = libraries[name][field.replace(/\$c$/, "")] ?? (() => false);
   }
   return out;
 }
