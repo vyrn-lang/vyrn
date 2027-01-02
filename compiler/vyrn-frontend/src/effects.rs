@@ -390,10 +390,10 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
 pub struct Walked {
     /// The frame's name, which keys a lambda frame by its line.
     pub name: crate::ast::Name,
-    /// The atoms of the frame's own statements, calls left out.
+    /// The atoms of the frame's own statements, calls and module state left out.
     pub own: Effects,
-    /// The `mut` globals the frame's own statements use, each with whether one
-    /// stores into it.
+    /// The globals the frame's own statements use, each with whether one stores into it. The
+    /// judgment says which of them are module state and which are constants.
     pub state: Vec<(crate::ast::Name, bool)>,
     pub calls: Vec<Call>,
     /// The frames of the lambdas it builds, as offsets forward in
@@ -512,6 +512,8 @@ pub struct Bounded {
     pub line: usize,
     /// The atoms of the rows' own statements, calls left out.
     pub own: Effects,
+    /// The globals the rows use that they may not use as module state.
+    pub state: Vec<crate::ast::Name>,
     /// The calls the rows make, as places in [`Walked::calls`].
     pub calls: Vec<usize>,
 }

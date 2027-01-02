@@ -1,0 +1,21 @@
+import { print } from "std/io"
+import { parallelMap } from "std/parallel"
+
+let table = squares(100)
+
+fn squares(count: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for i in 0..count {
+        out.push(i * i)
+    }
+    return out
+}
+
+fn squareOf(n: Int64) -> Int64 {
+    return table[n]
+}
+
+fn main() -> Int64 {
+    print(parallelMap([3, 4, 5], n -> squareOf(n)))
+    return 0
+}

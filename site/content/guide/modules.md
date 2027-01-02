@@ -59,7 +59,17 @@ Module state has a price:
 - Tests of such a function depend on their order.
 - A server whose `handle` changes module state is limited to one worker.
 
-For a constant, use `let` without `mut`.
+## Constants {#constants}
+
+A `let` without `mut` outside a function is a constant if its value is only computed. Functions of the same file can make the value:
+
+[constants](../../guide/constants.vyrn)
+
+1. `let table = squares(100)` Made once, before `main` starts.
+2. `table[n]` [Jobs](/guide/threads.html) and [generators](/guide/generators.html) can read it.
+
+- The values are made from the top of the file down. If `squares` needs another `let`, that one has to stand above `table`.
+- A `let` that reads the clock or a file is module state, and jobs cannot read it.
 
 ## Tests beside the code {#tests}
 

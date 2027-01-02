@@ -11,4 +11,4 @@ summary: allocating rows 11 (4 in loops), growing rows 0 (0 in loops), copies 0 
   checkAll: trap-free: yes; kernel: no, its effect set is alloc
   iterationsFor: trap-free: yes; kernel: no, the loop at line 43 is no counter loop
   run: trap-free: yes; kernel: no, its effect set is alloc, write-output
-  main: trap-free: yes; kernel: no, its effect set is alloc, write-output, module-state
+  main: trap-free: yes; kernel: no, its effect set is alloc, write-output

@@ -1,0 +1,2 @@
+a_host_function_is_called_from_main_on.vyrn:7:0: initializer of `start` may not call `now`: a module-state initializer runs before `main`, and a host function is ready from `main` on
+a_host_function_is_called_from_main_on.vyrn:9:0: initializer of `later` may not call `now` (via twice -> now): a module-state initializer runs before `main`, and a host function is ready from `main` on

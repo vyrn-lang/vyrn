@@ -1,0 +1,7 @@
+an_initializer_may_not_call_a_function_that_reads_later_state.vyrn:34:0: initializer of `called` calls `add`, which uses `later` before it has a value: declare `later` above `called`
+an_initializer_may_not_call_a_function_that_reads_later_state.vyrn:36:0: initializer of `chained` calls `add` (via over -> add), which uses `later` before it has a value: declare `later` above `chained`
+an_initializer_may_not_call_a_function_that_reads_later_state.vyrn:38:0: initializer of `given` calls `add`, which uses `later` before it has a value: declare `later` above `given`
+an_initializer_may_not_call_a_function_that_reads_later_state.vyrn:42:0: initializer of `fromHeld` calls `kept`, which uses `later` before it has a value: declare `later` above `fromHeld`
+an_initializer_may_not_call_a_function_that_reads_later_state.vyrn:44:0: initializer of `method` calls `P.size`, which uses `later` before it has a value: declare `later` above `method`
+an_initializer_may_not_call_a_function_that_reads_later_state.vyrn:46:0: initializer of `ruled` may make a `Known`, whose rule reads `later` before it has a value: declare `later` above `ruled`
+an_initializer_may_not_call_a_function_that_reads_later_state.vyrn:48:0: initializer of `itself` calls `again`, which uses `itself` before it has a value

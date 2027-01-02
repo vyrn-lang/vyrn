@@ -10,4 +10,4 @@ summary: allocating rows 1 (0 in loops), growing rows 1 (1 in loops), copies 0 (
     requires n <= v.length and n <= out.length (inferred); every caller shows it: `rounds`
     ensures n <= result.length and result.length <= out.length and out.length <= result.length (inferred); each return shows it
   rounds: trap-free: yes, the logic kernel proves its 2 removed checks; kernel: no, its effect set is alloc
-  main: trap-free: yes; kernel: no, its effect set is alloc, write-output, module-state
+  main: trap-free: yes; kernel: no, its effect set is alloc, write-output

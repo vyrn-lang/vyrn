@@ -88,6 +88,9 @@ intrinsic fn blockPut<T>(at: Addr, x: consume T)
 /// was made, and returns what `parRun` does.
 intrinsic fn runTurns(at: Addr, by: Addr) -> Addr
 
+/// Gives each constant of the program its value: in a worker's memory no initializer ran.
+intrinsic fn makeConstants() effects alloc + trap + unbounded
+
 /// The value of the block at `at`, which was filled in a memory where each
 /// block lay `by` bytes lower. Frees that block; the value owns the others.
 intrinsic fn blockMoved<T>(at: Addr, by: Addr) -> T
@@ -139,10 +142,25 @@ fn span(n: Addr) -> Addr {
     return p - 8
 }
 
-/// A worker's first call for a job: an empty heap, and the address where the
-/// host puts the job's image of `n` bytes.
-export extern fn parRoom(n: Addr) -> Addr {
+/// One more than where the heap of a worker's jobs starts, past the program's constants. 0 until
+/// they are made.
+let mut floor: Addr = 0
+
+/// Empties the heap, but for its first `top` bytes of blocks.
+fn emptyTo(top: Addr) {
     fill(heapBase(), 0, partAt(heapBase(), "Heap.out") - heapBase())
+    storeAddrAt(heapBase(), "Heap.top", top)
+}
+
+/// A worker's first call for a job: a heap that holds the constants alone, and the address
+/// where the host puts the job's image of `n` bytes.
+export extern fn parRoom(n: Addr) -> Addr {
+    if floor == 0 {
+        emptyTo(0)
+        makeConstants()
+        floor = loadAddrAt(heapBase(), "Heap.top") + 1
+    }
+    emptyTo(floor - 1)
     return span(n)
 }
 

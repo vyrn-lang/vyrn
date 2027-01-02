@@ -51,7 +51,7 @@ use vyrn_frontend::session::Session;
 use crate::Instance;
 
 /// The format word that opens an entry.
-const TAG: &str = "stdrows16";
+const TAG: &str = "stdrows17";
 
 /// The stored rows of a program's given functions, each decoded once from
 /// its module's entry and named as the program names it.
@@ -411,7 +411,9 @@ fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut dyn Spelt)) {
     let j = &mut s.judgment;
     for w in &mut j.frames {
         frame_name(&mut w.name, f);
-        for (g, _) in &mut w.state {
+        for g in (w.state.iter_mut().map(|(g, _)| g))
+            .chain(w.bounded.iter_mut().flat_map(|b| &mut b.state))
+        {
             f(g);
         }
         for c in &mut w.calls {
@@ -447,7 +449,7 @@ fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut dyn Spelt)) {
         f(c);
         (subst.iter_mut().filter_map(|(_, a)| a.ty_mut())).for_each(|t| type_names(t, f));
     }
-    for c in &mut s.fenced.calls {
+    for c in s.fenced.calls.iter_mut().chain(&mut s.fenced.state) {
         f(c);
     }
 }
@@ -1269,6 +1271,7 @@ impl<'a> Enc<'a> {
                 });
                 e.u(l.line);
                 e.u(mask_of(l.own));
+                e.list(l.state.iter(), |e, g| e.s(g));
                 e.list(l.calls.iter(), |e, c| e.u(*c));
             });
             e.list(f.held.iter(), |e, h| {
@@ -1321,6 +1324,7 @@ impl<'a> Enc<'a> {
             });
         });
         self.opt(s.fenced.impure.as_deref());
+        self.list(s.fenced.state.iter(), |e, g| e.s(g));
         self.list(s.fenced.calls.iter(), |e, c| e.s(c));
     }
 
@@ -1565,6 +1569,7 @@ impl<'t> Dec<'t> {
                     },
                     line: d.u()?,
                     own: set_of(d.u()?),
+                    state: d.list(Dec::name)?,
                     calls: d.list(Dec::u)?,
                 })
             })?,
@@ -1646,6 +1651,7 @@ impl<'t> Dec<'t> {
         };
         let fenced = Fenced {
             impure: self.opt(Dec::s)?,
+            state: self.list(Dec::name)?,
             calls: self.list(Dec::name)?,
         };
         Some(Stored { judgment, fenced })

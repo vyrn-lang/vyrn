@@ -221,7 +221,7 @@ impl<'p> Fn_<'_, 'p> {
             ));
         }
         let Some(mut out) = vyrn_lower::lanes::outline(body, lanes) else {
-            return here("it reads module state, or an element borrowed before it");
+            return here("it reads a module `let`, or an element borrowed before it");
         };
         out.body
             .params

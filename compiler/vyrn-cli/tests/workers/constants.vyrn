@@ -1,0 +1,58 @@
+// A `let` whose value is only computed is a constant: jobs, turns of a loop, a generator
+// and the rule of a type read it. Functions of this module make it.
+import { Cpu, Kernels } from "std/gpu/kernels"
+import { print } from "std/io"
+import { parallelMap } from "std/parallel"
+
+fn squares(n: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for i in 0..n {
+        out.push(i * i)
+    }
+    return out
+}
+
+let table = squares(10)
+
+let last = lastOf(table)
+
+fn lastOf(xs: Array<Int64>) -> Int64 {
+    return xs[xs.length - 1]
+}
+
+let colors: Map<String, Int64> = ["red": 1, "green": 2]
+
+let doubled = table.map(twice)
+
+fn twice(n: Int64) -> Int64 {
+    return n * 2
+}
+
+type Color = String where isColor(value)
+
+fn isColor(text: String) -> Bool {
+    return colors[text] != None
+}
+
+let first: Color = "red"
+
+fn look(i: Int64) -> Int64 {
+    return table[i % 10] + doubled[1] + last + (colors["green"] ?? 0)
+}
+
+fn main() -> Int64 {
+    let mut rows: Array<Int64> = []
+    for i in 0..2000 {
+        rows.push(i)
+    }
+    let texts = parallelMap(rows, i -> "\{look(i)}")
+    print(texts == rows.map(i -> "\{look(i)}"))
+    let device = Cpu.threads()
+    let mut seen = [0, 0, 0]
+    parallel i in device.lanes(3) {
+        seen[i] = look(i)
+    }
+    print(seen)
+    print("\{first} \{Color?("green")} \{Color?("pink")}")
+    return 0
+}

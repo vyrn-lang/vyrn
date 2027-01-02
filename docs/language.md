@@ -1426,8 +1426,9 @@ A remote specifier is `github:owner/repo@ref/path`, `gist:user/id[@rev]/file` or
 
 A top-level `let` or `let mut` lives for the whole program and is shared by every function in its module. State initializes once, before `main`, in link order: a module's dependencies first, then its own bindings in declaration order.
 
-- An initializer may use literals, operators, builtins and functions imported from another module. Calling a function of the same module is refused, because its state may not exist yet.
-- An initializer that reads a later binding is refused.
+- A `let` without `mut` is a constant if making its value only allocates and computes. A read of a constant is no effect, so a job, a turn of a `parallel` loop, a `gen fn` and the function of a `where` rule may read it. A `let` made from the clock, a file or a `let mut` is module state. A GPU kernel takes the value as an argument. A worker that runs jobs makes the constants once for itself.
+- An initializer may call a function of its own module. One that reads itself or a later binding is refused, whether by its name, through a function, a method or a function value that it runs, or by the rule of a type it makes a value of. The message says which binding to move up.
+- An initializer calls no host function, not through another function either: the host is ready from `main` on.
 
 An exported handler reads and writes module state across calls from a host, so a host can drive an event loop: see `export extern fn` below.
 
@@ -1768,7 +1769,7 @@ Each line is a program the compiler refuses, and the reason.
 - A `gen fn` that reaches an effect: a build must be deterministic.
 - A waiting call without `await`, and `await` before a call that does not wait: the mark shows where other code may run.
 - A module-state initializer that waits: state is set before `main` runs.
-- A module-state initializer that calls a function of its own module or reads later state.
+- A module-state initializer that reads later state, itself or through what it runs.
 - Two modules' exports of one name imported flat into one module.
 - A function or type name declared twice. Every body is still checked, under each declaration, so one run prints every error.
 - `x.m()` where two protocols declare `m` for the receiver: name one, `x::P.m()`.

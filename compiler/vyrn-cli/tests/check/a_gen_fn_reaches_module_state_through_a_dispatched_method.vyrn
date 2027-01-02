@@ -1,4 +1,4 @@
-let counter: Int64 = 5
+let mut counter: Int64 = 5
 
 type P = { x: Int64 }
 

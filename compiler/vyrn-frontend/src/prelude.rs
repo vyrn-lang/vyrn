@@ -2033,6 +2033,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("blockPut", Spec::Blocks),
             op("blockMoved", Spec::Blocks),
             op("runTurns", Spec::Blocks),
+            op("makeConstants", Spec::Blocks),
             op("places$moveInto", Spec::Blocks),
             op("translated", Spec::Translated),
             op("translates", Spec::Translates),

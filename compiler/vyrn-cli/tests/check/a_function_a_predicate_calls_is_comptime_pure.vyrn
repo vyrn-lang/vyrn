@@ -1,4 +1,4 @@
-let limit: Int64 = 4
+let mut limit: Int64 = 4
 
 fn under(value: String) -> Bool {
     return value.byteLength < limit

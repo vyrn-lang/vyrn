@@ -6,7 +6,7 @@
 use crate::ast::{NodeMap, NodeSet};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::ast::*;
 use crate::consteval;
@@ -43,6 +43,8 @@ macro_rules! cerr_at {
         cerr!($line, $($arg)*).at(col, end_col)
     }};
 }
+
+mod constants;
 
 /// `d` as the mismatch of argument `i` of `callee`, or of the receiver where `i` is `None`, if it
 /// is the one [`Checker::unify`] states with no callee to name.
@@ -1640,7 +1642,8 @@ fn check_accum_inner(
 
     // 2b. Module state, in declaration order. A failed global still binds, as
     //     `Err`, so bodies that read it do not cascade "unknown variable".
-    in_bodies += checker.check_globals(program, &mut out, &mut refused);
+    let (given, inits) = checker.check_globals(program, &mut out, &mut refused);
+    in_bodies += given;
     // The check before this one named what its calls derive, and that is written by now.
     if bodies_from > 0 {
         checker.acc.borrow_mut().derive.clear();
@@ -1781,8 +1784,27 @@ fn check_accum_inner(
     let dispatched = (earlier.iter()).flat_map(|r| &r.stored.dispatched);
     let dispatched = dispatched.chain(&effects.dispatched);
     let owned = earlier.into_iter().chain(&acc.record).map(|r| &r.owned);
-    let owned = owned.collect();
-    check_comptime_purity(program, &effects.through, dispatched, owned, &mut out);
+    let owned: Vec<_> = owned.collect();
+    let before = out.len();
+    let constants = constants::find(
+        program,
+        (&effects.through, &owned),
+        &checker,
+        &inits,
+        dispatched.clone(),
+        &mut refused,
+        &mut out,
+    );
+    in_bodies += out.len() - before;
+    let constant = |g: &str| constants.iter().any(|c| c == g);
+    check_comptime_purity(
+        program,
+        &effects.through,
+        dispatched,
+        owned,
+        &constant,
+        &mut out,
+    );
     for d in &mut out {
         d.name_union(&program.type_decls);
         d.speak(&program.spellings);
@@ -1824,6 +1846,7 @@ fn check_accum_inner(
         asks: required_asks.into_iter().chain(acc.asks).collect(),
         reads,
         trapped: acc.trapped.into_iter().collect(),
+        constants,
         ..r
     });
     (out, binders, effects, derived, typed, record)
@@ -2282,6 +2305,8 @@ pub struct Recorded {
     /// Each type a value of which enters an `any P`, for [`crate::any::close`].
     /// Each is with the module whose body does it, `None` for the root.
     pub entered: Vec<(Option<Name>, crate::any::Entry)>,
+    /// The module `let`s that are constants ([`constants`]), in order.
+    pub constants: Vec<String>,
 }
 
 /// Where the arguments of a call go that gives some by name.
@@ -2319,6 +2344,7 @@ impl Recorded {
         for (from, tos) in tail.coercions {
             self.coercions.entry(from).or_default().extend(tos);
         }
+        self.constants = tail.constants;
         for e in tail.entered {
             if !self.entered.contains(&e) {
                 self.entered.push(e);
@@ -4916,34 +4942,15 @@ impl<'a> Checker<'a> {
     /// Checks every global in declaration order and records its type in
     /// `self.globals`. An initializer sees only earlier globals. A failed one
     /// binds as `Type::Err` and joins `refused`. Returns how many diagnostics
-    /// the initializers gave.
+    /// the initializers gave, and the impls each dispatches to.
     fn check_globals(
         &self,
         program: &Program,
         out: &mut Vec<Diagnostic>,
         refused: &mut HashSet<String>,
-    ) -> usize {
+    ) -> (usize, Vec<Vec<Name>>) {
         let before = out.len();
-        // No initializer may call an `extern` function (the host is not ready
-        // before `main`) or a protocol method. An ordinary function is legal
-        // only from another module, which initializes first.
-        let mut forbidden: HashSet<String> = program
-            .functions
-            .iter()
-            .filter(|f| f.is_extern || f.is_export_extern)
-            .map(|f| f.name.to_string())
-            .collect();
-        for p in &program.protocols {
-            for m in &p.methods {
-                forbidden.insert(m.name.clone());
-            }
-        }
-        let fn_module: HashMap<&str, &Option<Name>> = program
-            .functions
-            .iter()
-            .filter(|f| !f.is_extern && !f.is_export_extern)
-            .map(|f| (f.name.as_str(), &f.module))
-            .collect();
+        let mut inits = Vec::with_capacity(program.globals.len());
         let all_globals: HashSet<&str> = program.globals.iter().map(|g| g.name.as_str()).collect();
         let mut ready: HashSet<String> = HashSet::new();
         for (i, g) in program.globals.iter().enumerate() {
@@ -4952,6 +4959,7 @@ impl<'a> Checker<'a> {
             self.frame.borrow_mut().here = g.module.clone();
             // A literal initializer's range error names the global's line.
             *self.stmt_line.borrow_mut() = g.line;
+            let dispatched = self.acc.borrow().stored.dispatched.len();
             let bty = self.unit(|| -> Result<Type, Diagnostic> {
                 if let (Some(_), None, Some(ty)) = (g.held, &g.module, &g.ty) {
                     self.ensure_type_exists(ty, g.line)?;
@@ -4961,16 +4969,7 @@ impl<'a> Checker<'a> {
                     };
                 }
                 // Before typing, so the refusal names the call or read.
-                init_restrictions(
-                    &g.init,
-                    &forbidden,
-                    &fn_module,
-                    &g.module,
-                    &all_globals,
-                    &ready,
-                    &g.name,
-                    g.line,
-                )?;
+                init_restrictions(&g.init, &all_globals, &ready, &g.name, g.line)?;
                 if let Some(declared) = &g.ty {
                     self.ensure_type_exists(declared, g.line)?;
                 }
@@ -5043,9 +5042,11 @@ impl<'a> Checker<'a> {
                 .borrow_mut()
                 .insert(g.name.clone(), (decl, binding));
             ready.insert(g.name.clone());
+            let to = &self.acc.borrow().stored.dispatched[dispatched..];
+            inits.push(to.iter().map(|(_, to)| to.into()).collect());
         }
         self.reader.set(None);
-        out.len() - before
+        (out.len() - before, inits)
     }
 
     /// Types `f`'s signature and body as the reader `body`, and hands back
@@ -12725,6 +12726,7 @@ fn check_comptime_purity<'a>(
     through: &'a NodeSet,
     dispatched: impl Iterator<Item = &'a (String, String)>,
     owned: Vec<&'a NodeMap<String>>,
+    constant: &'a dyn Fn(&str) -> bool,
     out: &mut Vec<Diagnostic>,
 ) {
     let fn_map = by_name(program);
@@ -12749,9 +12751,8 @@ fn check_comptime_purity<'a>(
     if roots.is_empty() {
         return;
     }
-    let state = |g: &crate::ast::GlobalDecl| !g.setting;
-    let cx = FenceCx::new(program, through, dispatched, owned, state, Effect::gen);
-    let mut fence = Fence::new(cx);
+    let cx = FenceCx::new(program, through, dispatched, owned, Effect::gen);
+    let mut fence = Fence::new(cx, constant);
 
     for (g, pred) in roots {
         if let Some((path, reason)) = fence.search(&g.name) {
@@ -12797,26 +12798,34 @@ pub struct Fence<'p> {
     /// A function's own violation and call edges depend on its body alone, so
     /// they are computed once and shared by every root's search.
     facts: HashMap<&'p str, Fenced>,
+    /// Whether a function may read the module state of this name.
+    fixed: Box<dyn Fn(&str) -> bool + 'p>,
 }
 
 impl<'p> Fence<'p> {
-    fn new(cx: FenceCx<'p>) -> Self {
-        let facts = HashMap::new();
-        Fence { cx, facts }
+    fn new(cx: FenceCx<'p>, fixed: impl Fn(&str) -> bool + 'p) -> Self {
+        Fence {
+            cx,
+            facts: HashMap::new(),
+            fixed: Box::new(fixed),
+        }
     }
 
     /// The fence of what the logic reads as a function: one that answers by its
     /// arguments alone, so it reads no input and no state that changes, and writes none.
     pub fn of_answers(program: &'p Program, record: &'p Recorded) -> Self {
         let answers = |e: Effect| e.gen() && !matches!(e, Effect::FsRead | Effect::FsList);
-        Fence::new(FenceCx::new(
+        let cx = FenceCx::new(
             program,
             &record.stored.through,
             record.stored.dispatched.iter(),
             vec![&record.owned],
-            |g| g.mutable,
             answers,
-        ))
+        );
+        let fixed: HashSet<&str> = (program.globals.iter().filter(|g| !g.mutable))
+            .map(|g| g.name.as_str())
+            .collect();
+        Fence::new(cx, move |g| fixed.contains(g))
     }
 
     /// Why the function `root` is refused, and the shortest chain of calls, from
@@ -12831,11 +12840,15 @@ impl<'p> Fence<'p> {
                 continue;
             };
             let cx = &self.cx;
-            let Fenced { impure, calls } = self.facts.entry(cur).or_insert_with(|| match &f.body {
-                Body::Written(body) => cx.row(f, body),
-                Body::Given(_) => (cx.program.given.fenced(&f.name).cloned())
-                    .unwrap_or_else(|| panic!("the given `{}` has no stored row", f.name)),
-            });
+            let facts = self.facts.entry(cur).or_insert_with(|| cx.row_of(f));
+            let Fenced {
+                impure,
+                state,
+                calls,
+            } = facts;
+            if state.iter().any(|g| !(self.fixed)(g)) {
+                return Some((path, "reads or writes module state".to_string()));
+            }
             if let Some(reason) = impure.clone().or_else(|| cx.refused(calls)) {
                 return Some((path, reason));
             }
@@ -12862,7 +12875,6 @@ pub fn fenced(program: &Program, record: &Recorded) -> HashMap<String, Fenced> {
         &record.stored.through,
         record.stored.dispatched.iter(),
         vec![&record.owned],
-        |g| !g.setting,
         Effect::gen,
     );
     (program.functions.iter())
@@ -12894,7 +12906,6 @@ impl<'p> FenceCx<'p> {
         through: &'p NodeSet,
         dispatched: impl Iterator<Item = &'p (String, String)>,
         owned: Vec<&'p NodeMap<String>>,
-        state: impl Fn(&crate::ast::GlobalDecl) -> bool,
         allows: impl Fn(Effect) -> bool,
     ) -> Self {
         let mut impls_called: HashMap<&str, Vec<Name>> = HashMap::new();
@@ -12911,10 +12922,7 @@ impl<'p> FenceCx<'p> {
                     ))
                 })
                 .collect(),
-            // A setting is one constant for the whole build, so a generator may read it.
-            globals: (program.globals.iter().filter(|g| state(g)))
-                .map(|g| g.name.clone())
-                .collect(),
+            globals: program.globals.iter().map(|g| g.name.clone()).collect(),
             through,
             impls_called,
             owned,
@@ -12933,11 +12941,16 @@ impl<'p> FenceCx<'p> {
     fn row(&self, f: &Function, body: &Block) -> Fenced {
         let (calls, owned) = calls(body, self.through, &self.fns, &self.owned);
         let mut calls: Vec<Name> = calls.into_iter().collect();
+        let (state, values) = names_read(&f.params, body, self);
+        // A function given as a value may be called.
+        calls.extend(
+            values
+                .into_iter()
+                .filter(|v| !calls.contains(v))
+                .collect::<Vec<_>>(),
+        );
         calls.sort_unstable();
-        let impure = match touches_globals(&f.params, body, &self.globals, self.through) {
-            true => Some("reads or writes module state".to_string()),
-            false => self.refused(&calls),
-        };
+        let impure = self.refused(&calls);
         // A method call edge reaches the impl the check dispatched it to.
         calls.extend(
             self.impls_called
@@ -12947,17 +12960,32 @@ impl<'p> FenceCx<'p> {
                 .cloned(),
         );
         calls.extend(owned);
-        Fenced { impure, calls }
+        Fenced {
+            impure,
+            state,
+            calls,
+        }
+    }
+
+    /// [`FenceCx::row`] of `f`, a given function's from its module's own load.
+    fn row_of(&self, f: &Function) -> Fenced {
+        match &f.body {
+            Body::Written(body) => self.row(f, body),
+            Body::Given(_) => (self.program.given.fenced(&f.name).cloned())
+                .unwrap_or_else(|| panic!("the given `{}` has no stored row", f.name)),
+        }
     }
 }
 
 /// What the generation fence reads of one function: why its body is impure on
-/// its own, and every function it calls, the impls it dispatches to included.
+/// its own, the module state it names, and every function it calls or gives as a value, the
+/// impls it dispatches to included.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Fenced {
-    /// The sentence's reason, from the first impure call in `calls` order or a
-    /// read or write of module state.
+    /// The sentence's reason, from the first impure call in `calls` order.
     pub impure: Option<String>,
+    /// The module state it reads or writes, in order of name.
+    pub state: Vec<Name>,
     pub calls: Vec<Name>,
 }
 
@@ -13062,39 +13090,50 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
     }
 }
 
-/// Whether `f` reads or writes a global no local of the same name shadows.
-/// Conservative: a name shadowed in one scope and global in another counts.
-fn touches_globals(
-    params: &[Param],
-    body: &Block,
-    globals: &HashSet<String>,
-    through: &NodeSet,
-) -> bool {
-    if globals.is_empty() {
-        return false;
-    }
-    let params: HashSet<String> = params.iter().map(|p| p.name.to_string()).collect();
-    global_ref_block(body, globals, through, &params)
+/// The module state that `body` reads or writes and the functions it gives as values, each in
+/// order of name, where no local of the same name shadows them.
+fn names_read(params: &[Param], body: &Block, cx: &FenceCx) -> (Vec<Name>, Vec<Name>) {
+    let mut v = NamesRead {
+        globals: &cx.globals,
+        through: cx.through,
+        fns: &cx.fns,
+        state: Default::default(),
+        values: Default::default(),
+    };
+    let mut locals = (params.iter().filter(|p| v.shadows(&p.name)))
+        .map(|p| p.name.to_string())
+        .collect();
+    body_block(body, &mut locals, &mut v);
+    (
+        v.state.into_iter().collect(),
+        v.values.into_iter().collect(),
+    )
 }
 
 /// A name a global answers to and no local shadows is a reference, whether
-/// read, written, dropped or called.
-struct GlobalRef<'a> {
+/// read, written, dropped or called. A function's name that is no callee is its value.
+struct NamesRead<'a> {
     globals: &'a HashSet<String>,
     /// The calls of a value of `fn` type ([`StoredFnEffects::through`]).
     through: &'a NodeSet,
-    found: bool,
+    fns: &'a HashMap<&'a str, &'a Function>,
+    state: BTreeSet<Name>,
+    values: BTreeSet<Name>,
 }
 
-impl GlobalRef<'_> {
+impl NamesRead<'_> {
     fn hit(&mut self, n: &str, locals: &HashSet<String>) {
-        if self.globals.contains(n) && !locals.contains(n) {
-            self.found = true;
+        if self.globals.contains(n) && !locals.contains(n) && !self.state.contains(n) {
+            self.state.insert(n.into());
         }
     }
 }
 
-impl BodyVisit<'_> for GlobalRef<'_> {
+impl BodyVisit<'_> for NamesRead<'_> {
+    fn shadows(&self, name: &str) -> bool {
+        self.globals.contains(name) || self.fns.contains_key(name)
+    }
+
     fn stmt(&mut self, s: &Stmt, locals: &HashSet<String>) {
         match s {
             Stmt::Assign { name, .. } | Stmt::Store { name, .. } | Stmt::Drop { name, .. } => {
@@ -13105,11 +13144,13 @@ impl BodyVisit<'_> for GlobalRef<'_> {
     }
 
     fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
-        if self.found {
-            return false;
-        }
         match e {
-            Expr::Var { name, .. } => self.hit(name, locals),
+            Expr::Var { name, .. } => match self.fns.get(name.as_str()) {
+                Some(f) if !locals.contains(name) && !self.values.contains(&f.name) => {
+                    self.values.insert(f.name.clone());
+                }
+                _ => self.hit(name, locals),
+            },
             // Calling a fn-typed global reads it. Functions and module state
             // share one namespace, so a declared function never collides. A dot
             // call may mean a member with the name of module state.
@@ -13120,34 +13161,12 @@ impl BodyVisit<'_> for GlobalRef<'_> {
             }
             _ => {}
         }
-        !self.found
+        true
     }
-}
-
-/// Whether a block references a global that no local shadows where it is
-/// read. `local` holds the names bound outside the block; the walk adds each
-/// binder of the block for the scope it starts.
-fn global_ref_block(
-    b: &Block,
-    globals: &std::collections::HashSet<String>,
-    through: &NodeSet,
-    local: &std::collections::HashSet<String>,
-) -> bool {
-    let mut locals = local.clone();
-    let mut v = GlobalRef {
-        globals,
-        through,
-        found: false,
-    };
-    body_block(b, &mut locals, &mut v);
-    v.found
 }
 
 /// Holds the first violation of [`init_restrictions`].
 struct InitRules<'a> {
-    forbidden: &'a HashSet<String>,
-    fn_module: &'a HashMap<&'a str, &'a Option<Name>>,
-    own_module: &'a Option<Name>,
     all_globals: &'a HashSet<&'a str>,
     ready: &'a HashSet<String>,
     own_name: &'a str,
@@ -13170,30 +13189,25 @@ impl BodyVisit<'_> for InitRules<'_> {
         }
         let (own_name, line) = (DeclName(self.own_name), self.line);
         match e {
-            // A binder of the initializer shadows module state and a function
-            // of its name.
-            Expr::Var { name, .. } | Expr::Call { name, .. } if locals.contains(name) => true,
+            // A binder of the initializer shadows module state of its name.
+            Expr::Var { name, .. } if locals.contains(name) => true,
             Expr::Var { name, .. }
                 if self.all_globals.contains(name.as_str()) && !self.ready.contains(name) =>
             {
                 if name == self.own_name {
                     self.fail(cerr!(line, GlobalReadsItself, own_name));
                 } else {
-                    self.fail(cerr!(line, GlobalReadsLater, own_name, name = DeclName(name)));
+                    self.fail(cerr!(
+                        line,
+                        GlobalReadsLater,
+                        own_name,
+                        name = DeclName(name)
+                    ));
                 }
                 false
             }
-            Expr::Call { name, .. }
-                // Only imported modules are initialized first, so a
-                // same-module function is forbidden with the externs.
-                if self.forbidden.contains(name)
-                    || matches!(self.fn_module.get(name.as_str()), Some(m) if *m == self.own_module) =>
-            {
-                self.fail(cerr!(line, GlobalCalls, own_name, name));
-                false
-            }
-            // No valid initializer holds a lambda. An expression body is
-            // walked so the deeper diagnostic fires; a block body is not.
+            // The type of an expression lambda is its body's, so what it names is typed
+            // here. [`constants::find`] follows what a block lambda runs.
             Expr::Lambda {
                 body: LambdaBody::Block(_),
                 ..
@@ -13203,25 +13217,16 @@ impl BodyVisit<'_> for InitRules<'_> {
     }
 }
 
-/// Returns the first violation of a module-state initializer's rules: it
-/// reads no later global and not itself, and calls only builtins,
-/// constructors and functions imported from another module, which
-/// initialize first.
-#[allow(clippy::too_many_arguments)]
+/// Returns the first violation of what a module-state initializer may read
+/// itself: no later global and not its own. [`constants::find`] follows what it calls.
 fn init_restrictions(
     e: &Expr,
-    forbidden: &HashSet<String>,
-    fn_module: &HashMap<&str, &Option<Name>>,
-    own_module: &Option<Name>,
     all_globals: &HashSet<&str>,
     ready: &HashSet<String>,
     own_name: &str,
     line: usize,
 ) -> Result<(), Diagnostic> {
     let mut v = InitRules {
-        forbidden,
-        fn_module,
-        own_module,
         all_globals,
         ready,
         own_name,

@@ -37,12 +37,12 @@ summary: allocating rows 17 (7 in loops), growing rows 6 (5 in loops), copies 0 
     ensures result >= 0 (inferred); each return shows it
   modulusOf: trap-free: yes; kernel: yes, emulated Int64
   thirdSequence: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc, read-input
-  countKmers: trap-free: no, it calls `panic` at line 53; kernel: no, its effect set is alloc, module-state, trap
+  countKmers: trap-free: no, it calls `panic` at line 53; kernel: no, its effect set is alloc, trap
   unpack: trap-free: no, it keeps an index check at line 78; kernel: no, its effect set is alloc
   pack: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc
   fixed3: trap-free: yes, the logic kernel proves its 3 removed checks; kernel: no, its effect set is alloc
   ranked: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc
-  report: trap-free: no, it calls `countKmers` at line 118, which is not trap-free; kernel: no, its effect set is alloc, write-output, module-state, trap
-  countOf: trap-free: no, it calls `countKmers` at line 127, which is not trap-free; kernel: no, its effect set is alloc, module-state, trap
+  report: trap-free: no, it calls `countKmers` at line 118, which is not trap-free; kernel: no, its effect set is alloc, write-output, trap
+  countOf: trap-free: no, it calls `countKmers` at line 127, which is not trap-free; kernel: no, its effect set is alloc, trap
   syntheticSequence: trap-free: yes, the logic kernel proves its 4 removed checks; kernel: no, its effect set is alloc
-  main: trap-free: no, it calls `report` at line 159, which is not trap-free; kernel: no, its effect set is alloc, read-input, write-output, module-state, trap
+  main: trap-free: no, it calls `report` at line 159, which is not trap-free; kernel: no, its effect set is alloc, read-input, write-output, trap

@@ -1,0 +1,4 @@
+a_value_that_differs_between_runs_is_no_constant.vyrn:22:0: `parallelMap` takes a `f` whose effects are at most `alloc`, `trap`, `unbounded`, and the function given here also has `module-state`; the lambda calls `isLate` at line 22, which uses module state at line 14
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
+a_value_that_differs_between_runs_is_no_constant.vyrn:23:0: `parallelMap` takes a `f` whose effects are at most `alloc`, `trap`, `unbounded`, and the function given here also has `module-state`; the lambda calls `more` at line 23, which uses module state at line 18
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own

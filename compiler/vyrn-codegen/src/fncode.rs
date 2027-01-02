@@ -28,6 +28,9 @@ use vyrn_lower::{lanes, World};
 
 use crate::direct::Num;
 
+/// Why a kernel reads no module `let`.
+const STATE: &str = "a read of a module `let`, which no kernel holds: give the function its value";
+
 /// What a value is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -1496,7 +1499,8 @@ impl<'p, 'b> Frame<'_, 'p, 'b> {
         if let Some((_, n)) = self.place_type(base).ok().and_then(|ty| self.w.fixed(&ty)) {
             return Ok(self.number(PLAIN, n.into()));
         }
-        let a = self.array(base).ok_or("a length of no `read` array")?;
+        let why = || (base.global()).map_or("a length of no `read` array", |_| STATE);
+        let a = self.array(base).ok_or_else(why)?;
         Ok(self.make(PLAIN, |to| Step::Length(to, a)))
     }
 
@@ -2057,11 +2061,11 @@ impl<'p, 'b> Frame<'_, 'p, 'b> {
         match (self.site(place)?, place) {
             (Some(site), _) => self.get(&site, &self.place_type(place)?),
             (None, Place::Name(n)) => self.vars(*n),
+            (None, _) if place.global().is_some() => Err(STATE.into()),
             (None, Place::Elem(..)) => Err("an element of no `read` array".into()),
             // An array's one field is its length.
             (None, Place::Field(base, _)) => Ok(vec![self.length(base)?]),
-            (None, Place::Global(_)) => Err("a read of module state".into()),
-            (None, Place::Key(..)) => Err("a read of a map".into()),
+            (None, Place::Global(_) | Place::Key(..)) => Err("a read of a map".into()),
         }
     }
 

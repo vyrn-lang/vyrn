@@ -1,0 +1,13 @@
+extern fn now() -> Int64
+
+fn twice() -> Int64 {
+    return now() * 2
+}
+
+let start = now()
+
+let later = twice()
+
+fn main() -> Int64 {
+    return 0
+}

@@ -1,1 +1,1 @@
-error: a device cannot run the `parallel` loop of line 10: it reads module state, or an element borrowed before it
+error: a device cannot run the `parallel` loop of line 10: it reads a module `let`, or an element borrowed before it

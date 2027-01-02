@@ -91,6 +91,7 @@ fn a_program_prints_the_same_at_any_number_of_workers() {
         "forms.vyrn",
         "again.vyrn",
         "waits.vyrn",
+        "constants.vyrn",
     ] {
         let (one, jobs) = the_same_at_any_count(name);
         assert_eq!((one.code, norm(&one.stderr)), (0, String::new()), "{name}");

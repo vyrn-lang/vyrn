@@ -468,6 +468,7 @@ fn in_unit(r: &Recorded, unit: u32) -> Recorded {
         stored: r.stored.clone(),
         reads: r.reads.clone(),
         entries: Vec::new(),
+        constants: r.constants.clone(),
         islands: r.islands.clone(),
         trapped: r.trapped.iter().map(at).collect(),
         owned: (r.owned.iter()).map(|(k, c)| (at(k), c.clone())).collect(),

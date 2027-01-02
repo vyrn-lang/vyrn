@@ -1697,6 +1697,36 @@ pub enum Cand {
 }
 
 impl Body {
+    /// This body of module-state initializers with the rows of the bindings `keep` picks alone.
+    /// A row belongs to the next binding stored, and a release to the one whose rows bind the
+    /// name.
+    pub fn storing(&self, keep: impl Fn(&str) -> bool) -> Body {
+        let mut stmts = Vec::new();
+        let mut made = std::collections::HashSet::new();
+        for rows in self.stmts.split_inclusive(
+            |s| matches!(s, St::Store { place, .. } if matches!(place, Place::Global(_))),
+        ) {
+            let kept = matches!(
+                rows.last(),
+                Some(St::Store { place: Place::Global(g), .. }) if keep(g)
+            );
+            for s in rows {
+                let of = match s {
+                    St::Drop(n, ..) | St::Row { name: n, .. } => made.contains(n),
+                    _ => kept,
+                };
+                if let (true, St::Let(n, _)) = (of, s) {
+                    made.insert(*n);
+                }
+                stmts.extend(of.then(|| s.clone()));
+            }
+        }
+        Body {
+            stmts,
+            ..self.clone()
+        }
+    }
+
     /// The check rows of this body and of its lambdas that a pass removed.
     pub fn checks_removed(&self) -> usize {
         let own = rows(&self.stmts)

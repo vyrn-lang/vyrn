@@ -1,0 +1,1 @@
+error: a device cannot run the `parallel` loop of line 13: it calls `at` at line 14, which has a read of a module `let`, which no kernel holds: give the function its value, at line 7

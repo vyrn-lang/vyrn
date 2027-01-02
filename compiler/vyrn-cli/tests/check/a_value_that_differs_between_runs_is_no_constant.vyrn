@@ -1,0 +1,25 @@
+// A `let` that reads the clock, a file or other state is module state, and so is one made from it.
+import { parallelMap } from "std/parallel"
+import { monotonic } from "std/time"
+
+let start = monotonic()
+
+let soon = start
+
+let mut count = 1
+
+let counted = count + 1
+
+fn isLate(n: Int64) -> Bool {
+    return soon == start
+}
+
+fn more(n: Int64) -> Int64 {
+    return n + counted
+}
+
+fn main() -> Int64 {
+    let a = parallelMap([1, 2], n -> isLate(n))
+    let b = parallelMap([1, 2], n -> more(n))
+    return 0
+}

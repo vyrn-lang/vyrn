@@ -85,7 +85,7 @@ pub enum Callee<'a> {
 }
 
 /// The judgment's answer for a set of bodies.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Judged<'a> {
     /// Per body, in the order given.
     pub effects: Vec<Effects>,
@@ -123,6 +123,8 @@ pub struct Judged<'a> {
     kept: Vec<Vec<usize>>,
     /// Every global declared `mut`, which a wait may store into.
     globals: &'a [&'a str],
+    /// The globals that are constants: a use of one is no effect.
+    constants: &'a HashSet<&'a str>,
     /// The frames a host import may call back.
     doors: &'a [usize],
     /// The globals those store into before they wait.
@@ -142,7 +144,8 @@ pub struct Sources<'a> {
 
 impl Sources<'_> {
     /// The line of the first of frame `j`'s own statements with the effect `e`.
-    fn own_line(&self, j: usize, e: Effect) -> Option<usize> {
+    /// A use of one of `constants` is none.
+    fn own_line(&self, j: usize, e: Effect, constants: &HashSet<&str>) -> Option<usize> {
         let b = self.bodies.get(j)?;
         if e == Effect::Unbounded {
             return crate::verdict::unbounded_loop(b).filter(|l| *l > 0);
@@ -152,7 +155,7 @@ impl Sources<'_> {
         for (s, _) in rows(&b.stmts) {
             last = crate::verdict::line_of(s, b).or(last);
             w.stmt(s);
-            if w.out.own.has(e) {
+            if own_of(&w.out, constants).has(e) {
                 return last;
             }
         }
@@ -511,7 +514,8 @@ impl Judged<'_> {
             let ks = || l.calls.iter().map(|c| self.resolved[i][*c]);
             // An `else` finds the module state as it was unless something stored into it.
             let reads = |k: &usize| l.rows == Rows::Else && !self.stores[*k];
-            let has = ks().fold(l.own, |s, k| {
+            let own = l.own.join(module_state(&l.state, self.constants));
+            let has = ks().fold(own, |s, k| {
                 let own = self.effects_of(k);
                 s.join(if reads(&k) { own.minus(state) } else { own })
             });
@@ -629,8 +633,8 @@ impl Judged<'_> {
         let (does, line, via) = loop {
             let &(j, _) = met.get(at)?;
             let f = self.frames[j];
-            if f.own.has(e) {
-                break (e.does(), src.own_line(j, e), None);
+            if own_of(f, self.constants).has(e) {
+                break (e.does(), src.own_line(j, e, self.constants), None);
             }
             if e == Effect::Unbounded && self.cyclic[j] {
                 break ("is recursive", None, None);
@@ -738,7 +742,8 @@ impl Judged<'_> {
             u.effects = u.effects.join(*e);
             u.opens |= opens;
             u.writes.append(&mut writes);
-            u.names.extend(f.state.iter().map(|(g, _)| g.clone()));
+            let used = f.state.iter().map(|(g, _)| g);
+            (u.names).extend(used.filter(|g| self.globals.contains(&g.as_str())).cloned());
             u.via = u.via.or(step.and_then(|j| refs.get(j)?.id));
             u.awaits_at = u.awaits_at.or(f
                 .calls
@@ -797,7 +802,7 @@ pub struct StateUse {
     pub effects: Effects,
     /// The globals it may store into.
     pub writes: BTreeSet<vyrn_frontend::ast::Name>,
-    /// The globals its own statements name.
+    /// The `mut` globals its own statements name.
     pub names: BTreeSet<vyrn_frontend::ast::Name>,
     /// The frame a call into it reaches module state through, one step on a
     /// shortest call path ([`crate::World::state_path`]). `None` where its own
@@ -938,6 +943,22 @@ fn keeps(kept: &[Vec<usize>], callee: &Callee, at: usize) -> bool {
     }
 }
 
+/// The module state among the globals `used`, as an effect.
+fn module_state<'g>(
+    used: impl IntoIterator<Item = &'g vyrn_frontend::ast::Name>,
+    constants: &HashSet<&str>,
+) -> Effects {
+    match used.into_iter().any(|g| !constants.contains(g.as_str())) {
+        true => Effects::of(Effect::ModuleState),
+        false => Effects::PURE,
+    }
+}
+
+/// The atoms of `f`'s own statements, its use of module state included.
+fn own_of(f: &Walked, constants: &HashSet<&str>) -> Effects {
+    (f.own).join(module_state(f.state.iter().map(|(g, _)| g), constants))
+}
+
 /// Walks every frame of `bodies`, on every thread. A body's lambdas are
 /// joined only when their frames are in `bodies`, and each comes after the
 /// frame that builds it, as [`Body::frames`] lists them. A call of a function in
@@ -992,10 +1013,10 @@ impl crate::fixpoint::Lattice for Fact {
 /// `resolve` says what a callee name is; `through` says what a function type
 /// may hold, for a call through a local. A wait may store into every one of
 /// `globals`, because the host runs other tasks before it ends. `doors` are the
-/// frames a host import may call back.
+/// frames a host import may call back. A use of one of `constants` is no effect.
 pub fn judge<'a>(
     frames: &'a [&'a Walked],
-    globals: &'a [&'a str],
+    (globals, constants): (&'a [&'a str], &'a HashSet<&'a str>),
     doors: &'a [usize],
     resolve: &mut dyn FnMut(&str) -> Callee<'a>,
     through: &mut dyn FnMut(&Type) -> Callee<'a>,
@@ -1033,7 +1054,7 @@ pub fn judge<'a>(
             Ok(callees.len() - 1)
         });
         bounds.push(given.collect());
-        let mut e = f.own;
+        let mut e = own_of(f, constants);
         let mut to: Vec<usize> = Vec::new();
         let mut ids = Vec::with_capacity(f.calls.len());
         let (mut opens, mut anywhere) = (false, false);
@@ -1229,6 +1250,7 @@ pub fn judge<'a>(
         late,
         kept,
         globals,
+        constants,
         doors,
         restored,
     }
@@ -1475,8 +1497,9 @@ impl<'a> Walk<'a> {
         let mut own = Walk::new(self.body, self.decls);
         rows(body).for_each(|(s, _)| own.stmt(s));
         // A region with an `else` may read module state, as it may read a file.
-        if which == Rows::Else && !own.out.state.iter().any(|(_, stored)| *stored) {
-            own.out.own = own.out.own.minus(Effects::PURE.with(Effect::ModuleState));
+        let mut state = own.out.state;
+        if which == Rows::Else && !state.iter().any(|(_, stored)| *stored) {
+            state.clear();
         }
         let from = self.out.calls.len();
         self.bounded.push(body);
@@ -1484,6 +1507,7 @@ impl<'a> Walk<'a> {
             rows: which,
             line,
             own: own.out.own,
+            state: state.into_iter().map(|(g, _)| g).collect(),
             calls: (from..from + own.out.calls.len()).collect(),
         });
     }
@@ -1505,7 +1529,6 @@ impl<'a> Walk<'a> {
     fn place(&mut self, p: &'a Place) {
         match p {
             Place::Global(g) => {
-                self.out.own = self.out.own.with(Effect::ModuleState);
                 self.uses(g, false);
             }
             Place::Name(_) => {}
@@ -1998,15 +2021,8 @@ pub(crate) fn judge_built<R>(
         .filter(|f| f.type_bounds.iter().next().is_some() || f.writes_await())
         .map(|f| f.name.as_str())
         .collect();
-    let mut built = walk_frames(&refs, &own.proto, &differs);
-    // A global that is no `mut` binding is never lent, so no answer reads its uses.
-    let constant: HashSet<&str> = (program.globals.iter())
-        .filter(|g| !g.mutable)
-        .map(|g| g.name.as_str())
-        .collect();
-    for f in &mut built {
-        f.state.retain(|(g, _)| !constant.contains(g.as_str()));
-    }
+    let built = walk_frames(&refs, &own.proto, &differs);
+    let constants: HashSet<&str> = own.record.constants.iter().map(String::as_str).collect();
     let mut frames: Vec<&Walked> = built.iter().collect();
     let mut served_at: Vec<usize> = Vec::with_capacity(served.len());
     for (name, walked) in served {
@@ -2144,10 +2160,22 @@ pub(crate) fn judge_built<R>(
         .filter_map(|f| by_name.get(f.name.as_str()))
         .flat_map(|idx| idx.iter().copied())
         .collect();
-    let judged = judge(&frames, &globals, &doors, &mut resolve, &mut through);
+    let judged = judge(
+        &frames,
+        (&globals, &constants),
+        &doors,
+        &mut resolve,
+        &mut through,
+    );
     let reach = hit.get().then(|| {
         skip.set(true);
-        judge(&frames, &globals, &doors, &mut resolve, &mut through)
+        judge(
+            &frames,
+            (&globals, &constants),
+            &doors,
+            &mut resolve,
+            &mut through,
+        )
     });
     let r = then(
         &judged,

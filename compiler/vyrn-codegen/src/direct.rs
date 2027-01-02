@@ -575,6 +575,7 @@ fn compile_linked(
         oracle,
         sigs: HashMap::new(),
         turns_run: None,
+        constants_make: None,
         devices: Default::default(),
         device_state: Default::default(),
         device_code: !program.host.gen && !program.host.no_device,
@@ -711,6 +712,8 @@ fn compile_linked(
         .sigs
         .contains_key(vyrn_frontend::loader::TURNS_CALLS[0]))
     .then(|| m.reserve_func([width.val(); 2], [width.val()]));
+    base.constants_make =
+        (base.sigs.contains_key(PAR_EXPORTS[0])).then(|| m.reserve_func(&[], &[]));
     let base = &base;
 
     // Each body is emitted against the registries as they are here, on any thread, then applied
@@ -749,8 +752,16 @@ fn compile_linked(
     // The initializers, in declaration order, which the loader has made dependencies-first. One
     // function, called once from `_start`. Filled even with no module state, because a
     // reservation nobody fills is not a valid module.
-    let init = emit_here(&mut m, &cx, |log| lower_globals_init(log, program, &cx))?;
+    let init = emit_here(&mut m, &cx, |log| {
+        lower_globals_init(log, program, &cx, false)
+    })?;
     fill_named(&mut m, init_index, init, "module state")?;
+    if let Some(index) = cx.constants_make {
+        let make = emit_here(&mut m, &cx, |log| {
+            lower_globals_init(log, program, &cx, true)
+        })?;
+        fill_named(&mut m, index, make, "constants")?;
+    }
     // Before the drain: a global of a declared generic release reaches only the teardown, and its
     // instance must be on a worklist the drain still reads (`vyrn-lower`'s `<teardown>` root).
     //
@@ -2332,6 +2343,8 @@ struct Base<'a> {
     /// The function `std/parallel`'s `runTurns` calls ([`turns::lower_jobs`]), in a program that links
     /// `std/parallel/turns`.
     turns_run: Option<u32>,
+    /// The function `std/parallel`'s `makeConstants` calls, in a program that links it.
+    constants_make: Option<u32>,
     /// Which loops a device's lanes may run.
     /// Found for the first `parallel` loop, because it reads the body of every function.
     devices: std::sync::OnceLock<vyrn_lower::lanes::Devices>,
@@ -3714,10 +3727,20 @@ fn top_level<'a, 'p>(cx: &'a Cx<'p>) -> Fn_<'a, 'p> {
 
 /// The module-state initializer, which `_start` calls before `main`. It walks the core's
 /// module-state body; a program whose initializers the core lacks is refused at its first global.
-fn lower_globals_init(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result<Frame, String> {
+/// With `constants` it initializes those alone, which is what a worker's memory holds.
+fn lower_globals_init(
+    m: &mut Log,
+    program: &Program,
+    cx: &Cx<'_>,
+    constants: bool,
+) -> Result<Frame, String> {
     let mut b = Frame::new(cx.width, &[], &[], &[], 0);
     let mut f = top_level(cx);
-    let from_core = cx.world.emitted_of("").filter(|core| {
+    let all = cx.world.emitted_of("");
+    let fixed = &cx.world.ownership.record.constants;
+    let only =
+        (all.filter(|_| constants)).map(|core| core.storing(|g| fixed.iter().any(|c| c == g)));
+    let from_core = only.as_ref().or(all).filter(|core| {
         f.core = Some(core);
         f.core_enter(core);
         f.core_lift_targets(m, &core.stmts);
@@ -3748,7 +3771,7 @@ fn lower_globals_init(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result<Fra
             })
         })
     };
-    for g in &program.globals {
+    for g in program.globals.iter().filter(|_| !constants) {
         if let Some(&at) = cx.gappend.get(&g.name) {
             // A kept accumulator's buffer is copied by the first append: what its entry
             // knew of the buffer is not kept.
@@ -15298,6 +15321,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
         hint: Option<(Dest, Type)>,
         line: usize,
     ) -> Result<Type, String> {
+        if callee == "makeConstants" {
+            b.ins(&match self.cx.constants_make {
+                Some(make) => Instruction::Call(make),
+                None => Instruction::Unreachable,
+            });
+            return Ok(Type::Unit);
+        }
         if callee == "runTurns" {
             let addr = self.cx.width.integer();
             for i in 0..2 {
@@ -21199,6 +21229,7 @@ mod tests {
             entry: 0,
             sigs: HashMap::new(),
             turns_run: None,
+            constants_make: None,
             devices: Default::default(),
             device_state: Default::default(),
             device_code: true,

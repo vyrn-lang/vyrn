@@ -1379,11 +1379,18 @@ rules! {
     GlobalReadsLater { own_name, name }
         "initializer of `{own_name}` reads `{name}`, a module-state \
         binding declared later: a global may only read earlier ones";
-    GlobalCalls { own_name, name }
-        "initializer of `{own_name}` may not call `{name}`: a \
-        module-state initializer runs before `main`, so it may use only \
-        literals, operators, built-ins, and functions imported from another \
-        module (whose state initializes first)";
+    GlobalReadsItselfVia { own_name, cur, via }
+        "initializer of `{own_name}` calls `{cur}`{via}, which uses `{own_name}` before it \
+        has a value";
+    GlobalReadsLaterVia { own_name, cur, via, name }
+        "initializer of `{own_name}` calls `{cur}`{via}, which uses `{name}` before it has a \
+        value: declare `{name}` above `{own_name}`";
+    GlobalRuleReadsLater { own_name, ty, name }
+        "initializer of `{own_name}` may make a `{ty}`, whose rule reads `{name}` before it has \
+        a value: declare `{name}` above `{own_name}`";
+    GlobalCalls { own_name, name, via }
+        "initializer of `{own_name}` may not call `{name}`{via}: a module-state initializer \
+        runs before `main`, and a host function is ready from `main` on";
     ShowReturnsString { ret }
         "`Show`'s `toString` must hand back a String to render through, found {ret}";
     ExternConsume { func, param }

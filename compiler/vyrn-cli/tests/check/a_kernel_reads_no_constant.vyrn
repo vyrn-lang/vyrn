@@ -1,0 +1,18 @@
+import { Gpu } from "std/gpu"
+import { Kernels } from "std/gpu/kernels"
+
+let scale: Array<Float32> = [2.0, 3.0]
+
+fn at(i: Int64) -> Float32 {
+    return scale[i % 2]
+}
+
+fn main() -> Int64 {
+    if let Some(gpu) = Gpu.open<Float32>() {
+        let mut out: Array<Float32> = [0.0, 0.0, 0.0]
+        await parallel i in gpu.lanes(3) {
+            out[i] = at(i)
+        }
+    }
+    return 0
+}
