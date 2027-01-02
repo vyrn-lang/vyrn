@@ -216,6 +216,8 @@ pub enum KernelError {
     Operation(String),
     /// A name of [`NAT`] given to anything but that type.
     Literals(String),
+    /// A check that needs more calls inside one another than the kernel allows.
+    Deep,
 }
 
 impl fmt::Display for KernelError {
@@ -254,6 +256,7 @@ impl fmt::Display for KernelError {
                 f,
                 "`{n}` is a name of the literals' type, `Zero` and `Succ`"
             ),
+            Deep => write!(f, "a check goes too deep"),
             Operation(n) => write!(f, "`{n}` does not satisfy the equations of its operation"),
         }
     }
