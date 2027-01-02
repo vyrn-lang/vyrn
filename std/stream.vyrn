@@ -10,6 +10,7 @@
 /// both need to know which source is ready, and streams have no concurrency.
 
 import { Slots, Handle } from "std/collections/slots"
+import { assert, assertEq } from "std/assert"
 
 /// Moves the elements of `xs` into a stream.
 export intrinsic fn fromArray<T>(xs: consume Array<T>) -> Stream<T>
@@ -192,22 +193,28 @@ export fn take<T>(s: consume Stream<T>, n: Int64) -> Stream<T> {
 export fn merge<T>(a: consume Stream<T>, b: consume Stream<T>) -> Stream<T> {
     let mut xs: Array<T> = []
     for x in a {
-        xs.push(x.copy())
+        xs.push(x)
     }
     let mut ys: Array<T> = []
     for y in b {
-        ys.push(y.copy())
+        ys.push(y)
     }
     let mut out: Array<T> = []
-    let mut i = 0
-    while i < xs.length || i < ys.length {
-        if i < xs.length {
-            out.push(xs[i].copy())
+    out.reserve(xs.length + ys.length)
+    // The elements of `a`, the last one first, so that `pop` moves them out in order.
+    let mut left: Array<T> = []
+    left.reserve(xs.length)
+    while let Some(x) = xs.pop() {
+        left.push(x)
+    }
+    for y in consume ys {
+        if let Some(x) = left.pop() {
+            out.push(x)
         }
-        if i < ys.length {
-            out.push(ys[i].copy())
-        }
-        i = i + 1
+        out.push(y)
+    }
+    while let Some(x) = left.pop() {
+        out.push(x)
     }
     return fromArray(out)
 }
@@ -240,4 +247,60 @@ export intrinsic type Stream<T>
 impl<T> Stream<T> {
     /// Closes the stream without reading the rest of it.
     intrinsic fn close(consume self)
+}
+
+/// What a stream still holds, its elements in order.
+fn rest<T>(s: consume Stream<T>) -> Array<T> {
+    let mut out: Array<T> = []
+    for x in s {
+        out.push(x)
+    }
+    return out
+}
+
+type StreamRow = { name: String, tags: Array<String> }
+
+fn row(n: Int64) -> StreamRow {
+    return StreamRow { name: "row \{n}", tags: ["tag \{n}"] }
+}
+
+let mut events: Array<String> = []
+
+type StreamDoor = { name: String }
+
+impl Owned for StreamDoor {
+    fn release(consume self) {
+        events.push(self.name.copy())
+    }
+}
+
+fn door(n: Int64) -> StreamDoor {
+    return StreamDoor { name: "d\{n}" }
+}
+
+test "merge takes one element of each side in turn" {
+    assertEq(rest(merge(fromArray([1, 3, 5, 6]), fromArray([2, 4]))), [1, 2, 3, 4, 5, 6])
+    assertEq(rest(merge(fromArray(["a\{1}"]), fromArray(["b\{2}", "c\{3}"]))), ["a1", "b2", "c3"])
+    let none: Array<Int64> = []
+    let empty: Array<Int64> = []
+    assertEq(rest(merge(fromArray(none), fromArray(empty))).length, 0)
+}
+
+test "merge keeps the text of a record" {
+    let out = rest(merge(fromArray([row(1), row(3)]), fromArray([row(2)])))
+    assertEq(
+        String.join(out.map(r -> "\{r.name} \{r.tags[0]}"), ", "),
+        "row 1 tag 1, row 2 tag 2, row 3 tag 3",
+    )
+}
+
+test "merge moves a value that has a release, and each is released once" {
+    events.clear()
+    for d in merge(fromArray([door(1), door(3)]), fromArray([door(2), door(4)])) {
+        events.push("see \{d.name}")
+        if d.name == "d2" {
+            break
+        }
+    }
+    assertEq(String.join(events, " "), "see d1 d1 see d2 d2 d3 d4")
 }
