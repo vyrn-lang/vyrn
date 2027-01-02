@@ -329,14 +329,7 @@ fn readRecord(p: modify VonP, name: String, depth: Int64) -> Result<Von, String>
             bump(p)
             return Ok(VRecord(name.copy(), fs))
         }
-        if kindAt(p) == "keyword" {
-            return Err(errAt(
-                p,
-                "`" + textAt(p)
-                    + "` is a Vyrn keyword, so it is not a field name here \u{2014} VON is Vyrn's own grammar, and the same words are spoken for",
-            ))
-        }
-        if kindAt(p) != "ident" {
+        if kindAt(p) != "ident" && kindAt(p) != "keyword" {
             return Err(errAt(p, "expected a field name, found " + showTok(p)))
         }
         let fname = textAt(p)
@@ -795,7 +788,7 @@ fn pushUnicodeEscape(out: modify Array<UInt8>, b: UInt8) -> Unit {
 }
 
 /// Panics on a name that would not read back as the same identifier. `kind`
-/// names it in the message: `record`, `field`, `variant` or `imported type`.
+/// names it in the message: `record`, `variant` or `imported type`.
 /// A name is emitted verbatim, so it cannot be escaped; `isIdent` decides, as
 /// it does for the JSON conversion.
 fn requireName(kind: String, n: String) {
@@ -803,6 +796,16 @@ fn requireName(kind: String, n: String) {
         panic(
             "von: `" + n + "` is not a usable " + kind
                 + " name \u{2014} a name is a Vyrn identifier (a letter or `_`, then letters, digits or `_`) and not a keyword; text that is not one belongs in a VALUE, which is quoted and escaped",
+        )
+    }
+}
+
+/// Panics on a field name that would not read back: a field may be named by a keyword.
+fn requireField(n: String) {
+    if isWord(n) == false {
+        panic(
+            "von: `" + n
+                + "` is not a usable field name \u{2014} a field name is a letter or `_`, then letters, digits or `_`; text that is not one belongs in a VALUE, which is quoted and escaped",
         )
     }
 }
@@ -917,7 +920,7 @@ fn emitRecordBlock(name: String, fs: Array<VonField>, depth: Int64) -> String {
     let pad = indent(depth + 1)
     let mut out = name + " {\n"
     for f in fs {
-        requireName("field", f.name)
+        requireField(f.name)
         out = out + pad + f.name + ": " + emitAt(f.value, depth + 1) + ",\n"
     }
     return out + indent(depth) + "}"
@@ -1059,8 +1062,7 @@ fn joinNames(names: Array<String>) -> String {
 // which refuses duplicate keys and trailing commas; this walk decides which member is a record field
 // and which is a map entry.
 
-/// The Vyrn keywords a JSON key must not be: a record field is an identifier,
-/// and these do not lex as one.
+/// The Vyrn keywords, which name no type and no variant.
 fn isKeyword(s: String) -> Bool {
     let kws = [
         "fn", "let", "mut", "if", "else", "while", "for", "in", "drop", "protocol", "import",
@@ -1075,8 +1077,13 @@ fn isKeyword(s: String) -> Bool {
     return false
 }
 
-/// Whether `s` is a Vyrn identifier, and so can be a record field.
+/// Whether `s` is a Vyrn identifier, and so can name a type or a variant.
 fn isIdent(s: String) -> Bool {
+    return isWord(s) && isKeyword(s) == false
+}
+
+/// Whether `s` is a word, a keyword too, and so can be a record field.
+fn isWord(s: String) -> Bool {
     let ba = bytes(s)
     if ba.length == 0 {
         return false
@@ -1096,7 +1103,7 @@ fn isIdent(s: String) -> Bool {
         }
         i = i + 1
     }
-    return isKeyword(s) == false
+    return true
 }
 
 /// Whether a JSON number's raw text is a float: it has a `.` or an exponent.
@@ -1156,7 +1163,7 @@ fn jsonObjectToVon(fields: Array<JsonField>, path: String) -> Result<Von, String
 fn jsonTopToVon(fields: Array<JsonField>, typeName: String) -> Result<Von, String> {
     let mut fs: Array<VonField> = []
     for f in fields {
-        if isIdent(f.key) == false {
+        if isWord(f.key) == false {
             return Err(
                 "`" + f.key + "` is not a Vyrn identifier, so it cannot be a field of `" + typeName
                     + "` \u{2014} hold those members in a `Map<String, V>` field instead",
@@ -1329,11 +1336,48 @@ R { n: 1 + 2 }
 """), "line 3, col 10: expected `,` or `}` in record `R`, found `+`")
 }
 
-test "a Vyrn keyword is not a field name, and the error says which word" {
-    assertEq(parseErr("""import type { R } from "./r"
+/// A document and what a reader answers: the canonical text, or the refusal. `text` and a
+/// canonical `answer` stand after the line `import type { T } from "./t"`, whose newline
+/// counts as line 1.
+type Case = { text: String, answer: String }
 
-R { region: "eu" }
-"""), "line 3, col 5: `region` is a Vyrn keyword, so it is not a field name here \u{2014} VON is Vyrn's own grammar, and the same words are spoken for")
+/// Documents every reader of VON accepts, with their canonical text.
+fn accepted() -> Array<Case> {
+    return [
+        Case {
+            text: "T { type: 1, region: 2, true: 3, self: 4 }",
+            answer: "T {\n    type: 1,\n    region: 2,\n    true: 3,\n    self: 4,\n}",
+        },
+    ]
+}
+
+/// Documents every reader of VON refuses, with the place and the words of this one.
+fn refused() -> Array<Case> {
+    return [
+        Case {
+            text: "T { a: match }",
+            answer: "line 2, col 8: `match` is not a VON value \u{2014} a VON document is pure data: no operators, no calls, no bindings",
+        },
+        Case {
+            text: "T { type 1 }",
+            answer: "line 2, col 10: expected `:` after the field name, found `1`",
+        },
+        Case {
+            text: "T { type: 1, type: 2 }",
+            answer: "line 2, col 14: duplicate field `type` (first at line 2)",
+        },
+    ]
+}
+
+test "each document of the two lists reads as its answer" {
+    let header = "import type { T } from \"./t\"\n"
+    for c in accepted() {
+        assertEq(roundTrip(header + c.text), header + "\n" + c.answer + "\n")
+        assertEq(roundTrip(header + c.answer), header + "\n" + c.answer + "\n")
+    }
+    for c in refused() {
+        assertEq(parseErr(header + c.text), c.answer)
+    }
 }
 
 test "the header is required and the document holds one value" {
@@ -1428,6 +1472,11 @@ Manifest {
 }
 """
     assertEq(converted(j), want)
+    // A field may be named by a keyword, as in `{"type": "module"}`.
+    assertEq(
+        converted(JObj([JsonField { key: "type", value: JStr("module") }])),
+        "import type { Manifest } from \"std/manifest\"\n\nManifest {\n    type: \"module\",\n}\n",
+    )
     // The output is a VON document the reader accepts.
     assertEq(roundTrip(converted(j)), want)
 }
