@@ -165,6 +165,8 @@ type Node = {
     // Whether the last line the block read was blank.
     blank: Bool,
     loose: Bool,
+    // Whether the block may still take a line.
+    open: Bool,
 }
 
 fn noNode(kind: UInt8, parent: Int64) -> Node {
@@ -182,6 +184,7 @@ fn noNode(kind: UInt8, parent: Int64) -> Node {
         padding: 0,
         blank: false,
         loose: false,
+        open: true,
     }
 }
 
@@ -335,6 +338,7 @@ fn finish(r: modify Reader) {
         _ => {},
     }
     r.depth = r.depth - if kind == 'Q' || kind == 'L' { 1 } else { 0 }
+    r.nodes[n].open = false
     r.tip = r.nodes[n].parent
 }
 
@@ -433,7 +437,7 @@ fn goesOn(r: modify Reader, src: String, n: Int64) -> Int64 {
 fn takeLine(r: modify Reader, src: String) {
     let mut at = 0
     let mut going = true
-    while going && r.nodes[at].last >= 0 && isOpen(r, r.nodes[at].last) {
+    while going && r.nodes[at].last >= 0 && r.nodes[r.nodes[at].last].open {
         let kid = r.nodes[at].last
         look(r, src)
         let on = goesOn(r, src, kid)
@@ -489,14 +493,6 @@ fn takeLine(r: modify Reader, src: String) {
         toNext(r)
         addRest(r, src)
     }
-}
-
-fn isOpen(r: Reader, n: Int64) -> Bool {
-    let mut up = r.tip
-    while up > n {
-        up = r.nodes[up].parent
-    }
-    return up == n
 }
 
 /// Begins the block the rest of the line starts with, in the block `at`, and returns its kind,
