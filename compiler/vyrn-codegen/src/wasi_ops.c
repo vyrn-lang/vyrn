@@ -339,9 +339,8 @@ static void watch(struct op* q) {
     uint8_t want = wants(q->events);
     if (!w->asked) {
         struct notice first = notice(q->at, w->on = want);
-        UINT32 n = 0;
         w->asked = 1;
-        DWORD e = g_tell(g_port, 1, &first, 0, 0, NULL, &n);
+        DWORD e = g_tell(g_port, 1, &first, 0, 0, NULL, NULL);
         if (e || first.failed) {
             static int said;
             if (!said++) fprintf(stderr, "TELL refused %lu %lu\n", e, first.failed);
