@@ -330,7 +330,7 @@ fn bareOrQuoted(text: String) -> String {
 }
 
 /// `text` without a line break of its own.
-fn oneLine(text: consume String) -> String {
+export to "./cli" fn oneLine(text: consume String) -> String {
     let b = text.bytes()
     for i in 0..b.length {
         if controlAt(b, i) != 0 {

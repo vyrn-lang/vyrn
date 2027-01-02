@@ -379,3 +379,109 @@ fn main() -> Int64 {
         assert_eq!((said.lines().count(), torn), (120000, 0));
     }
 }
+
+/// An argument that is not UTF-8 reaches the program as a String that JSON takes.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_argument_that_is_not_utf8_is_a_string() {
+    use std::os::unix::ffi::OsStrExt;
+    let _end = deadline("an_argument_that_is_not_utf8_is_a_string", 120);
+    let dir = scratch("oddargument");
+    let src = r#"import { args } from "std/env"
+import { print } from "std/io"
+fn main() -> Int64 {
+    print(toJson(args()))
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        c.arg(std::ffi::OsStr::from_bytes(b"a\xffb")).arg("\u{e9}");
+        assert_eq!(said(&mut c).trim_end(), "[\"a\u{fffd}b\",\"\u{e9}\"]");
+    }
+}
+
+const CLI: &str = r#"import { cli } from "std/cli"
+import { args } from "std/env"
+import { print } from "std/io"
+"#;
+
+/// A command line that breaks a `where` of the record or of a field is an issue.
+#[test]
+fn a_command_line_that_breaks_a_rule_is_an_issue() {
+    let _end = deadline("a_command_line_that_breaks_a_rule_is_an_issue", 120);
+    let dir = scratch("clirules");
+    let src = r#"@cli
+type Range = {
+    from: Int64,
+    to: Int64 where small: value < 100,
+    files: Array<String> where some: value.length > 0,
+} where ordered: from <= to
+
+fn main() -> Int64 {
+    match parseRange(args()) {
+        Valid(r) => print("\{r.from} to \{r.to}"),
+        Invalid(issues) => {
+            for i in issues {
+                print("\{i.path}: \{i.rule}")
+            }
+        }
+    }
+    return 0
+}
+"#;
+    for (args, want) in [
+        (&["--from", "2", "--to", "5", "a"][..], "2 to 5"),
+        (&["--from", "5", "--to", "2", "a"], ": Range.ordered"),
+        (&["--from", "5", "--to", "200", "a"], "to: Range.to.small"),
+        (&["--from", "2", "--to", "5"], "files: Range.files.some"),
+    ] {
+        for mut c in both(&dir, &format!("{CLI}{src}")) {
+            assert_eq!(said(c.args(args)).trim_end(), want, "{args:?}");
+        }
+    }
+}
+
+/// The help's second column starts at one place for names of any letters.
+#[test]
+fn the_help_of_a_command_keeps_its_columns() {
+    let _end = deadline("the_help_of_a_command_keeps_its_columns", 120);
+    let dir = scratch("clihelp");
+    let src = r#"@cli
+type Sizes = {
+    /// @1
+    höhe: Int64,
+    /// @2
+    wide: Int64,
+}
+
+fn main() -> Int64 {
+    print(helpSizes())
+    return 0
+}
+"#;
+    for mut c in both(&dir, &format!("{CLI}{src}")) {
+        let out = said(&mut c);
+        let at: Vec<usize> = out
+            .lines()
+            .filter_map(|l| l.chars().position(|c| c == '@'))
+            .collect();
+        assert_eq!(at.len(), 2, "{out}");
+        assert_eq!(at[0], at[1], "{out}");
+    }
+}
+
+/// Two fields that one option would fill are refused: no one could set the second.
+#[test]
+fn a_command_names_each_option_once() {
+    let dir = scratch("clitwice");
+    let src = "@cli\ntype Two = { Port: Int64, port: Int64 }\nfn main() -> Int64 { return 0 }\n";
+    std::fs::write(dir.join("p.vyrn"), format!("{CLI}{src}")).expect("write it");
+    let out = vyrn()
+        .args(["check", "p.vyrn"])
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn check");
+    assert!(!out.status.success());
+    let errs = norm(&out.stderr) + &norm(&out.stdout);
+    assert!(errs.contains("are both `--port`"), "{errs}");
+}

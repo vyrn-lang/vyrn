@@ -256,3 +256,30 @@ fn logged(text: String) -> Int64 {
         "logged(text)",
     );
 }
+
+#[test]
+fn a_command_line_of_many_and_long_arguments() {
+    grows_with_its_text(
+        "hostile-command-line",
+        r#"import { cli } from "std/cli"
+
+@cli
+type Few = { port: Option<Int64>, loud: Bool, files: Array<Int64> }
+
+fn sizeOf(argv: Array<String>) -> Int64 {
+    return match parseFew(argv) {
+        Valid(few) => few.files.length + 1,
+        Invalid(issues) => issues.length,
+    }
+}"#,
+        &[
+            ("flags", r#""-l ".repeat(n / 3)"#),
+            ("values", r#""--port=1 ".repeat(n / 9)"#),
+            ("unknown options", r#""-x ".repeat(n / 3)"#),
+            ("refused arguments", r#""x ".repeat(n / 2)"#),
+            ("one unknown name", r#""--" + "\u{1b}".repeat(n)"#),
+            ("one number", r#""--port=" + "9".repeat(n)"#),
+        ],
+        r#"sizeOf(text.split(" "))"#,
+    );
+}
