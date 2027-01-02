@@ -130,6 +130,7 @@ impl Given {
                 for s in &e.sources {
                     let mut s = s.clone();
                     source_names(&mut s, &mut |n| rename(&names, n));
+                    s.here = Some(owner.into());
                     out.sources.push(s);
                 }
                 for (p, ty) in &e.entered {
@@ -667,9 +668,22 @@ impl Entry {
             instances.push((f.name.to_string(), args, stored(judgment, fenced)));
         }
         let record = &world.ownership.record.stored;
-        let mut sources: Vec<StoredSource> = record.every_source().cloned().collect();
+        // A module on the writers' stack is checked here too, and has an entry of its own:
+        // a source of it would make this entry depend on which load came first.
+        let ours = |here: &Option<Name>| {
+            (here.as_deref()).is_none_or(|k| loader::generated_importer(k) == Some(root))
+        };
+        let sources = record.every_source().filter(|s| ours(&s.here));
+        let mut sources: Vec<StoredSource> = sources.cloned().collect();
+        sources.iter_mut().for_each(|s| s.here = None);
         once_each(&mut sources);
-        let mut entered = world.ownership.record.entered.clone();
+        let entered = world.ownership.record.entered.iter();
+        let mut entered: Vec<any::Entry> = entered
+            .filter(|(here, _)| ours(here))
+            .map(|(_, e)| e.clone())
+            .collect();
+        entered.sort_by_cached_key(|e| format!("{e:?}"));
+        entered.dedup();
         // Every name the rows and sources hold that a declaration answers to.
         let decl = |n: &str| -> Option<(String, String)> {
             let full = vyrn_frontend::ast::full_name(n).unwrap_or(n);
@@ -1647,7 +1661,12 @@ impl<'t> Dec<'t> {
                 col: d.u()?,
             })
         })?;
-        Some(StoredSource { sig, named, lambda })
+        Some(StoredSource {
+            here: None,
+            sig,
+            named,
+            lambda,
+        })
     }
 }
 

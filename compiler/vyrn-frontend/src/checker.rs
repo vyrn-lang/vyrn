@@ -461,7 +461,8 @@ pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Reco
             check_accum_inner(program, true, 0, None);
         let made = made.unwrap_or_default();
         // Both grow the program from one check, so it is typed once for them.
-        match crate::any::close(program, &made.entered) {
+        let held: Vec<crate::any::Entry> = made.entered.iter().map(|(_, e)| e.clone()).collect();
+        match crate::any::close(program, &held) {
             Ok(entered) => {
                 let asked = out.is_empty() && crate::implied::add(program, &made.asks);
                 if asked {
@@ -2248,7 +2249,8 @@ pub struct Recorded {
     /// edges.
     pub coercions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     /// Each type a value of which enters an `any P`, for [`crate::any::close`].
-    pub entered: Vec<crate::any::Entry>,
+    /// Each is with the module whose body does it, `None` for the root.
+    pub entered: Vec<(Option<Name>, crate::any::Entry)>,
 }
 
 /// Where the arguments of a call go that gives some by name.
@@ -2823,7 +2825,8 @@ impl Decls for Checker<'_> {
             return false;
         }
         if let Some(r) = self.acc.borrow_mut().record.as_mut() {
-            let entry = (protocol.to_string(), from.clone());
+            let here = self.frame.borrow().here.clone();
+            let entry = (here, (protocol.to_string(), from.clone()));
             if !r.entered.contains(&entry) {
                 r.entered.push(entry);
             }
@@ -6643,6 +6646,7 @@ impl<'a> Checker<'a> {
                         .map_err(|d| on_name(d, id.col()))?;
                     let sig = Type::Fn(sptys.to_vec(), Box::new(sret.clone()));
                     let source = StoredSource {
+                        here: self.frame.borrow().here.clone(),
                         sig: self.base(&sig),
                         named: Some(name.clone()),
                         lambda: None,
@@ -11518,6 +11522,7 @@ impl<'a> Checker<'a> {
             LambdaBody::Block(b) => self.block(b, &ret, &mut inner),
         }
         self.acc.borrow_mut().stored.sources.push(StoredSource {
+            here: self.frame.borrow().here.clone(),
             sig: sig.clone(),
             named: None,
             lambda: Some(StoredLambda {
@@ -11552,6 +11557,7 @@ impl<'a> Checker<'a> {
             ));
         }
         self.acc.borrow_mut().stored.sources.push(StoredSource {
+            here: self.frame.borrow().here.clone(),
             sig: sig.clone(),
             named: Some(name.to_string()),
             lambda: None,
@@ -11565,6 +11571,7 @@ impl<'a> Checker<'a> {
     /// solution, so the concrete signature the instance calls through.
     fn record_arg_fn(&self, sig: &Type, named: Option<&str>, lambda_at: Option<(usize, usize)>) {
         let source = StoredSource {
+            here: self.frame.borrow().here.clone(),
             sig: self.base(sig),
             named: named.map(str::to_string),
             lambda: lambda_at.map(|(line, col)| StoredLambda {
@@ -12796,6 +12803,8 @@ pub struct Fenced {
 /// literal, one defunctionalization variant each, in collection order.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StoredSource {
+    /// The module of the body that stores or passes it; `None` is the root.
+    pub here: Option<Name>,
     /// The `fn(P..) -> R` signature, aliases resolved.
     pub sig: Type,
     pub named: Option<String>,
