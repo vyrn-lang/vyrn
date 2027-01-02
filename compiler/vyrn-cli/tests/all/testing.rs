@@ -635,6 +635,21 @@ fn a_snapshot_is_written_once_compared_and_updated() {
 }
 
 #[test]
+fn two_texts_under_one_snapshot_name_fail() {
+    let dir = scratch("snapshots-shared");
+    let source = "import { assertSnapshot } from \"std/test/snapshot\"\n\
+         test \"one\" {\n    assertSnapshot(\"same.txt\", \"a\")\n}\n\
+         test \"two\" {\n    assertSnapshot(\"Same.txt\", \"b\")\n}\n";
+    std::fs::write(dir.join("t.vyrn"), source).unwrap();
+    let mut c = vyrn();
+    c.current_dir(&*dir).env("CI", "");
+    let out = c.args(["test", "t.vyrn", "--update"]).output().unwrap();
+    let said = norm(&out.stdout) + &norm(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("1 passed, 1 failed"), "{said}");
+}
+
+#[test]
 fn coverage_adds_up_the_files_and_counts_what_no_test_loads() {
     let dir = scratch("coverage");
     let lib = "export fn sign(n: Int64) -> String {\n    if n < 0 {\n        return \"-\"\n    \

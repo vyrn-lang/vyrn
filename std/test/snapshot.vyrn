@@ -26,6 +26,10 @@ let dirVar = "VYRN_SNAPSHOTS"
 
 let modeVar = "VYRN_SNAPSHOT_MODE"
 
+/// The text each snapshot has had in this run, by its name in lower case, because some
+/// systems keep `A.txt` and `a.txt` in one file.
+let mut seen: Map<String, String> = [:]
+
 /// How many lines of a change a failure shows on each side.
 let shownLines = 12
 
@@ -44,6 +48,13 @@ fn refused(name: String, text: String) -> Option<String> {
             "`\{name}` is no snapshot name: it takes letters, digits, `.`, `-`, `_` and `/`",
         )
     }
+    let key = name.toLower()
+    if (seen[key] ?? text) != text {
+        return Some(
+            "the snapshot `\{name}` already has another text in this run: give each text a name of its own",
+        )
+    }
+    seen[key] = text.copy()
     let Some(dir) = env(dirVar) else {
         return Some("only `vyrn test` keeps snapshots")
     }
@@ -80,13 +91,15 @@ fn refused(name: String, text: String) -> Option<String> {
 /// Whether `name` is a path that stays under its directory on every system.
 fn plainPath(name: String) -> Bool {
     for part in name.split("/") {
-        if part == "" || part.startsWith(".") {
+        if part == "" || part.startsWith(".") || part.endsWith(".") {
             return false
         }
         for c in bytes(part) {
-            let word = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
-            if !word && c != '.' && c != '-' && c != '_' {
-                return false
+            match c {
+                'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' | '_' => {}
+                _ => {
+                    return false
+                }
             }
         }
     }
@@ -140,5 +153,6 @@ test "a name stays under its directory" {
     assert(!plainPath("/x"))
     assert(!plainPath("a//b"))
     assert(!plainPath("c:x"))
+    assert(!plainPath("a."))
     assert(!plainPath(""))
 }
