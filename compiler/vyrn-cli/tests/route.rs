@@ -31,6 +31,9 @@ fn native_tools() -> Option<()> {
     Some(())
 }
 
+/// The example that flushes a directory to the disk.
+const FLUSHES_A_DIRECTORY: &str = "file_operations.vyrn";
+
 /// The wasmtime the route is compared against, when a native build has its tools too.
 fn route_tools() -> Option<PathBuf> {
     native_tools()?;
@@ -112,8 +115,9 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
             failures.push(format!("{name}: web build failed:\n{}", norm(&web.stderr)));
             continue;
         }
-        // The `wasmtime` CLI supplies neither the host's waits nor its workers, so
-        // `vyrn run` is the reference for a module that imports either.
+        // The `wasmtime` CLI supplies neither the host's waits nor its workers, and its
+        // `fd_sync` refuses a directory, so `vyrn run` is the reference for a module that
+        // needs one of these.
         let hosted = std::fs::read(&module).is_ok_and(|bytes| {
             [
                 vyrn_codegen::direct::WAIT_IMPORTS,
@@ -122,7 +126,7 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
             .iter()
             .any(|import| bytes.windows(import.len()).any(|w| w == import.as_bytes()))
         });
-        let mut wasm_cmd = if hosted {
+        let mut wasm_cmd = if hosted || name == FLUSHES_A_DIRECTORY {
             let mut run = vyrn();
             run.arg("run").arg(path);
             run
