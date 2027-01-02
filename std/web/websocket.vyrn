@@ -24,7 +24,7 @@ import { Handle, Slots } from "std/collections/slots"
 import { Bell, runningTask, sleep, timeout } from "std/task"
 import { Request } from "std/http"
 import {
-    CloseCode, closeFrame, inbound, messageFrames, messageLimit, part, pingFrame, pongFrame,
+    CloseCode, closeFrame, inbound, messageFrames, messageLimit, pingFrame, pongFrame,
 } from "std/web/http-messages"
 import { isNone, isSome } from "std/option"
 import { stringFromBytes } from "std/text"
@@ -466,7 +466,7 @@ export fn socketHears(client: WebSocket, b: consume Array<UInt8>) -> Bool {
     if at == partials[h.slot].length {
         partials[h.slot].clear()
     } else if at > 0 {
-        partials[h.slot] = part(partials[h.slot], at, partials[h.slot].length)
+        partials[h.slot] = partials[h.slot].slice(at)
     }
     while lines.alive(h) && isNone(lines[h].code) && lines[h].unread > enough() {
         let news = lines[h].inward.copy()
@@ -485,7 +485,7 @@ fn answerTo(payload: Array<UInt8>) -> CloseCode {
     if payload.length == 1 {
         return 1002
     }
-    if let Err(_) = stringFromBytes(part(payload, 2, payload.length)) {
+    if let Err(_) = stringFromBytes(payload.slice(2)) {
         return 1007
     }
     return CloseCode?(Int64(payload[0]) * 256 + Int64(payload[1])) ?? 1002
@@ -600,10 +600,10 @@ test "messages come whole, in order, and are read after the close" {
     b.append(sent(128, "o"))
     b.append(sent(130, "abc"))
     let half = b.length - 2
-    assert(await socketHears(w, part(b, 0, half)))
+    assert(await socketHears(w, b.slice(0, half)))
     assertEq(await heardText(w), "one")
     assertEq(await heardText(w), "two")
-    assert(await socketHears(w, part(b, half, b.length)))
+    assert(await socketHears(w, b.slice(half)))
     assert(!await socketHears(w, sent(136, "")))
     assertEq(await heardText(w), "3 bytes")
     assertEq(await heardText(w), "-")

@@ -21,7 +21,7 @@ import { Duration } from "std/time/duration"
 import { assert, assertEq } from "std/assert"
 import { base64Encode } from "std/encoding"
 import { FetchError, errorOf } from "std/fetch"
-import { NoReply, inbound, lists, messageFrames, part } from "std/web/http-messages"
+import { NoReply, inbound, lists, messageFrames } from "std/web/http-messages"
 import {
     Address, Reader, addressOf, answerHead, openWire, requestBytes, say, valueOf,
 } from "std/web/client-connection"
@@ -79,7 +79,7 @@ fn opened(url: String, headers: Array<Header>) -> Result<WebSocket, NoReply> {
     }
     let w = socketBegin(0, false)
     // A frame may come with the end of the handshake.
-    let early = part(r.held, r.at, r.held.length)
+    let early = r.held.slice(r.at)
     let t = fork carries(w.copy(), consume r.wire, consume wire.output, early)
     drop t
     return Ok(w)

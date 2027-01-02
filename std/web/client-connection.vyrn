@@ -5,7 +5,7 @@
 export module to "std/web/http-client", "std/web/websocket-client"
 
 import { assertEq } from "std/assert"
-import { NoReply, lengthOf, part } from "std/web/http-messages"
+import { NoReply, lengthOf } from "std/web/http-messages"
 import { Header, headerOf } from "std/http"
 import { Connection, Directions, Input, NetError, NotTrusted, Output, Socket } from "std/sockets"
 import { stringFromBytes } from "std/text"
@@ -198,7 +198,7 @@ export to "std/web/http-client", "std/web/websocket-client" fn readOn(
     if r.at == r.held.length {
         r.held = b
     } else {
-        let mut rest = part(r.held, r.at, r.held.length)
+        let mut rest = r.held.slice(r.at)
         rest.append(b)
         r.held = rest
     }
@@ -218,8 +218,7 @@ export to "std/web/http-client" fn nextLine(
                 let from = r.at
                 let cut = seen > 0 && r.held[from + seen - 1] == 13
                 r.at = from + seen + 1
-                return match stringFromBytes(part(
-                    r.held,
+                return match stringFromBytes(r.held.slice(
                     from,
                     if cut { from + seen - 1 } else { from + seen },
                 )) {
@@ -248,7 +247,7 @@ export to "std/web/http-client", "std/web/websocket-client" fn takeBytes(
 ) -> Result<Bool, NoReply> {
     let ready = r.held.length - r.at
     let first = if ready < n { ready } else { n }
-    out.append(part(r.held, r.at, r.at + first))
+    out.append(r.held.slice(r.at, r.at + first))
     r.at = r.at + first
     let mut left = n - first
     while left > 0 {
@@ -260,7 +259,7 @@ export to "std/web/http-client", "std/web/websocket-client" fn takeBytes(
             left = left - b.length
             out.append(b)
         } else {
-            out.append(part(b, 0, left))
+            out.append(b.slice(0, left))
             r.held = b
             r.at = left
             left = 0

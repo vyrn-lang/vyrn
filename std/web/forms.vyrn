@@ -174,10 +174,13 @@ fn parts(b: Array<UInt8>, mark: Array<UInt8>, most: Int64) -> Result<Form, NotFo
         let Some(end) = find(b, mark, blank + 2) else {
             return Err(broken("a part with no end"))
         }
-        let Ok(head) = stringFromBytes(slice(b, from + 2, blank)) else {
+        // A part with no headers, or with no content, shares a line end with what follows.
+        let named = if blank > from { from + 2 } else { blank }
+        let text = if end < blank + 4 { end } else { blank + 4 }
+        let Ok(head) = stringFromBytes(b.slice(named, blank)) else {
             return Err(broken("not UTF-8"))
         }
-        if let Err(e) = take(form, head, slice(b, blank + 4, end)) {
+        if let Err(e) = take(form, head, b.slice(text, end)) {
             return Err(e)
         }
         from = end + mark.length
@@ -276,17 +279,6 @@ fn find(b: Array<UInt8>, mark: Array<UInt8>, from: Int64) -> Option<Int64> {
     return None
 }
 
-/// The bytes `from` to before `to` of `b`, none if that is no range.
-fn slice(b: Array<UInt8>, from: Int64, to: Int64) -> Array<UInt8> {
-    let mut out: Array<UInt8> = []
-    let mut i = from
-    while i >= 0 && i < to && i < b.length {
-        out.push(b[i])
-        i = i + 1
-    }
-    return out
-}
-
 /// A request that posts `body` as `kind`.
 fn posted(kind: String, body: String) -> Request {
     return Request {
@@ -345,6 +337,13 @@ test "an empty form, an empty part and an empty file input" {
         },
         Err(_) => assert(false),
     }
+}
+
+test "a part with no headers, and one whose end follows its blank line" {
+    let kind = "multipart/form-data; boundary=x"
+    assertEq(said(posted(kind, "--x\r\n\r\nv\r\n--x--")), "400 bad form: a part with no name")
+    let bare = "--x\r\nContent-Disposition: form-data; name=a\r\n\r\n--x--"
+    assertEq(said(posted(kind, bare)), "a=")
 }
 
 test "a form of too many fields is refused" {

@@ -61,7 +61,7 @@ import { args } from "std/env"
 import { Request, Response } from "std/http"
 import {
     CloseCode, RequestHead, Refused, fromElsewhere, headEnd, headLimit, headTooLarge, malformed,
-    misnamed, parseHead, part, responseBytes, streamBytes,
+    misnamed, parseHead, responseBytes, streamBytes,
 } from "std/web/http-messages"
 import { NetError, askSocket, lookupHost, netReply } from "std/sockets"
 import { Fields, field, fieldBytes, fieldIs, fieldText } from "std/runtime/host-fields"
@@ -651,7 +651,7 @@ fn readRequest(s: Int64, c: String, sent: consume Input) -> Result<Whole, NoRequ
             return Err(headTooLarge())
         }
         if at > 0 {
-            b = part(b, at, b.length)
+            b = b.slice(at)
             at = 0
         }
         from = if b.length > 3 { b.length - 3 } else { 0 }
@@ -670,7 +670,7 @@ fn readRest(
     from: consume Option<Duration>,
 ) -> Result<Whole, NoRequest> {
     let end = if b.length - at < head.length { b.length } else { at + head.length }
-    let mut body = part(b, at, end)
+    let mut body = b.slice(at, end)
     let mut rest = if end < b.length { Input { bytes: b, at: end } } else { nothing() }
     let mut began = from
     // A client that asks first sends no body until it hears this (RFC 9110,
@@ -683,7 +683,7 @@ fn readRest(
         let more = await more(s, c, began)?
         let left = head.length - body.length
         if more.length > left {
-            body.append(part(more, 0, left))
+            body.append(more.slice(0, left))
             rest = Input { bytes: more, at: left }
         } else {
             body.append(more)

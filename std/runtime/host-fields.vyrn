@@ -85,17 +85,11 @@ export fn fieldIs(f: Fields, k: Int64, s: String) -> Bool {
 
 /// The bytes of field `k`, or an empty array if there is no such field.
 export fn fieldBytes(f: Fields, k: Int64) -> Array<UInt8> {
-    let mut out: Array<UInt8> = []
-    if k >= 0 && k < f.spans.length {
-        let mut i = f.spans[k].start
-        let end = f.spans[k].end
-        out.reserve(end - i)
-        while i < end {
-            out.push(f.data[i])
-            i = i + 1
-        }
+    return if k >= 0 && k < f.spans.length {
+        f.data.slice(f.spans[k].start, f.spans[k].end)
+    } else {
+        []
     }
-    return out
 }
 
 /// Field `k` as text, or "" if there is no such field or it is not UTF-8.

@@ -92,7 +92,7 @@ export fn parseHead(b: Array<UInt8>, from: Int64, end: Int64) -> Result<RequestH
     let whole = if from == 0 && b.length == end + 4 {
         stringFromBytes(b)
     } else {
-        stringFromBytes(part(b, from, end))
+        stringFromBytes(b.slice(from, end))
     }
     return match whole {
         Ok(text) => headOf(text, end - from),
@@ -451,24 +451,9 @@ export fn messageFrames(opcode: UInt8, whole: Array<UInt8>, limit: Int64) -> Arr
         out.append(frame(
             if at == 0 { opcode } else { 0 },
             end == whole.length,
-            part(whole, at, end),
+            whole.slice(at, end),
         ))
         at = end
-    }
-    return out
-}
-
-/// The bytes of `b` from `start` to the one before `end`.
-export fn part(b: Array<UInt8>, start: Int64, end: Int64) -> Array<UInt8> {
-    let mut out: Array<UInt8> = []
-    if start >= end {
-        return out
-    }
-    out.reserve(end - start)
-    let mut i = start
-    while i < end {
-        out.push(b[i])
-        i = i + 1
     }
     return out
 }
@@ -533,7 +518,7 @@ export fn inbound(b: Array<UInt8>, from: Int64, masked: Bool) -> Result<Option<F
         return Ok(Some(Frame {
             opcode: opcode,
             last: kind > 127,
-            payload: part(b, start, start + n),
+            payload: b.slice(start, start + n),
             end: start + n,
         }))
     }
@@ -812,7 +797,7 @@ test "a message is one frame, or frames of the limit" {
     assertEq(spelled(messageFrames(2, bytes("abc"), 2)), "2 2 97 98 128 1 99")
     let long = messageFrames(1, bytes("x".repeat(300)), 0)
     assertEq(long.length, 304)
-    assertEq(spelled(part(long, 0, 4)), "129 126 1 44")
+    assertEq(spelled(long.slice(0, 4)), "129 126 1 44")
     assertEq(spelled(closeFrame(1000)), "136 2 3 232")
 }
 

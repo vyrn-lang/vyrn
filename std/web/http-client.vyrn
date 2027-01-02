@@ -17,7 +17,7 @@ export module to "std/fetch"
 
 import { Duration } from "std/time/duration"
 import { assertEq } from "std/assert"
-import { NoReply, lengthOf, lists, part } from "std/web/http-messages"
+import { NoReply, lengthOf, lists } from "std/web/http-messages"
 import {
     Address, Reader, addressOf, answerHead, answerHeadLimit, headerLines, nextLine, openWire,
     readOn, requestBytes, takeBytes, valueOf,
@@ -308,7 +308,7 @@ fn takeAll(r: modify Reader, most: Int64, body: modify Array<UInt8>) -> Result<B
         if r.held.length - r.at > most - body.length {
             return Err("tooLarge")
         }
-        body.append(part(r.held, r.at, r.held.length))
+        body.append(r.held.slice(r.at))
         r.at = r.held.length
         if !await readOn(r)? {
             return Ok(true)
