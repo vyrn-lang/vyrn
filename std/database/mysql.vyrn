@@ -223,7 +223,9 @@ fn refusal(line: modify Line, m: Message, before: UInt8) -> SqlError {
     let marked = intAt(line.came.bytes, m.at + 3, 1) == 35
     let state = if marked { textOf(line.came.bytes, m.at + 4, m.at + 9) } else { "" }
     let why = textOf(line.came.bytes, m.at + (if marked { 9 } else { 3 }), m.end)
-    if state.startsWith("08") {
+    // 08 is a lost connection, and MariaDB says 1927 before it closes one that
+    // somebody killed.
+    if state.startsWith("08") || code == 1927 {
         return SqlOffline("\{why} (\{code})")
     }
     line.state = if code == deadlock() && before == 'T' { 'E' } else { before }
@@ -1436,24 +1438,29 @@ test "a query that its task gave up is stopped on the server" {
     assertEq(String.fromBytesOr((heard ?? []).slice(5), ""), "KILL QUERY 1")
 }
 
-test "after a deadlock no query of the transaction runs" {
+test "after a deadlock no query of the transaction runs, and none after a kill" {
     let Ok(l) = await Listener.open("127.0.0.1", 0) else {
         panic("no port")
     }
     let Ok(wire) = await openWire("127.0.0.1", l.port) else {
         panic("no connection")
     }
-    let b: Array<UInt8> = [255, 189, 4]
     let mut line = Line {
         wire: wire,
-        came: Inbox { bytes: b, at: 0 },
+        came: Inbox.empty(),
         known: [:],
         state: 0,
         used: Duration.nanos(0),
         key: [],
     }
+    line.came.bytes = [255, 189, 4]
     let e = refusal(line, Message { at: 0, end: 3, number: 1 }, 'T')
     assert(hasCode(e, "1213"))
+    line.came.bytes = [255, 135, 7]
+    line.state = 0
+    let killed = refusal(line, Message { at: 0, end: 3, number: 1 }, 'I')
+    assert(line.state == 0 && !hasCode(killed, "1927"))
+    line.state = 'E'
     // The server never answers, so a query that is sent waits.
     let next = await timeout(Duration.millis(100), fork lastOf(line))
     assert(next ?? "" =~ "a deadlock undid the transaction.*")
