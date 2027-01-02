@@ -13,6 +13,11 @@ fn grows_with_its_text(name: &str, imports: &str, shapes: &[(&str, &str)], read:
         .iter()
         .map(|(s, text)| format!("        \"{s}\" => {text},\n"))
         .collect();
+    let wait = if read.contains("await ") {
+        "await "
+    } else {
+        ""
+    };
     let src = format!(
         r#"import {{ print }} from "std/io"
 import {{ monotonic }} from "std/time"
@@ -42,8 +47,8 @@ fn best(shape: String, n: Int64) -> Duration {{
 
 fn main() -> Int64 {{
     for shape in [{}] {{
-        let small = best(shape, 50000)
-        let big = best(shape, 200000)
+        let small = {wait}best(shape, 50000)
+        let big = {wait}best(shape, 200000)
         if big > small * 8 {{
             print("\{{shape}}: \{{small}}, then \{{big}} for four times the text")
         }}
@@ -173,5 +178,51 @@ fn a_uuid_of_any_length() {
             ("hyphens", r#""-".repeat(n)"#),
         ],
         "match Uuid.parse(text) { Some(_) => 0, None => 1 }",
+    );
+}
+
+/// A store on this machine gives the text as the answer to `list`.
+#[test]
+fn a_listing_of_a_bucket() {
+    grows_with_its_text(
+        "hostile-s3",
+        r#"import { S3, S3Keys } from "std/s3"
+import { Listener, Socket } from "std/sockets"
+import { join } from "std/task"
+
+fn store(l: Listener, xml: String) -> Int64 {
+    let Ok(c) = await l.accept() else { return 0 }
+    let _ = await c.read(65536)
+    let _ = await c.write(bytes("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: \{xml.byteLength}\r\n\r\n\{xml}"))
+    return 1
+}
+
+fn listed(text: String) -> Int64 {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else { return 0 }
+    let port = l.port
+    let given = fork store(l, "<ListBucketResult>\{text}</ListBucketResult>")
+    let keys = S3Keys { id: "k", secret: "s" }
+    let _ = await S3.at("b", keys, "us-east-1", "http://127.0.0.1:\{port}").list()
+    return await join(given)
+}"#,
+        &[
+            (
+                "keys without an end",
+                r#""<Contents><Size>1</Size><Key>".repeat(n / 30)"#,
+            ),
+            (
+                "one encoded key",
+                r#""<EncodingType>url</EncodingType><Contents><Size>1</Size><Key>" + "%41+".repeat(n / 4) + "</Key></Contents>""#,
+            ),
+            (
+                "files",
+                r#""<Contents><Key>a</Key><Size>1</Size></Contents>".repeat(n / 48)"#,
+            ),
+            (
+                "one key of references",
+                r#""<Contents><Key>" + "&amp;".repeat(n / 5) + "</Key><Size>1</Size></Contents>""#,
+            ),
+        ],
+        "await listed(text)",
     );
 }
