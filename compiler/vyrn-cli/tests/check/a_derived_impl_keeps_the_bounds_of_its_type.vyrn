@@ -1,0 +1,16 @@
+// `Money` needs a `Coin`, so the text it is given needs one too.
+import { assertEq } from "std/assert"
+
+protocol Coin { fn code(self) -> String }
+
+impl Coin for Int64 { fn code(self) -> String { return "x" } }
+
+type Money<C: Coin> = { cents: Int64, currency: C }
+
+test "a record with a bound prints and compares" {
+    let m: Money<Int64> = Money { cents: 1, currency: 4 }
+    assertEq("\{m}", "Money { cents: 1, currency: 4 }")
+    assertEq(m == m.copy(), true)
+}
+
+fn main() -> Int64 { return 0 }

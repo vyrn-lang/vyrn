@@ -336,7 +336,8 @@ pub fn add(program: &mut Program, asks: &[Ask]) -> bool {
             None => Type::App(Head::Decl(name), params().collect()),
         };
         let needs = needs(&program.protocols, protocol).unwrap_or_default();
-        let mut type_bounds = Bounds::default();
+        // The head needs the type's own bounds.
+        let mut type_bounds = td.type_bounds.clone();
         for p in td.type_params.iter().filter(|p| p.kind == Kind::Type) {
             type_bounds.extend(&p.name, needs.iter().map(|n| Bounded::plain(*n)));
         }
