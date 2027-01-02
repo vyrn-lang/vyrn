@@ -9466,7 +9466,9 @@ impl<'a> Checker<'a> {
                     .sig(&mangled)
                     .ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
                 let mcaps = self.caps(&mangled);
-                let modifies = mcaps.as_ref().is_some_and(|c| c[0] == Capability::Modify);
+                let modifies = mcaps
+                    .as_ref()
+                    .is_some_and(|c| c.first() == Some(&Capability::Modify));
                 if let Some(given) = given.filter(|_| modifies) {
                     self.check_refined_handoff((&mangled, name), 0, &given, &recv, line)?;
                     // The write would reach a copy of the case, not the case.

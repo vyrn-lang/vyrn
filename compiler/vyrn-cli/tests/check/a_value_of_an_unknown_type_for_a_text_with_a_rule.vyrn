@@ -1,0 +1,10 @@
+type Key = String where value =~ "a+"
+
+fn size(key: Key) -> Int64 {
+    return key.byteLength
+}
+
+fn main() -> Int64 {
+    let s: Missing = "a"
+    return size(s)
+}

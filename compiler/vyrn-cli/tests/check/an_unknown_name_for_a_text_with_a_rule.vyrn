@@ -1,0 +1,11 @@
+// The value owns a text nobody made, and the release of it has no place.
+
+type Short = String where value.byteLength < 5
+
+fn size(s: Short) -> Int64 {
+    return s.byteLength
+}
+
+fn main() -> Int64 {
+    return size(missing)
+}
