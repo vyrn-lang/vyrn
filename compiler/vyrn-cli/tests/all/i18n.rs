@@ -798,6 +798,24 @@ fn main() -> Int64 { show(t.En) show(t.Uk) show(t.DeCH) return 0 }
     );
 }
 
+/// A NaN and an infinity are no number of a plural rule, as in `Intl.PluralRules`.
+#[test]
+fn what_is_no_number_has_the_plural_other() {
+    let out = printed(
+        "nan",
+        &[(
+            "ar",
+            r#"{ "n": ".input {$n :number} .match $n one {{one}} two {{two}} few {{few}} many {{many}} * {{other}}" }"#,
+        )],
+        r#"fn main() -> Int64 {
+    print("\{t.n(0.0 / 0.0)} \{t.n(1.0 / 0.0)} \{t.n(-1.0 / 0.0)} \{t.n(11)} \{t.n(3)}")
+    return 0
+}
+"#,
+    );
+    assert_eq!(out.unwrap(), "other other other many few\n");
+}
+
 /// A program over `./signup` and its locales, where `edit` changes the two files first.
 fn signed_up(tag: &str, edit: fn(String) -> String) -> Result<String, String> {
     let dir = scratch(tag);

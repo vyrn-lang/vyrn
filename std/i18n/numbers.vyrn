@@ -6,7 +6,8 @@
 /// own languages alone. A message reads a number through `Figures` and a price through
 /// `Priced` (`std/i18n/message-values`).
 
-import { assertEq } from "std/assert"
+import { assert, assertEq, panic } from "std/assert"
+import { isNone } from "std/option"
 
 /// A number as its digits before the point and after it. `whole` starts with no zero
 /// unless it is `0`. A NaN and an infinity are a `whole` of letters.
@@ -240,14 +241,17 @@ export to "std/i18n" fn stripped(a: consume Amount) -> Amount {
 
 /// The operands of the plural rules for `a`. A number past fifteen digits keeps its
 /// last fifteen and a one before them: no rule reads more than the last six, and no
-/// rule's number is that large.
-export to "std/i18n" fn operands(a: Amount) -> Operands {
-    return Operands {
+/// rule's number is that large. A NaN and an infinity have none.
+export to "std/i18n" fn operands(a: Amount) -> Option<Operands> {
+    if !isNumber(a) {
+        return None
+    }
+    return Some(Operands {
         i: small(a.whole),
         v: a.part.byteLength,
         f: small(a.part),
         t: small(trimmed(a.part, 0)),
-    }
+    })
 }
 
 fn small(digits: String) -> Int64 {
@@ -430,10 +434,21 @@ test "the sign follows the option" {
 }
 
 test "the operands are those of the digits shown" {
-    let o = operands(rounded(amount("1.5"), 2, 2, "halfExpand"))
+    let Some(o) = operands(rounded(amount("1.5"), 2, 2, "halfExpand")) else {
+        panic("1.5 has operands")
+    }
     assertEq(o.i, 1)
     assertEq(o.v, 2)
     assertEq(o.f, 50)
     assertEq(o.t, 5)
-    assertEq(operands(amount("10000000000000000001")).i % 10, 1)
+    let Some(big) = operands(amount("10000000000000000001")) else {
+        panic("a long number has operands")
+    }
+    assertEq(big.i % 10, 1)
+}
+
+test "what is no number has no operands" {
+    for figures in ["NaN", "inf", "-inf"] {
+        assert(isNone(operands(amount(figures))))
+    }
 }

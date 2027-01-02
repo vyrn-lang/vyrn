@@ -284,7 +284,7 @@ export to "std/i18n" gen fn categoryFn(
     if decls.length < keys.length {
         decls.push(vyrn"""
             fn \{f}(x: String) -> String {
-                let o = __num.operands(\{value})
+                let Some(o) = __num.operands(\{value}) else { return "other" }
                 \{join(tests, vyrn"\n")}
                 return "other"
             }
