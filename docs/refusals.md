@@ -2321,7 +2321,7 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 - Fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 
-[Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_job_that_sends_on_a_channel_is_refused.vyrn)
 
 ## ClaimEffects
 
@@ -3357,7 +3357,7 @@ a declaration of another language cannot be exported: the module that declares i
 
 foreign function `{func}` parameter `{param}` has type {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, an Option of these, an Array of integers or floats, a foreign type of this module, an Option of one, a foreign record of this module, an Array of one, and a function that takes these, an Option only of a foreign type, and returns a number, a Bool, a String or nothing)
 
-[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_impl.vyrn)
 
 ## ForeignFieldType
 
@@ -3375,7 +3375,7 @@ the field `{field}` of `{record}` has a rule, and a record of another language c
 
 foreign function `{func}` returns {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, an Array of integers or floats, a foreign type of this module, a foreign record of this module, an Array of one, an Option or a Result of these, and nothing)
 
-[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_record.vyrn)
 
 ## ForeignEffects
 
