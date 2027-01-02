@@ -90,6 +90,10 @@ fn missingIcon(
         out.push(
             "\{table}.\{name}: a name is in lower case, since the case of a file's does not matter",
         )
+    } else if name == "" || name.contains("/") || table == "endings" && name.startsWith(".") {
+        out.push(
+            "\{table}.\{name}: no file has it, since a name is a part of a path and an ending starts after its dot",
+        )
     }
 }
 
@@ -792,6 +796,20 @@ fn shuffled(rng: modify Rng, parts: Array<String>, count: Int64) -> String {
         out.push(parts[rng.between(0, parts.length - 1)].copy())
     }
     return String.join(out, "")
+}
+
+test "an icon for a name that no file has is a fault" {
+    let icons = "{\"icons\": {\"file\": [], \"folder\": [], \"folder-open\": []}, "
+    for c in [
+        ["\"names\": {\".bashrc\": \"file\"}, \"endings\": {\"test.ts\": \"file\"}", "0"],
+        ["\"names\": {\"\": \"file\"}, \"endings\": {\".ts\": \"file\"}", "2"],
+        ["\"names\": {\"a/b\": \"file\"}, \"endings\": {\"TS\": \"file\", \"js\": \"x\"}", "3"],
+    ] {
+        match fromJson<IconFile>(icons + c[0] + ", \"folders\": {}}") {
+            Valid(file) => assertEq("\{missingIcons(file).length}", c[1]),
+            Invalid(issues) => assertEq(issues[0].message(), ""),
+        }
+    }
 }
 
 /// The text a reader sees of the HTML that `inkHtml` writes.
