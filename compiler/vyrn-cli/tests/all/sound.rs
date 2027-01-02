@@ -25,7 +25,7 @@ fn heard(tag: &str, set: &[(&str, &str)]) -> Option<(String, Vec<f32>)> {
         .output()
         .expect("run vyrn");
     let bytes = std::fs::read(&file).unwrap_or_default();
-    let left = (bytes.chunks_exact(8))
+    let left = (bytes.as_chunks::<8>().0.iter())
         .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .collect();
     Some((norm(&out.stdout), left))

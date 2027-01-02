@@ -16,7 +16,9 @@
 
 import { beside, Channel, channelOf } from "std/parallel"
 import { panic } from "std/assert"
-import { asked, Change, ends, Engine, label, Mixer, mixerRate, over, rewritten } from "std/sound"
+import {
+    asked, Change, unfinished, Engine, numbered, Mixer, mixerRate, forget, rewritten,
+} from "std/sound"
 import { sleep } from "std/task"
 import { stringFromBytes } from "std/text"
 import { Duration } from "std/time/duration"
@@ -165,7 +167,7 @@ let mut newest = 0
 
 /// The number of `mixer`, and how many sounds it mixes at once.
 fn place(mixer: modify Mixer) -> (Int64, Int64) {
-    let (number, most) = label(mixer, newest + 1)
+    let (number, most) = numbered(mixer, newest + 1)
     if number > newest {
         newest = number
     }
@@ -221,7 +223,7 @@ impl Speakers {
             }
             while let Some(ended) = channel.next() {
                 if ended.mixer == number {
-                    over(mixer, ended.sounds)
+                    forget(mixer, ended.sounds)
                 }
             }
             return
@@ -243,7 +245,7 @@ impl Speakers {
     /// is a sound calls it before it ends. Sounds that repeat and paused ones are not waited for.
     fn finish(self, mixer: modify Mixer) {
         self.play(mixer)
-        while ends(mixer) {
+        while unfinished(mixer) {
             await sleep(Duration.millis(5))
             self.play(mixer)
         }

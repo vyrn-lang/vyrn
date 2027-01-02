@@ -29,7 +29,8 @@ import { assert, assertEq, panic } from "std/assert"
 import { readUInt, writeUInt } from "std/bytes"
 import { float32FromBits } from "std/numbers"
 import {
-    Converter, Limiter, Stereo, addTo, blockFrames, clear, closer, finite, loudest, read, silence,
+    Converter, Limiter, Stereo, addTo, blockFrames, wipe, closer, finite, loudest, sampleAt,
+    silence,
     weights,
 } from "std/sound/samples"
 import { Duration } from "std/time/duration"
@@ -466,7 +467,7 @@ impl Mixer {
 
     fn keep(modify self, engine: consume Engine) {
         let mut kept = engine
-        over(self, kept.ended)
+        forget(self, kept.ended)
         kept.ended = []
         self.engine = Some(kept)
     }
@@ -504,21 +505,21 @@ export to "std/sound/speakers" fn asked(mixer: modify Mixer) -> Array<Change> {
 
 /// The number the speakers know `mixer` by, which is `next` if it has none yet, and how many sounds
 /// it mixes at once.
-export to "std/sound/speakers" fn label(mixer: modify Mixer, next: Int64) -> (Int64, Int64) {
+export to "std/sound/speakers" fn numbered(mixer: modify Mixer, next: Int64) -> (Int64, Int64) {
     if mixer.number == 0 {
         mixer.number = next
     }
     return (mixer.number, mixer.most)
 }
 
-export to "std/sound/speakers" fn over(mixer: modify Mixer, ids: Array<Int64>) {
+export to "std/sound/speakers" fn forget(mixer: modify Mixer, ids: Array<Int64>) {
     for id in ids {
         mixer.playing.remove(id)
     }
 }
 
 /// Whether a sound plays that ends by itself.
-export to "std/sound/speakers" fn ends(mixer: Mixer) -> Bool {
+export to "std/sound/speakers" fn unfinished(mixer: Mixer) -> Bool {
     for known in mixer.playing.values() {
         if !known.repeat && !mixer.groups[known.group] {
             return true
@@ -767,8 +768,8 @@ fn block(
     }
     live.turn += 1
     for b in 0..live.buses.length {
-        clear(live.buses[b].left)
-        clear(live.buses[b].right)
+        wipe(live.buses[b].left)
+        wipe(live.buses[b].right)
     }
     let mut piece = silence(blockFrames())
     let mut over = false
@@ -856,10 +857,10 @@ fn sounded(
     feed(row, taps, Int64(v.at) - 64, Int64(end) + 16)
     if was > 0.0 || v.gain > 0.0 {
         let base = v.at - Float64(row.first)
-        read(piece, row.rows.left, base, v.speed, v.repeat)
+        sampleAt(piece, row.rows.left, base, v.speed, v.repeat)
         addTo(bus.left, piece, was * fade, v.gain * v.fade)
         if row.rows.right.length > 0 {
-            read(piece, row.rows.right, base, v.speed, v.repeat)
+            sampleAt(piece, row.rows.right, base, v.speed, v.repeat)
         }
         addTo(bus.right, piece, was * fade, v.gain * v.fade)
     }

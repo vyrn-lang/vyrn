@@ -14,7 +14,7 @@ export fn silence(n: Int64) -> Array<Float32> {
     return Array.filled(n, none)
 }
 
-export fn clear(xs: modify Array<Float32>) {
+export fn wipe(xs: modify Array<Float32>) {
     for k in 0..xs.length {
         xs[k] = 0.0
     }
@@ -176,7 +176,7 @@ export type Stereo = { export left: Array<Float32>, export right: Array<Float32>
 
 /// Fills `piece` with `from` read at `at`, `at + step` and so on, by a cubic curve through four
 /// samples. Past an end there is silence, or the other end if it repeats.
-export fn read(
+export fn sampleAt(
     piece: modify Array<Float32>,
     from: Array<Float32>,
     at: Float64,
