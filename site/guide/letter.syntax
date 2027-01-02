@@ -1,0 +1,14 @@
+// A text with sums in braces.
+syntax Letter
+
+expect ^Expected(token=token)
+
+Letter = parts:Part*
+Part = Hole / Words
+Words = text:words
+Hole = '{' sum:embed(inside, Sum) '}'
+Sum = numbers:number ('+' numbers:number)*
+
+words = [^{}]+
+inside = [^}]*
+number = [0-9]+

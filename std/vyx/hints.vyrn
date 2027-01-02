@@ -32,7 +32,7 @@
 
 import { reportHere, Severity, Warning, Error } from "std/generator/diagnostics"
 import {
-    Finding, earned, findingsText, noPolicy, policyOf, reports, unusedWaivers, HintPolicy,
+    Finding, earned, findingsText, noPolicy, policyIn, policyOf, reports, unusedWaivers, HintPolicy,
 } from "std/generator/hint-levels"
 import {
     vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxFolders, vyxIsCall, vyxIsComponent,
@@ -46,12 +46,6 @@ import { panic, assert, assertEq } from "std/assert"
 import { DirEntry, readFile, listDir } from "std/files"
 import { htmlSpec, htmlElement, specFlag, specHas, HtmlSpec } from "std/html/specification"
 
-/// The config key this library reads. A function, not a `let`: module state
-/// is not comptime-pure.
-fn hintsKey() -> String {
-    return "hints"
-}
-
 /// Checks every `<Name>.vyx` under `dir`. Emits the reports and one declaration for
 /// the import to bind.
 ///
@@ -63,24 +57,13 @@ fn hintsKey() -> String {
 /// cannot be read or `policyOf` refuses it, that is an error and no file is
 /// checked. Without one each rule has its default severity.
 export gen fn vyxHints(dir: String, kit: String = "", config: String = "") -> Code {
-    let mut policy = noPolicy()
-    if config != "" {
-        let text = readFile(config) ?? ""
-        if text == "" {
-            return reportHere(
-                Error,
-                "vyx-hints: cannot read the hints config `\{config}`",
-            ) + vhModule(0)
-        }
-        let pol = vhPolicy(text)
-        if pol.err != "" {
-            return reportHere(
-                Error,
-                "vyx-hints: `\{config}` is not a usable hints config \u{2014} \{pol.err}",
-            ) + vhModule(0)
-        }
-        policy = pol.policy
+    return match policyIn(config) {
+        Ok(policy) => vhCheck(policy, dir, kit),
+        Err(why) => reportHere(Error, "vyx-hints: \{why}") + vhModule(0),
     }
+}
+
+gen fn vhCheck(policy: HintPolicy, dir: String, kit: String) -> Code {
     let spec = htmlSpec()
     let mut found: Array<Code> = []
     let mut set: Array<VhTree> = []
@@ -194,16 +177,6 @@ gen fn vhRead(
         }
     }
     return below
-}
-
-/// A parsed policy, or the refusal that explains why there is none.
-type VhPolicy = { policy: HintPolicy, err: String }
-
-fn vhPolicy(text: String) -> VhPolicy {
-    return match policyOf(text, hintsKey()) {
-        Ok(v) => VhPolicy { policy: v, err: "" },
-        Err(e) => VhPolicy { policy: noPolicy(), err: e.copy() },
-    }
 }
 
 /// The synthesized module: one declaration, so a selective import can bind it

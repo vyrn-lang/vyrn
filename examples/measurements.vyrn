@@ -23,6 +23,17 @@ fn degrees(tenths: Int64) -> String {
     return "\{sign}\{size / 10}.\{size % 10}"
 }
 
+fn add(s: modify Station, t: Int64) {
+    if t < s.low {
+        s.low = t
+    }
+    if t > s.high {
+        s.high = t
+    }
+    s.sum += t
+    s.count += 1
+}
+
 // The mean in tenths, a half rounded up.
 fn mean(s: Station) -> Int64 {
     let twice = s.sum * 2 + s.count
@@ -38,13 +49,7 @@ fn main() -> Int64 {
         }
         let name = line.substring(0, at)
         let t = tenthsOf(line.substring(at + 1, line.byteLength))
-        let s = stations[name] ?? Station { low: t, high: t, sum: 0, count: 0 }
-        stations[name] = Station {
-            low: if t < s.low { t } else { s.low },
-            high: if t > s.high { t } else { s.high },
-            sum: s.sum + t,
-            count: s.count + 1,
-        }
+        add(stations.getOrInsert(name, Station { low: t, high: t, sum: 0, count: 0 }), t)
     }
     for name in sort<Asc<String>>(stations.keys()) {
         if let Some(s) = stations[name] {

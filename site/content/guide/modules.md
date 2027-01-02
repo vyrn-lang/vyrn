@@ -2,7 +2,7 @@
 title: "Modules and imports"
 description: "Import from another file, export names and fields, and keep state in a module."
 group: "Abstractions"
-order: 5
+order: 8
 ---
 
 ## Import {#imports}

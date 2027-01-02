@@ -119,7 +119,8 @@ fn main() -> Int64 {
     changed(10)
     changed(1000)
     changed(12)
-    turns(Bump.of(units(1500)))
+    // An address takes 8 bytes in a native program and 4 elsewhere; here 8 turns fit in both.
+    turns(Bump.of(units(1360)))
     turns(FreeLists.of(units(1500)))
     nested(100000, 2000, 10, 10)
     nested(100000, 2000, 200, 10)

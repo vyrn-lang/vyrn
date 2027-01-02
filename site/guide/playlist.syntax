@@ -1,0 +1,17 @@
+// Songs to play, and for how long.
+syntax Playlist
+
+expect ^Expected(token=token, found=found)
+row PlayedTwice(title)
+
+trivia = (ws / comment)*
+comment = '#' (!'\n' .)*
+token = title / time / [a-z]+
+
+Playlist = many songs:Song until eof recover decl 'play'
+Song = 'play' title:Title 'for' time:Time
+Title = text:title fail ^NoTitle(found=found)
+Time = text:time fail ^NoTime(found=found)
+
+title = '"' (!'"' .)* ('"' / ^OpenTitle)
+time = digit+ ':' digit digit

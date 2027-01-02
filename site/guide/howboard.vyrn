@@ -1,0 +1,29 @@
+import { print } from "std/io"
+import { Step, findPath } from "std/graph"
+
+type Spot = { x: Int64, y: Int64 }
+
+let board = [
+    "..#....",
+    "..#.##.",
+    "....#..",
+]
+
+fn steps(at: Spot) -> Array<Step<Spot>> {
+    let mut out: Array<Step<Spot>> = []
+    for (x, y) in [(at.x + 1, at.y), (at.x - 1, at.y), (at.x, at.y + 1), (at.x, at.y - 1)] {
+        if x >= 0 && x < 7 && y >= 0 && y < 3 && board[y][x] == '.' {
+            out.push(Step { to: Spot { x: x, y: y }, cost: 1.0 })
+        }
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let goal = Spot { x: 6, y: 2 }
+    let way = findPath(Spot { x: 0, y: 0 }, steps, at -> at == goal)
+    if let Some(found) = way {
+        print("\{found.cost} steps")
+    }
+    return 0
+}

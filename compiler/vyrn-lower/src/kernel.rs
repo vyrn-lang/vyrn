@@ -671,6 +671,9 @@ struct Kernel<'b> {
     /// whose facts differ at a join ([`State::differs`]), so the check covers
     /// every read.
     ended: Vec<bool>,
+    /// The names that hold a position in a place ([`vyrn_frontend::prelude::POSITIONS`]),
+    /// each an alias of that place.
+    positions: Vec<Name>,
     /// Whether the row before this one opened a region with an `else`.
     opened: bool,
     /// The names held where the innermost open region with an `else` began. The `else` has
@@ -678,8 +681,6 @@ struct Kernel<'b> {
     outside: Vec<bool>,
     /// What takes a value of one of those: the name the row says, and its line.
     taken_out: std::cell::RefCell<Vec<(Name, usize)>>,
-    /// The last take of a map's entry: the `Option` it answers, and the hole it leaves.
-    entry: Option<(Name, Name, String)>,
 }
 
 /// What took one name, for the memory report.
@@ -772,6 +773,27 @@ fn written(waits: bool) -> &'static str {
     match waits {
         true => "may be written by another task during this `await`",
         false => "is written here",
+    }
+}
+
+/// The place that the result of `rhs` is a position in.
+fn position_of(rhs: &Rhs) -> Option<Place> {
+    let Rhs::Call {
+        callee,
+        kind: vyrn_frontend::core::Callee::Builtin | vyrn_frontend::core::Callee::Reserved,
+        args,
+        ..
+    } = rhs
+    else {
+        return None;
+    };
+    if !vyrn_frontend::prelude::POSITIONS.contains(&callee.as_str()) {
+        return None;
+    }
+    match &args.first()?.0 {
+        Arg::Place(p) => Some(p.clone()),
+        Arg::Val(Val::Name(n)) => Some(Place::Name(*n)),
+        Arg::Val(Val::Lit(_)) => None,
     }
 }
 
@@ -872,10 +894,10 @@ fn run(
         released: std::cell::RefCell::new(vec![None; body.names.len()]),
         read_out: vec![false; body.names.len()],
         ended: vec![false; body.names.len()],
+        positions: Vec::new(),
         opened: false,
         outside: Vec::new(),
         taken_out: std::cell::RefCell::new(Vec::new()),
-        entry: None,
     };
     let mut st = State::default();
     for p in &body.params {
@@ -905,7 +927,18 @@ fn run(
             took: k.took.into_inner(),
             released: k.released.into_inner(),
         }),
-        false => Err(k.refusals),
+        // One write may end a position that a statement uses twice.
+        false => {
+            let mut said = vyrn_frontend::hash::QuickSet::default();
+            (k.refusals).retain(|r| {
+                said.insert((
+                    r.diagnostic.line,
+                    r.diagnostic.col,
+                    r.diagnostic.message.clone(),
+                ))
+            });
+            Err(k.refusals)
+        }
     }
 }
 
@@ -1361,7 +1394,10 @@ impl<'b> Kernel<'b> {
                     let element = store
                         && info.walked == Some(Walk::While)
                         && a.path.strip_prefix(x.path.as_str()).is_some_and(in_element);
-                    x.root == a.root && !element && overlaps(&x.path, &a.path)
+                    // A write of one element moves none, so each position holds.
+                    let kept = self.positions.contains(k)
+                        && (a.path.strip_prefix(x.path.as_str())).is_some_and(|r| r.contains('['));
+                    x.root == a.root && !element && !kept && overlaps(&x.path, &a.path)
                 });
                 !copied && written && !chained(st, first, *k)
             })
@@ -1375,9 +1411,10 @@ impl<'b> Kernel<'b> {
     }
 
     /// Whether `n` holds a copy: an owned name aliases nothing, but a payload
-    /// binder is the payload's address ([`Kernel::read_out`]).
+    /// binder is the payload's address ([`Kernel::read_out`]), and a position
+    /// means nothing without its place ([`Kernel::positions`]).
     fn copied(&self, n: Name) -> bool {
-        self.owned(n) && !self.read_out[n.index()]
+        self.owned(n) && !self.read_out[n.index()] && !self.positions.contains(&n)
     }
 
     /// Ends the aliases `dead`, each beside the place it reads, at a write here of
@@ -1459,6 +1496,7 @@ impl<'b> Kernel<'b> {
                     ConsumedAndPassed,
                     *j != i
                         && (*cap == Capability::Modify || *c != Capability::Consume)
+                        && !matches!(b, Arg::Val(Val::Name(n)) if self.positions.contains(n))
                         && place(b).is_some_and(|b| b.iter().any(meets))
                 )
             });
@@ -1566,6 +1604,16 @@ impl<'b> Kernel<'b> {
         let Some((l, place, src, waits)) = st.dead(n).filter(|_| guard!(AliasRead, true)) else {
             return Ok(());
         };
+        // A value read through a position ends where the position does.
+        let given = self.positions.contains(&n)
+            || self
+                .positions
+                .iter()
+                .any(|p| st.dead(*p).is_some_and(|d| d.0 == *l))
+                && self.src(n).starts_with('@');
+        if given {
+            return Err(self.refuse(*l, rule!(GivenPlaceChanged, place)));
+        }
         // The way out copies the place the alias reads, where it was bound.
         let at = self.body.names[n.index()].line;
         let (s, here) = (self.src(n), self.here);
@@ -2821,6 +2869,17 @@ impl<'b> Kernel<'b> {
         if !matches!(s, St::Switch { .. } | St::Return { .. }) {
             self.ends(st, s);
         }
+        // After the call's own writes: its result is a position in the place as it left it.
+        if let St::Let(n, rhs) = s {
+            let reads = match rhs {
+                Rhs::Val(Val::Name(m)) if self.positions.contains(m) => st.reads(*m).cloned(),
+                _ => position_of(rhs).map(|of| self.srcs_of(st, &of)),
+            };
+            if reads.is_some() {
+                st.set_alias(*n, reads);
+                self.positions.push(*n);
+            }
+        }
         Ok(())
     }
 
@@ -2894,9 +2953,6 @@ impl<'b> Kernel<'b> {
                 }
                 self.rhs(st, rhs)?;
                 self.cancel(st, rhs)?;
-                if let Rhs::Take(p @ Place::Key(..)) = rhs {
-                    self.entry = root_of(p).map(|(root, path)| (*n, root, path));
-                }
                 if self.owned(*n) {
                     st.set_own(*n, if is_static { Own::Static } else { Own::Held });
                     st.keep_holes(*n, |_| false);
@@ -2918,8 +2974,12 @@ impl<'b> Kernel<'b> {
                 // A borrow's binding rebound to another borrow (`t = d.title`
                 // after `let t = s.name`): the alias travels, as at a `let`.
                 if let (Place::Name(n), Val::Name(m)) = (place, value) {
-                    if self.borrowed(*n) && st.alias(*m).is_some() {
+                    let position = self.positions.contains(m);
+                    if (self.borrowed(*n) || position) && st.alias(*m).is_some() {
                         self.read(st, value)?;
+                        if position {
+                            self.positions.push(*n);
+                        }
                         st.set_alias(*n, st.reads(*m).cloned());
                         st.set_dead(*n, None);
                         return Ok(());
@@ -3123,7 +3183,6 @@ impl<'b> Kernel<'b> {
                     self.read(st, on)?;
                 }
                 let join = arms.first().map_or(NodeId::NONE, |a| a.site);
-                let entry_of = (self.entry.take()).filter(|(t, ..)| *on == Val::Name(*t));
                 self.branch(st, |k, entry| {
                     let mut outs = Vec::new();
                     for (edge, arm) in (0..).zip(arms) {
@@ -3141,13 +3200,6 @@ impl<'b> Kernel<'b> {
                             ..
                         } = arm;
                         let mut a = entry.arm();
-                        // A take of an entry the map does not hold leaves no hole: the
-                        // arm of the miss reads the map whole. The arms agree again
-                        // where they join, before the store.
-                        let missed = (entry_of.as_ref()).filter(|_| binds.is_empty());
-                        if let Some((_, root, path)) = missed {
-                            a.keep_holes(*root, |h| h != path);
-                        }
                         for b in binds {
                             if k.owned(*b) {
                                 a.set_own(*b, Own::Held);
@@ -3177,11 +3229,6 @@ impl<'b> Kernel<'b> {
                         walked?;
                         if !a.ended {
                             k.scope_end(&mut a, binds, End::Arm(*site, *index))?;
-                        }
-                        if let Some((_, root, path)) = missed {
-                            if !a.ended && !a.holes(*root).contains(path) {
-                                a.add_hole(*root, path.clone());
-                            }
                         }
                         outs.push(a);
                     }

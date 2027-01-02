@@ -1,0 +1,12 @@
+import { print } from "std/io"
+
+type Password = String
+    where long: value.byteLength >= 8
+    where digit: value =~ ".*[0-9].*"
+
+fn main() -> Int64 {
+    for check in checkRules<Password>("correct horse") {
+        print("\{check.rule}: \{check.holds}")
+    }
+    return 0
+}

@@ -1,0 +1,9 @@
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    print("one\ttab, a \"quote\" and \u{1F600}")
+    print("""a "quoted" word""")
+    print("two
+lines")
+    return 0
+}

@@ -8,7 +8,7 @@
 /// the keys in the order they were added.
 export intrinsic type Map<K, V> {
     keys: Addr,
-    vals: Addr,
+    vals: Addr<V>,
     len: Int64,
     cap: Int32,
     idx: Addr,
@@ -20,6 +20,25 @@ import { panic } from "std/assert"
 
 /// One entry of a map, as `entries` hands it out.
 export type MapEntry<K, V> = { export key: K, export value: V }
+
+// The position of `k`'s value in `vals`, or a negative number that `insert` takes.
+intrinsic fn find<K, V>(m: Map<K, V>, k: K) -> Int64
+
+// Adds a copy of `k`, which the map does not hold, with the value `v`, and returns the
+// position of the value. `miss` is what `find` answered for `k`.
+intrinsic fn insert<K, V>(m: modify Map<K, V>, miss: Int64, k: K, v: consume V) -> Int64
+
+impl<K, V> GetOrInsert for Map<K, V> {
+    /// The value at `k`, which the call may change in place. A key the map does not have
+    /// is added first, with the value `missing`. The map is searched once.
+    fn getOrInsert(modify self, k: K, missing: consume V) -> modify V {
+        let mut at = find(self, k)
+        if at < 0 {
+            at = insert(self, at, k, missing)
+        }
+        return self.vals.nth(at)
+    }
+}
 
 // The map builtins. The machine supplies each body; a module that imports
 // this one skips the blocks unread.

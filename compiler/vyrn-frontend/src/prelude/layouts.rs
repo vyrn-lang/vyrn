@@ -161,3 +161,9 @@ pub const NAMED: &[(&str, &[&str], &[LayoutPart])] = &[
     ("Unit", &["of", "count"], unit::PARTS),
     ("Wording", &["before", "after"], wording::PARTS),
 ];
+
+/// Each field that holds the address of a column, `vals: Addr<V>`: the type, the
+/// field, and which type argument the column's elements have.
+pub const COLUMNS: &[(&str, &str, usize)] = &[
+    ("Map", "vals", 1),
+];

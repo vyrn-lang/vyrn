@@ -17,10 +17,10 @@ fn main() -> Int64 {
 }
 ```
 
-Each connection is a task, so a handler that waits holds up no other
-request. A connection stays open for the client's next request. A trap in a
-handler answers 500 and ends that request alone; what it held stays
-allocated.
+Each connection is a task, which runs the handler too, so a handler that
+waits holds up no other connection. A connection stays open for the client's
+next request. A trap in a handler answers 500 and ends that request alone;
+what it held stays allocated.
 
 Ctrl+C and SIGTERM stop the server: it takes no more requests, answers those
 it has, and `serve` returns 0. A handler that waits after 10 seconds is

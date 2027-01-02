@@ -18,10 +18,12 @@ type Zero = {}
 type W = Two | One | Zero
 
 fn made(i: Int64) -> S {
-    if i == 0 { return M("m\{i}") }
-    if i == 1 { return N(Some("n\{i}")) }
-    if i == 2 { return N(None) }
-    return Z
+    return match i {
+        0 => M("m\{i}"),
+        1 => N(Some("n\{i}")),
+        2 => N(None),
+        _ => Z,
+    }
 }
 
 fn owned(w: consume W) -> String {

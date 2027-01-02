@@ -1,0 +1,30 @@
+import { print } from "std/io"
+
+protocol Screen {
+    fn draw(self) -> String
+}
+
+protocol Lottery {
+    fn draw(self) -> String
+}
+
+type Ticket = { number: Int64 }
+
+impl Screen for Ticket {
+    fn draw(self) -> String {
+        return "[\{self.number}]"
+    }
+}
+
+impl Lottery for Ticket {
+    fn draw(self) -> String {
+        return "drew \{self.number}"
+    }
+}
+
+fn main() -> Int64 {
+    let t = Ticket { number: 12 }
+    print(t::Screen.draw())
+    print(t::Lottery.draw())
+    return 0
+}

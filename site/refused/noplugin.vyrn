@@ -1,0 +1,6 @@
+import { checked } from plugin("./doubled.vyrn")
+import { plugin } from "../guide/plugin"
+
+fn main() -> Int64 {
+    return 0
+}

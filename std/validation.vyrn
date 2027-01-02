@@ -241,15 +241,16 @@ gen fn checkFns(t: TypeArg) -> Code {
 
 gen fn checkBody(t: TypeArg, i: Int64) -> Code {
     let n = t.nodes[i].shape
-    if n.kind == "where" || n.kind == "union" || n.kind == "literal" {
-        let base = t.nodes[n.args[0]].shape
-        if base.kind == "record" {
-            return checkRecord(t, base, n.rules)
-        }
-        let value = vyrn"b"
-        let steps = ruleSteps(n.rules, ruleCalls(n, [value]), [], vyrn"path", true)
-        let listing = if n.rules.length == 0 { vyrn"" } else { listRules(n.rules) }
-        return vyrn"""
+    match n.kind {
+        "where" | "union" | "literal" => {
+            let base = t.nodes[n.args[0]].shape
+            if base.kind == "record" {
+                return checkRecord(t, base, n.rules)
+            }
+            let value = vyrn"b"
+            let steps = ruleSteps(n.rules, ruleCalls(n, [value]), [], vyrn"path", true)
+            let listing = if n.rules.length == 0 { vyrn"" } else { listRules(n.rules) }
+            return vyrn"""
             let base = \{checked(t, n.args[0], vyrn"v", vyrn"path")}
             if all && base.length == 0 {
                 \{listing}
@@ -262,12 +263,12 @@ gen fn checkBody(t: TypeArg, i: Int64) -> Code {
                 }
             }
             """
-    }
-    if n.kind == "record" {
-        return checkRecord(t, n, [])
-    }
-    if n.kind == "array" {
-        return vyrn"""
+        }
+        "record" => {
+            return checkRecord(t, n, [])
+        }
+        "array" => {
+            return vyrn"""
             let mut xs: Array<\{t.nodes[n.args[0]].code}> = []
             let mut i = 0
             for x in v {
@@ -281,14 +282,14 @@ gen fn checkBody(t: TypeArg, i: Int64) -> Code {
                 \{arrayOf(n)}
             }
             """
-    }
-    if n.kind == "map" {
-        let key = if t.nodes[n.args[0]].shape.kind == "String" {
-            vyrn"k"
-        } else {
-            vyrn"k.toString()"
         }
-        return vyrn"""
+        "map" => {
+            let key = if t.nodes[n.args[0]].shape.kind == "String" {
+                vyrn"k"
+            } else {
+                vyrn"k.toString()"
+            }
+            return vyrn"""
             let mut m: Map<\{t.nodes[n.args[0]].code}, \{t.nodes[n.args[1]].code}> = [:]
             for k in v.keys() {
                 if let Some(x) = v[k] {
@@ -305,9 +306,9 @@ gen fn checkBody(t: TypeArg, i: Int64) -> Code {
                 got.push(m)
             }
             """
-    }
-    if n.kind == "option" {
-        return vyrn"""
+        }
+        "option" => {
+            return vyrn"""
             match v {
                 Some(x) => {
                     for e in \{checked(t, n.args[0], vyrn"x", vyrn"path")} {
@@ -322,6 +323,8 @@ gen fn checkBody(t: TypeArg, i: Int64) -> Code {
                 }
             }
             """
+        }
+        _ => {},
     }
     // A `Result`: a union of records has no `raw`.
     let mut arms = vyrn""

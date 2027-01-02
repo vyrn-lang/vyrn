@@ -1,0 +1,17 @@
+import { Heap } from "std/collections/heap"
+
+type Job = { rank: Float64 }
+
+impl Ord for Job {
+    fn less(self, other: Job) -> Bool {
+        return self.rank < other.rank
+    }
+}
+
+type Waiting = { jobs: Heap<Job> }
+
+export fn waiting(ranks: Array<Float64>) -> Int64 {
+    let jobs: Heap<Job> = Heap.of(ranks.map(r -> Job { rank: r }))
+    let w = Waiting { jobs: jobs }
+    return w.jobs.length
+}

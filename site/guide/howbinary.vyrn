@@ -1,0 +1,27 @@
+import { print } from "std/io"
+import { ByteReader, ByteWriter, EndOfBytes, Little } from "std/binary"
+
+type Sound = { rate: UInt32, samples: Array<Int16> }
+
+fn encode(s: Sound) -> Array<UInt8> {
+    let mut w = ByteWriter.of(Little)
+    w.write(s.rate)
+    w.write(UInt16(s.samples.length))
+    w.writeMany(s.samples)
+    return consume w.bytes
+}
+
+fn decode(file: consume Array<UInt8>) -> Result<Sound, EndOfBytes> {
+    let mut r = ByteReader.of(file, Little)
+    let rate = r.read<UInt32>()?
+    let count = r.read<UInt16>()?
+    return Ok(Sound { rate: rate, samples: r.readMany<Int16>(Int64(count))? })
+}
+
+fn main() -> Int64 {
+    let mut file = encode(Sound { rate: 44100, samples: [0, 900, -900] })
+    print(decode(file.copy()))
+    let _ = file.pop()
+    print(decode(file))
+    return 0
+}

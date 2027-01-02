@@ -53,8 +53,8 @@ impl Show for SqlError {
     }
 }
 
-/// A query or a part of one: its SQL, the byte where each value goes, and the
-/// values. `sql` makes one.
+/// A query or a part of one: its SQL with a `?` for each value, the byte where each of
+/// these stands, and the values. `sql` makes one.
 export type SqlQuery = { text: String, places: Array<Int64>, export values: Array<SqlValue> }
 
 /// A type that a hole of a `sql` literal takes. A type of your own writes the
@@ -103,7 +103,7 @@ export protocol Database {
 
 /// The query that is the value `v` alone.
 fn valued(v: consume SqlValue) -> SqlQuery {
-    return SqlQuery { text: "", places: [0], values: [v] }
+    return SqlQuery { text: "?", places: [0], values: [v] }
 }
 
 /// The query of a `sql` literal. A hole is data: the database gets it beside
@@ -123,7 +123,7 @@ export fn sql(parts: Array<String>, holes: consume Array<SqlQuery>) -> SqlQuery 
     let mut k = 1
     for h in consume holes {
         out.add(h)
-        out.text = out.text + parts[k]
+        out.text += parts[k]
         k = k + 1
     }
     return out
@@ -142,24 +142,29 @@ impl SqlQuery {
         for p in q.places {
             self.places.push(at + p)
         }
-        self.text = self.text + q.text
+        self.text += q.text
         self.values.append(consume q.values)
     }
 
     /// The SQL as a database reads it: `mark` stands for each value, with its
     /// number from 1 if `numbered`.
     fn marked(self, mark: String, numbered: Bool) -> String {
+        if mark == "?" && !numbered {
+            return self.text.copy()
+        }
         let mut out = ""
         let mut from = 0
         for i in 0..self.places.length {
             let to = self.places[i]
-            out = out + self.text.substring(from, to) + mark
+            out += self.text.substring(from, to)
+            out += mark
             if numbered {
-                out = out + (i + 1).toString()
+                out += (i + 1).toString()
             }
-            from = to
+            from = to + 1
         }
-        return out + self.text.substring(from, self.text.byteLength)
+        out += self.text.substring(from)
+        return out
     }
 }
 
@@ -173,7 +178,7 @@ export fn listed<T: ToSql>(items: Array<T>) -> SqlQuery {
     }
     for i in 0..items.length {
         if i > 0 {
-            out.text = out.text + ", "
+            out.text += ", "
         }
         out.add(items[i].toSql())
     }

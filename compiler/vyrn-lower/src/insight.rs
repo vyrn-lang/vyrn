@@ -1231,8 +1231,9 @@ fn made_why(made: Made<'_>) -> &'static str {
 /// `reserve`, `tally`, `@strAppend`. `clear` rebuilds and keeps the buffer.
 fn grows(callee: &str) -> bool {
     use vyrn_frontend::prelude::{builtin, ShapeMap, Spec};
-    builtin(callee)
-        .is_some_and(|b| b.spec == Some(Spec::Rebuilds) && b.shape() != ShapeMap::Empties)
+    callee == crate::core::APPEND
+        || builtin(callee)
+            .is_some_and(|b| b.spec == Some(Spec::Rebuilds) && b.shape() != ShapeMap::Empties)
 }
 
 /// What a row makes when no name binds it, in the words the report uses.

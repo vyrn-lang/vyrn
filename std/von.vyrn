@@ -511,19 +511,22 @@ fn readNamed(p: modify VonP, depth: Int64) -> Result<Von, String> {
 fn readValue(p: modify VonP, depth: Int64) -> Result<Von, String> {
     skipDocs(p)
     let k = kindAt(p)
-    if k == "string" {
-        let s = textAt(p)
-        bump(p)
-        return Ok(VStr(s))
-    }
-    if k == "template" {
-        return Err(errAt(
-            p,
-            "a VON string cannot interpolate: `\\{` needs a scope, and a VON document has none \u{2014} escape the backslash to mean it literally",
-        ))
-    }
-    if k == "int" || k == "float" {
-        return readNumber(p, "")
+    match k {
+        "string" => {
+            let s = textAt(p)
+            bump(p)
+            return Ok(VStr(s))
+        }
+        "template" => {
+            return Err(errAt(
+                p,
+                "a VON string cannot interpolate: `\\{` needs a scope, and a VON document has none \u{2014} escape the backslash to mean it literally",
+            ))
+        }
+        "int" | "float" => {
+            return readNumber(p, "")
+        }
+        _ => {},
     }
     if atPunct(p, "-") {
         return readSigned(p)

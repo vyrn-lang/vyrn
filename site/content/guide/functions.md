@@ -2,7 +2,7 @@
 title: "Function values and closures"
 description: "Pass a function to another function, store one in a field, and what a closure copies."
 group: "Abstractions"
-order: 4
+order: 7
 ---
 
 ## Pass a function {#lambdas}

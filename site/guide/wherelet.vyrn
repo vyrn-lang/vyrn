@@ -1,0 +1,9 @@
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    let mut queue = [4, 8, 15]
+    let last: Int64 where 0 <= value < queue.length = queue.length - 1
+    queue.push(16)
+    print(queue[last])
+    return 0
+}

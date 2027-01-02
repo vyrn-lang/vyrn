@@ -99,6 +99,7 @@ fn b64Alphabet() -> Array<UInt8> {
 
 /// The value of a base64 digit, or `-1`. Arithmetic, since a reverse table would be built on every call.
 fn b64Val(c: UInt8) -> Int64 {
+    // vyrn-ignore style/if-chain: a `match` on ranges takes more steps per byte
     if c >= 'A' && c <= 'Z' {
         return Int64(c) - 65
     }
@@ -236,6 +237,7 @@ export fn base64UrlDecode(s: String) -> Option<Array<UInt8>> {
 
 /// The unreserved set (RFC 3986 section 2.3). `+` is not a space in either direction.
 fn urlUnreserved(c: UInt8) -> Bool {
+    // vyrn-ignore style/if-chain: a `match` on ranges takes more steps per byte
     if c >= 'a' && c <= 'z' {
         return true
     }

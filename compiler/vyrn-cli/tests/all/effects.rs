@@ -523,6 +523,7 @@ const LATTICE: &[(&str, &str)] = &[
     ("lex", "gen-only"),
     ("codeRuns", "gen-only"),
     ("testImports", "gen-only"),
+    ("valueChains", "gen-only"),
     ("vyrnModule", "gen-only"),
     ("vyrnType", "gen-only"),
     ("syntaxParser", "gen-only"),
