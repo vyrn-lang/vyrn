@@ -281,8 +281,8 @@ impl Judged<'_> {
         out
     }
 
-    /// The parameter frame `f` calls with no `await` where every call of `f`
-    /// that waits is such a call through a function value; `None` where `f`
+    /// The parameter frame `f` calls with no `await` where every call of `f` that waits is such
+    /// a call through a function value, in `f` or in a lambda it builds; `None` where `f`
     /// waits by any other call, or by none.
     fn waits_inside(&self, f: usize) -> Option<&str> {
         let (calls, ks) = (&self.frames[f].calls, &self.resolved[f]);
@@ -292,6 +292,10 @@ impl Judged<'_> {
                 return None;
             }
             param.get_or_insert(c.callee.as_str());
+        }
+        let built = self.frames[f].lambdas.iter().map(|d| f + d);
+        for l in built.filter(|l| self.effects[*l].has(Effect::Waits)) {
+            param.get_or_insert(self.waits_inside(l)?);
         }
         param
     }

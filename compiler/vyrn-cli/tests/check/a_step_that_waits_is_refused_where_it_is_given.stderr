@@ -1,0 +1,4 @@
+a_step_that_waits_is_refused_where_it_is_given.vyrn:17:0: `unfold` waits only because it calls `step` with no `await`
+  fix: pass a function that does not wait
+a_step_that_waits_is_refused_where_it_is_given.vyrn:23:0: `unfold` waits only because it calls `step` with no `await`
+  fix: pass a function that does not wait

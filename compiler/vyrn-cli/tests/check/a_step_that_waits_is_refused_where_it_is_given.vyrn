@@ -1,0 +1,27 @@
+// `unfold` keeps its step in a lambda, which a consumer runs with no `await`. So a step that
+// waits is refused where it is given, with or without `await` before the call.
+import { unfold, cursorGet, cursorSet, Cursor } from "std/stream"
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+fn tick(c: Cursor) -> Option<Int64> {
+    let n = cursorGet(c)
+    await sleep(Duration.millis(1))
+    if n == 0 { return None }
+    cursorSet(c, n - 1)
+    return Some(n)
+}
+
+fn marked() -> Int64 {
+    let mut all = 0
+    for x in await unfold(3, tick) { all += x }
+    return all
+}
+
+fn bare() -> Int64 {
+    let mut all = 0
+    for x in unfold(3, tick) { all += x }
+    return all
+}
+
+fn main() -> Int64 { return await marked() }
