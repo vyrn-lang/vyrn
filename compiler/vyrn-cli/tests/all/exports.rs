@@ -310,17 +310,7 @@ fn openapi_document_is_wellformed_and_deterministic() {
         .and_then(|r| r.as_str());
     assert_eq!(req_ref, Some("#/components/schemas/IdReq"));
     assert_eq!(ref_of(op, "200"), "#/components/schemas/UserResult");
-    assert!(
-        op.get("responses")
-            .and_then(|r| r.get("422"))
-            .and_then(|c| c.get("content"))
-            .and_then(|c| c.get("application/json"))
-            .and_then(|c| c.get("schema"))
-            .and_then(|s| s.get("properties"))
-            .and_then(|p| p.get("issues"))
-            .is_some(),
-        "422 Issues shape"
-    );
+    assert_eq!(ref_of(op, "422"), "#/components/schemas/RpcIssues");
     let schemas = v
         .get("components")
         .and_then(|c| c.get("schemas"))
@@ -329,6 +319,14 @@ fn openapi_document_is_wellformed_and_deterministic() {
     let mut sorted = names.clone();
     sorted.sort();
     assert_eq!(names, sorted, "components/schemas keys must be sorted");
+    // What a server sends: std/web/rpc writes a 422 with toJson of the same record.
+    let required = schemas
+        .get("RpcIssues")
+        .and_then(|s| s.get("$defs"))
+        .and_then(|d| d.get("Issue"))
+        .and_then(|i| i.get("required"));
+    let named = ["path", "rule", "values"].map(|n| Json::Str(n.to_string()));
+    assert_eq!(required, Some(&Json::Arr(Vec::from(named))));
     for want in [
         "UserId",
         "UserName",

@@ -69,6 +69,8 @@ let _ = removeFile("old.txt")
 4. `i.rule` The type, the field and the name of the rule.
 5. `i.values` The numbers in the rule, for a text about it.
 
+After 1,000 issues, the remaining elements of arrays and maps are not checked. A path shows a map key of more than 64 bytes by its first 64 bytes and `…`.
+
 `checkRules<Booking>(draft)` also lists the rules that hold, as a list of password rules needs. `rulesOf<Booking>()` lists them without a value.
 
 `fromJson` returns the same type, as shown in [JSON and validation](/guide/json.html).

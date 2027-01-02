@@ -192,6 +192,158 @@ fn json_under_a_long_key() {
     );
 }
 
+/// Fails if the answer about a text of 200,000 bytes takes more than `most` bytes. A list
+/// of faults is the usual cause: each holds a copy of text the sender chose. `read` runs
+/// on `text` and gives the size of the answer.
+fn answers_in_few_bytes(
+    name: &str,
+    declarations: &str,
+    shapes: &[(&str, &str)],
+    read: &str,
+    most: u32,
+) {
+    let calls: String = shapes
+        .iter()
+        .map(|(shape, text)| format!("    tell(\"{shape}\", {text})\n"))
+        .collect();
+    let src = format!(
+        r#"import {{ print }} from "std/io"
+{declarations}
+
+fn tell(shape: String, text: String) -> Unit {{
+    let size = {read}
+    if size == 0 || size > {most} {{
+        print("\{{shape}}: \{{size}} bytes")
+    }}
+}}
+
+fn main() -> Int64 {{
+    let n = 200000
+{calls}    return 0
+}}
+"#
+    );
+    let dir = common::scratch(name);
+    let file = dir.join("answers.vyrn");
+    std::fs::write(&file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+        .arg("run")
+        .arg(&file)
+        .output()
+        .expect("vyrn run");
+    let errs = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{errs}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "",
+        "these answers are too large, or empty"
+    );
+}
+
+/// The size of the issues of a `Validation`, as a server sends them.
+const ISSUES: &str = r#"
+type Port = Int64 where port: 1 <= value <= 65535
+fn sent<T>(v: consume Validation<T>) -> Int64 {
+    return match v { Valid(_) => 0, Invalid(issues) => toJson(issues).byteLength }
+}
+"#;
+
+#[test]
+fn a_checked_value_of_many_faults() {
+    answers_in_few_bytes(
+        "hostile-validate",
+        ISSUES,
+        &[
+            ("one long key", r#""k".repeat(n / 2)"#),
+            ("a short key", r#""k""#),
+        ],
+        "sent(validate<Map<String, Array<Port>>>([text.copy(): Array.filled(5000, 0)]))",
+        200_000,
+    );
+}
+
+/// A value under a case of a union. The fields of `Deep` are records within records.
+const CASES: &str = r#"
+type Leaf = { n: Int64 }
+type Kids = { items: Array<Node> }
+type Node = Leaf | Kids
+type Deep = { next: Option<Deep>, xs: Option<Array<Int64>>, must: Int64 }
+type Held = Leaf | Deep
+"#;
+
+#[test]
+fn json_of_cases_in_cases() {
+    answers_in_few_bytes(
+        "hostile-json-cases",
+        &format!("{ISSUES}{CASES}"),
+        &[(
+            "a thousand faults in each",
+            r#"("{\"Kids\":{\"items\":[" + "1,".repeat(999)).repeat(40) + "1" + "]}}".repeat(40)"#,
+        )],
+        "sent(fromJson<Node>(text))",
+        200_000,
+    );
+}
+
+#[test]
+fn json_of_cases_with_two_members() {
+    grows_with_its_text(
+        "hostile-json-two-members",
+        &format!(
+            r#"{CASES}
+/// A case of two members, which no union has, over a thousand faults at the depth `d`.
+fn faulty(d: Int64) -> String {{
+    return "{{\"Deep\":" + "{{\"next\":".repeat(d) + "{{\"xs\":[" + "\"\",".repeat(998) + "\"\"]}}"
+        + "}}".repeat(d) + ",\"x\":1}}"
+}}"#
+        ),
+        // Eight times the depth, for eight times the cases.
+        &[(
+            "dropped faults",
+            r#""[" + (faulty(n / 2000) + ",").repeat(n / 6000) + "1]""#,
+        )],
+        "match fromJson<Array<Held>>(text) { Valid(_) => 0, Invalid(i) => i.length }",
+    );
+}
+
+#[test]
+fn json_of_long_keys_and_tags() {
+    answers_in_few_bytes(
+        "hostile-json-answer",
+        &format!(
+            r#"{ISSUES}
+type A = {{ tag: "a", n: Int64 }}
+type B = {{ tag: "b", n: Int64 }}
+type Tagged = A | B
+
+fn answer(shape: String, text: String) -> Int64 {{
+    return match shape {{
+        "numbers as keys" => sent(fromJson<Map<Int64, Int64>>(text)),
+        "tags" => sent(fromJson<Array<Tagged>>(text)),
+        _ => sent(fromJson<Map<String, Array<Port>>>(text)),
+    }}
+}}"#
+        ),
+        &[
+            (
+                "wrong elements",
+                r#""{\"" + "k".repeat(900) + "\":[" + "0,".repeat(n / 2) + "0]}""#,
+            ),
+            (
+                "one key twice",
+                r#""{\"" + "k".repeat(n / 2) + "\":[],\"" + "k".repeat(n / 2) + "\":[]}""#,
+            ),
+            ("numbers as keys", r#""{\"" + "k".repeat(n) + "\":1}""#),
+            (
+                "tags",
+                r#""[" + ("{\"tag\":\"" + "k".repeat(n / 1000) + "\"},").repeat(1000) + "1]""#,
+            ),
+        ],
+        "answer(shape, text)",
+        200_000,
+    );
+}
+
 #[test]
 fn json5_as_a_tree() {
     grows_with_its_text(

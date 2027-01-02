@@ -12,7 +12,8 @@
 /// byte for byte. A refused document yields its `json.parse` Issue alone, and a
 /// record's Issues follow its members' declaration order, whatever the
 /// document's key order. Once a document has 1,000 Issues, the rest of its
-/// arrays and maps is read for its grammar alone.
+/// arrays and maps is read for its grammar alone. A path and a message show a
+/// long key or tag as `shownKey` does.
 ///
 /// The tree accessors (`fieldsOf`, `fieldAt` and the rest) serve programs that
 /// read a `Json` from `parseJson`.
@@ -22,7 +23,9 @@ import { JsonKeySet } from "std/json/reader"
 import * as jr from "std/json/reader"
 import { digits, parseFloat32Range, signed } from "std/numbers"
 import { arm, ifChain, ifChainOr, isIntegerKind, join } from "std/generator/code"
-import { fieldPath, issue, ruleCalls, ruleSteps } from "std/validation"
+import {
+    fieldPath, issue, keyPath, mostIssues, ruleCalls, ruleSteps, shownKey,
+} from "std/validation"
 import { assertEq } from "std/assert"
 
 /// An object's fields in document order, or `[]` for anything else.
@@ -129,28 +132,32 @@ export fn indexPath(parent: String, i: Int64) -> String {
 }
 
 /// The path of a value a decoder reads: `path` itself when `idx` is `-2`,
-/// `path[idx]` for an element, and `path.seg` for a member when `idx` is `-1`.
+/// `path[idx]` for an element, `path.seg` for a member when `idx` is `-1`, and
+/// `seg` as `keyPath` shows it for the entry of a map when `idx` is `-3`.
 /// A decoder builds it only for an Issue or for its own members, so a value
 /// that decodes builds no path.
 ///
-/// Every record in an array copies the array's path, and a stranger chooses the
-/// keys in it. So a value whose path would pass 1,000 bytes has the path of the
-/// nearest value around it that stays below.
+/// Every record in an array copies the array's path, and a stranger chooses how deep
+/// its arrays and maps nest. So a path of more than 1,000 bytes grows no more: what lies
+/// below it has that path and an ellipsis.
 export fn pathAt(path: String, seg: String, idx: Int64) -> String {
-    if idx == -2 || path.byteLength + seg.byteLength > 1000 {
+    if idx == -2 {
         return path.copy()
+    }
+    if path.byteLength > 1000 {
+        return if path.endsWith("\u{2026}") { path.copy() } else { path + "\u{2026}" }
     }
     if idx >= 0 {
         return indexPath(path, idx)
     }
-    return fieldPath(path, seg)
+    return if idx == -3 { keyPath(path, seg) } else { fieldPath(path, seg) }
 }
 
-/// Whether `iss` holds as many Issues as one document may cause. The elements
-/// and entries that follow are then read past: a wrong one of 3 bytes causes an
-/// Issue for each member of its type.
-export fn full(iss: Array<Issue>) -> Bool {
-    return iss.length >= 1000
+/// Whether the document has caused as many Issues as one may, those of
+/// `dropIssues` included. The elements and entries that follow are then read
+/// past: a wrong one of 3 bytes causes an Issue for each member of its type.
+export fn full(p: JsonReader, iss: Array<Issue>) -> Bool {
+    return iss.length + p.dropped >= mostIssues()
 }
 
 // The reader the generated decoders call. Generated source spells only this
@@ -341,7 +348,7 @@ export fn pushTag(
     tag: String,
 ) -> Unit {
     if tag != "" {
-        pushType(iss, path, expected, "`\{tag}`")
+        pushType(iss, path, expected, "`\{shownKey(tag)}`")
         return
     }
     let at = p.pos
@@ -362,33 +369,41 @@ export fn pushTag(
 /// in declaration order with `putIssues`.
 export fn takeIssues(iss: modify Array<Issue>, base: Int64) -> Array<Issue> {
     let mut late: Array<Issue> = []
-    let mut i = base
-    while i < iss.length {
-        late.push(copyIssue(iss[i]))
-        i = i + 1
+    for i in base..iss.length {
+        late.push(iss.replace(i, noIssue()))
     }
-    while iss.length > base {
-        iss.pop()
-    }
+    dropFrom(iss, base)
     return late
 }
 
-/// Appends `late[a..b]`, end excluded, to `iss`.
-export fn putIssues(iss: modify Array<Issue>, late: Array<Issue>, a: Int64, b: Int64) -> Unit {
-    let mut i = a
-    while i < b {
-        iss.push(copyIssue(late[i]))
-        i = i + 1
+/// Moves `late[a..b]`, end excluded, to the end of `iss`.
+export fn putIssues(
+    iss: modify Array<Issue>,
+    late: modify Array<Issue>,
+    a: Int64,
+    b: Int64,
+) -> Unit {
+    for i in a..b {
+        iss.push(late.replace(i, noIssue()))
     }
 }
 
-fn copyIssue(x: Issue) -> Issue {
-    return Issue {
-        path: x.path.copy(),
-        rule: x.rule.copy(),
-        values: x.values.copy(),
-        text: x.text.copy(),
+/// Removes `iss[base..]`, the Issues of a value another Issue stands for. They
+/// still count for `full`: a small object can cause a thousand.
+export fn dropIssues(p: modify JsonReader, iss: modify Array<Issue>, base: Int64) -> Unit {
+    p.dropped = p.dropped + iss.length - base
+    dropFrom(iss, base)
+}
+
+fn dropFrom(iss: modify Array<Issue>, base: Int64) -> Unit {
+    while iss.length > base {
+        iss.pop()
     }
+}
+
+/// What stands where an Issue was moved out. It owns no memory.
+fn noIssue() -> Issue {
+    return Issue { path: "", rule: "", values: [:], text: None }
 }
 
 // The readers of a scalar. An integer of any size is read by its family's, `dInt` or
@@ -539,7 +554,7 @@ export fn keyInt(key: String, path: String, iss: modify Array<Issue>, bits: Int6
             return [n]
         }
     }
-    pushType(iss, fieldPath(path, key), "an `Int\{bits}` as a key", "\"\{key}\"")
+    pushType(iss, keyPath(path, key), "an `Int\{bits}` as a key", "\"\{shownKey(key)}\"")
     return []
 }
 
@@ -554,7 +569,7 @@ export fn keyUInt(
             return [n]
         }
     }
-    pushType(iss, fieldPath(path, key), "a `UInt\{bits}` as a key", "\"\{key}\"")
+    pushType(iss, keyPath(path, key), "a `UInt\{bits}` as a key", "\"\{shownKey(key)}\"")
     return []
 }
 
@@ -562,7 +577,7 @@ export fn keyBool(key: String, path: String, iss: modify Array<Issue>) -> Array<
     if key == "true" || key == "false" {
         return [key == "true"]
     }
-    pushType(iss, fieldPath(path, key), "`true` or `false` as a key", "\"\{key}\"")
+    pushType(iss, keyPath(path, key), "`true` or `false` as a key", "\"\{shownKey(key)}\"")
     return []
 }
 
@@ -799,7 +814,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             if VyrnRd_enterArray(p) {
                 let mut i = 0
                 while true {
-                    if VyrnRd_full(iss) {
+                    if VyrnRd_full(p, iss) {
                         VyrnRd_skipValue(p)
                     } else {
                         for e in \{jsonDecoder(t, n.args[0])}(p, here, "", i, iss) {
@@ -823,7 +838,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
         "map" => {
             let val = jsonDecoder(t, n.args[1])
             let mut put = vyrn"""
-            for x in \{val}(p, here, key, 0 - 1, iss) {
+            for x in \{val}(p, here, key, 0 - 3, iss) {
                 m[key.copy()] = x
             }
             """
@@ -839,7 +854,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
                         if \{jsonHolds(kind)} {
                             kn.push(b)
                         } else {
-                            \{jsonRules(kind, vyrn"VyrnVd_fieldPath(here, key)")}
+                            \{jsonRules(kind, vyrn"VyrnVd_keyPath(here, key)")}
                         }
                     }
                     """
@@ -854,7 +869,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
                 put = vyrn"""
                 \{read}
                 if kn.length == 1 {
-                    for x in \{val}(p, here, key, 0 - 1, iss) {
+                    for x in \{val}(p, here, key, 0 - 3, iss) {
                         m[kn[0].copy()] = x
                     }
                 } else {
@@ -872,7 +887,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             if VyrnRd_enterObject(p) {
                 while true {
                     let key = VyrnRd_readKey(p)
-                    if VyrnRd_full(iss) {
+                    if VyrnRd_full(p, iss) {
                         VyrnRd_skipMember(p, keys, key)
                     } else if VyrnRd_mapMember(p, keys, key) {
                         \{put}
@@ -1131,7 +1146,7 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
             }
         }
         if \{again} {
-            let late = VyrnRd_takeIssues(iss, base)
+            let mut late = VyrnRd_takeIssues(iss, base)
             \{order}
         }
         \{push}
@@ -1184,9 +1199,9 @@ gen fn jsonTagValue(t: TypeArg, i: Int64, tag: String) -> String {
 }
 
 /// A sum in wire form: a bare string is a record with no field, and a one-key
-/// object `{"Tag":..}` any other case. Any other form is a `json.type` issue that names every case. A payload's
-/// value waits in `got` and its Issues in `late` until the object proves to
-/// hold one member.
+/// object `{"Tag":..}` any other case. Any other form is a `json.type` issue that
+/// names every case. A payload's value waits in `got` until the object proves to
+/// hold one member; if it does not, the payload's Issues are dropped.
 gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
     let n = t.nodes[i].shape
     let mut expected = ""
@@ -1233,7 +1248,7 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
             if k == '{' {
                 let here = VyrnRd_pathAt(path, seg, idx)
                 let mut got: Array<\{t.nodes[i].code}> = []
-                let mut late: Array<Issue> = []
+                let base = iss.length
                 let mut hit = false
                 let mut one = false
                 let mut keys = VyrnRd_keySet()
@@ -1249,9 +1264,9 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
                     }
                 }
                 if one && hit {
-                    VyrnRd_putIssues(iss, late, 0, late.length)
                     return got
                 }
+                VyrnRd_dropIssues(p, iss, base)
                 VyrnRd_pushType(iss, VyrnRd_pathAt(path, seg, idx), \{expected}, "object")
                 return out
             }
@@ -1273,12 +1288,12 @@ gen fn jsonBare(t: TypeArg, m: TypeMember) -> Bool {
     return n.kind == "record" && n.members.length == 0
 }
 
-/// One case's arm, decoding at `path.Tag`, with Issues into `late`. The record
-/// a `union` names is the case itself; else `tag` builds it.
+/// One case's arm, decoding at `path.Tag`. The record a `union` names is the case
+/// itself; else `tag` builds it.
 gen fn jsonPayloadArm(t: TypeArg, m: TypeMember, tag: Code, union: Bool) -> Code {
     let made = if union { vyrn"a0" } else { vyrn"\{tag}(a0)" }
     return vyrn"""
-        for a0 in \{jsonDecoder(t, m.args[0])}(p, here, \{m.name}, 0 - 1, late) {
+        for a0 in \{jsonDecoder(t, m.args[0])}(p, here, \{m.name}, 0 - 1, iss) {
             got.push(\{made})
         }
         """
@@ -1340,11 +1355,25 @@ test "a wrong kind is a type issue, and the value is read past" {
     assertEq(closeDoc(p).length, 0)
 }
 
-test "a path stops before it passes 1,000 bytes" {
-    let key = "k".repeat(1001)
-    assertEq(pathAt("a", key, 0 - 1), "a")
-    assertEq(pathAt("a", "b", 0 - 1), "a.b")
-    assertEq(pathAt(key, "", 3), key)
+test "a path of more than 1,000 bytes grows no more" {
+    let most = "k".repeat(1000)
+    let over = pathAt(most, "a", 0 - 1)
+    assertEq(over, most + ".a")
+    assertEq(pathAt(over, "b", 0 - 1), over + "\u{2026}")
+    assertEq(pathAt(pathAt(over, "b", 0 - 1), "", 3), over + "\u{2026}")
+}
+
+test "a long key is cut in a path and in a message" {
+    let key = "9".repeat(65)
+    let cut = "9".repeat(64) + "\u{2026}"
+    assertEq(pathAt("a", key, 0 - 3), "a." + cut)
+    let mut iss: Array<Issue> = []
+    assertEq(keyInt(key, "a", iss, 64).length, 0)
+    assertEq(iss[0].path, "a." + cut)
+    assertEq(iss[0].message(), "expected an `Int64` as a key, found \"\{cut}\"")
+    let mut p = openDoc("{}")
+    pushTag(p, iss, "", "tag", "one of `a`", key)
+    assertEq(iss[1].message(), "expected one of `a`, found `\{cut}`")
 }
 
 test "paths compose the canonical way" {

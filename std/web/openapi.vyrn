@@ -15,8 +15,8 @@
 ///
 /// The document holds one `POST` path per procedure in declaration
 /// order, with a `200` response and the `422` Issues shape `std/web/rpc` returns, and
-/// one `components/schemas` entry per type in the reachable closure,
-/// sorted by name. Each schema body is a runtime `jsonSchema()` call, because
+/// one `components/schemas` entry per type in the reachable closure and for
+/// that 422, `RpcIssues`, sorted by name. Each schema body is a runtime `jsonSchema()` call, because
 /// `moduleInterface` carries only a scalar's shallow bounds; each is a compile-time
 /// constant, so the document is byte-stable. `std/json` writes it pretty-printed.
 /// No callbacks, webhooks or auth schemes.
@@ -87,11 +87,6 @@ fn oaIsNamedType(spelling: String, iface: ModuleInterface) -> Bool {
     return false
 }
 
-/// The JSON Schema of the `{ issues: [{ key, path, message }] }` body `std/web/rpc` returns on a 422.
-fn oaIssuesSchema() -> String {
-    return "{\"type\":\"object\",\"properties\":{\"issues\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"message\":{\"type\":\"string\"}},\"required\":[\"key\",\"path\",\"message\"]}}},\"required\":[\"issues\"]}"
-}
-
 /// A `$ref` to the named return type's component, `{"type":"null"}` for a `Unit`
 /// return, or `{}` for a bare type.
 fn oaResponseSchema(f: FnInfo, iface: ModuleInterface) -> String {
@@ -128,7 +123,7 @@ fn oaPathValue(op: RpcOperation, iface: ModuleInterface) -> String {
         + oaResponseSchema(f, iface) + "}}},"
     body = body
         + "\"422\":{\"description\":\"request validation failed\",\"content\":{\"application/json\":{\"schema\":"
-        + oaIssuesSchema() + "}}}"
+        + "{\"$ref\":\"#/components/schemas/RpcIssues\"}}}}"
     body = body + "}}}"
     return body
 }
@@ -164,7 +159,9 @@ gen fn oaModule(source: String, mounted: RpcMounted) -> Code {
         let mut schemas: Array<JsonField> = []
 
         """
-    for n in oaSorted(oaTypeNames(iface)) {
+    let mut names = oaTypeNames(iface)
+    names.push("RpcIssues")
+    for n in oaSorted(names) {
         body = body + vyrn"""
             schemas.push(JsonField { key: \{n}, value: oaSchema(\{n}, jsonSchema<\{name(n)}>()) })
 
@@ -189,6 +186,9 @@ gen fn oaModule(source: String, mounted: RpcMounted) -> Code {
 
         import { Json, JsonField, emitPretty, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
         import { parseJson } from "std/json/reader"
+
+        // The body of a 422, as `std/web/rpc` declares it.
+        type RpcIssues = { issues: Array<Issue> }
 
         fn oaNode(s: String) -> Json {
             return match parseJson(s) {
