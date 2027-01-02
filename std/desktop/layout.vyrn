@@ -54,13 +54,45 @@ export type Box = {
     /// The room the box ends in, and the one its children stand for.
     wanted: Room,
     stands: Room,
+    /// Whether the box is a block in a block, which margins may leave.
+    open: Bool,
+    leaves: Leaves,
 }
 
 /// What a box is given: `wide`, `high` and `whole` as `fit` takes them, and the box's `base`.
 type Room = { wide: Float64, high: Float64, whole: Float64, base: Float64 }
 
-/// How high a box is in `room`, its `content`, and how far below its top its first line stands.
-type Fitted = { room: Room, high: Float64, content: Float64, rise: Float64 }
+/// How high a box is in `room`, its `content`, how far below its top its first line stands, and the
+/// margins that leave it.
+type Fitted = { room: Room, high: Float64, content: Float64, rise: Float64, leaves: Leaves }
+
+/// Margins that meet are one: the largest, and the lowest of those below 0 added to it.
+type Gap = { most: Float64, least: Float64 }
+
+impl Gap {
+    /// The margins of both.
+    fn and(self, other: Gap) -> Gap {
+        return Gap { most: bigger(self.most, other.most), least: lesser(self.least, other.least) }
+    }
+
+    fn with(self, margin: Float64) -> Gap {
+        return self.and(Gap { most: margin, least: margin })
+    }
+
+    fn size(self) -> Float64 { return self.most + self.least }
+}
+
+/// The margins in a block that leave it, above it and below it, to meet those of the blocks around.
+/// If it is `empty`, all in it and its own are one.
+type Leaves = { above: Gap, below: Gap, empty: Bool }
+
+fn nothing() -> Leaves {
+    return Leaves {
+        above: Gap { most: 0.0, least: 0.0 },
+        below: Gap { most: 0.0, least: 0.0 },
+        empty: false,
+    }
+}
 
 /// A line of a row: its boxes, how wide each is, how high it is and how far below its top the
 /// baseline stands. `used` are the margins and gaps in it.
@@ -123,6 +155,8 @@ fn bare(tag: String, style: Style, path: Array<Int64>, face: Face) -> Box {
         fits: [],
         wanted: nowhere.copy(),
         stands: nowhere,
+        open: false,
+        leaves: nothing(),
     }
 }
 
@@ -669,6 +703,12 @@ impl PlacedView {
             }
             run = []
             if i < inside.length && !(flex && self.blank(inside[i])) {
+                let k = inside[i]
+                self.boxes[k].open = !flex
+                    && self.fills(k)
+                    && self.boxes[k].style.display == "block"
+                    && self.boxes[k].style.overflow == "visible"
+                    && self.boxes[k].style.position != "absolute"
                 out.push(inside[i])
             }
         }
@@ -831,6 +871,7 @@ impl PlacedView {
                 self.boxes[i].area.wide = wide
                 self.boxes[i].area.high = f.high
                 self.boxes[i].content = f.content
+                self.boxes[i].leaves = f.leaves.copy()
                 return
             }
         }
@@ -841,6 +882,7 @@ impl PlacedView {
             high: self.boxes[i].area.high,
             content: self.boxes[i].content,
             rise: rise,
+            leaves: self.boxes[i].leaves.copy(),
         })
     }
 
@@ -919,6 +961,13 @@ impl PlacedView {
         }
         self.boxes[i].content = content + upright
         self.boxes[i].area.high = full
+        // What stands below the last child keeps its margin in the box.
+        if full > content + upright {
+            self.boxes[i].leaves.below = nothing().below
+        }
+        if full > 0.0 {
+            self.boxes[i].leaves.empty = false
+        }
     }
 
     /// Where the content of box `i` starts.
@@ -980,19 +1029,22 @@ impl PlacedView {
         self.boxes[k].area.x = x + margin(self.boxes[k].style, 3, inner) + more
     }
 
-    /// Places the boxes in `i` one below the other. The margins between two are one: the larger.
+    /// Places the boxes in `i` one below the other, and answers how high they are. Margins that meet
+    /// are one [`Gap`], also those of a block and of the first or the last one in it, which then
+    /// leave it.
     fn stack(modify self, i: Int64, inner: Float64, tall: Float64, page: Canvas) -> Float64 {
         let (x, top) = self.corner(i)
+        let below = self.boxes[i].style.border[2]
+            + self.boxes[i].style.padding[2].within(self.boxes[i].base)
+        let mut out = nothing()
+        out.empty = self.boxes[i].open
+        let mut gap = nothing().above
         let mut y = 0.0
-        let mut last = 0.0
         for k in self.flows(i) {
             let fill = self.boxes[k].style.own != "start" && self.fills(k)
             let wide = self.across(k, inner, fill)
             self.boxes[k].base = inner
             self.fit(k, wide, -1.0, tall, page)
-            let above = margin(self.boxes[k].style, 0, inner)
-            y += bigger(above, last)
-            self.boxes[k].area.y = top + y
             self.aside(
                 k,
                 x,
@@ -1000,10 +1052,32 @@ impl PlacedView {
                 inner,
                 "start",
             )
+            let inside = self.boxes[k].leaves.copy()
+            gap = gap.with(margin(self.boxes[k].style, 0, inner)).and(inside.above)
+            let leaves = out.empty && top == 0.0
+            self.boxes[k].area.y = top + y + (if leaves { 0.0 } else { gap.size() })
+            if inside.empty {
+                gap = gap.with(margin(self.boxes[k].style, 2, inner))
+                continue
+            }
+            if leaves {
+                out.above = gap
+            } else {
+                y += gap.size()
+            }
+            out.empty = false
             y += self.boxes[k].area.high
-            last = margin(self.boxes[k].style, 2, inner)
+            gap = inside.below.with(margin(self.boxes[k].style, 2, inner))
         }
-        return y + last
+        if out.empty && top == 0.0 {
+            out.above = gap
+        } else if self.boxes[i].open && below == 0.0 && tall < 0.0 {
+            out.below = gap
+        } else {
+            y += gap.size()
+        }
+        self.boxes[i].leaves = out
+        return y
     }
 
     /// Places the boxes in flexbox `i`, which has `inner` by `tall` units for them, and answers how
@@ -1041,7 +1115,7 @@ impl PlacedView {
         let mut used = 0.0
         for k in kids {
             let how = self.leans(k, items)
-            let wide = self.across(k, inner, how == "stretch")
+            let wide = self.across(k, inner, how == "stretch" && !self.loose(k, 1, 3))
             self.boxes[k].base = inner
             self.fit(k, wide, -1.0, whole, page)
             let edge = rim(self.boxes[k].style, 0, 2, inner)
@@ -1379,7 +1453,9 @@ impl PlacedView {
                 let k = line[n]
                 let how = self.leans(k, items)
                 let beside = outside(self.boxes[k].style, 0, 2, inner)
-                if how == "stretch" && self.boxes[k].style.height == None {
+                if how == "stretch"
+                        && self.boxes[k].style.height == None
+                        && !self.loose(k, 0, 2) {
                     let edge = rim(self.boxes[k].style, 0, 2, inner)
                     let h = limited(
                         high - beside,
@@ -1420,6 +1496,11 @@ impl PlacedView {
             y += high + below
         }
         return sum
+    }
+
+    /// Whether a margin at one of two sides of box `k` takes the room beside it.
+    fn loose(self, k: Int64, a: Int64, b: Int64) -> Bool {
+        return self.boxes[k].style.margin[a] == None || self.boxes[k].style.margin[b] == None
     }
 
     fn leans(self, k: Int64, items: String) -> String {
@@ -1859,6 +1940,38 @@ fn cases() -> String {
 .r { display: flex; min-height: 100px; align-items: center } .a { height: 50% }
 <div class=r><div class=a>a</div><div>b</div></div>
 0 0 400 100, 0 40 10 20, 10 40 10 20
+
+.m { margin: 20px 0 } .b { height: 10px }
+<div class=b></div><div><div class=m>a</div></div><div class=b></div>
+0 0 400 10, 0 30 400 20, 0 30 400 20, 0 70 400 10
+
+.m { margin: 15px 0 } .n { margin: 10px 0 } .p { padding: 5px 0 }
+<div class=n><div><div class=m>a</div></div></div><div class=p><div class=m>b</div></div><div class=m>c</div>
+0 15 400 20, 0 15 400 20, 0 15 400 20, 0 50 400 60, 0 70 400 20, 0 125 400 20
+
+.a { height: 20px; margin-bottom: 20px } .b { height: 20px; margin-top: -10px }
+<div class=a></div><div class=b></div><div class=b></div>
+0 0 400 20, 0 30 400 20, 0 40 400 20
+
+.e { margin: 10px 0 } .b { height: 10px }
+<div class=b></div><div class=e></div><div class=e></div><div class=b></div>
+0 0 400 10, 0 20 400 0, 0 20 400 0, 0 20 400 10
+
+.m { margin: 10px 0 } .h { height: 50px } .o { overflow: hidden } .r { display: flex }
+<div class=h><div class=m>a</div></div><div class=o><div class=m>b</div></div><div class=r><div class=m>c</div></div>
+0 10 400 50, 0 10 400 20, 0 60 400 40, 0 70 400 20, 0 100 400 40, 0 110 10 20
+
+.m { margin: 10px 0 } .l { min-height: 50px } .b { height: 10px }
+<div class=l><div class=m>a</div></div><div class=b></div><div class=l><div class=m></div></div><div class=b></div>
+0 10 400 50, 0 10 400 20, 0 60 400 10, 0 80 400 50, 0 80 400 0, 0 130 400 10
+
+.o { overflow: hidden; margin: 5px 0 } .m { margin: 10px 0 }
+<div><div class=o></div><div class=m>a</div></div><div>b</div>
+0 5 400 30, 0 5 400 0, 0 15 400 20, 0 45 400 20
+
+.c { display: flex; flex-direction: column } .r { display: flex; height: 100px } .a { margin: 5px auto } .b { margin: auto 0 }
+<div class=c><div class=a>a</div></div><div class=r><div class=b>b</div></div>
+0 0 400 30, 195 5 10 20, 0 30 400 100, 0 70 10 20
 """
 }
 
