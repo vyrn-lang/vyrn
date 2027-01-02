@@ -1444,6 +1444,10 @@ pub const LINES_SECTION: &str = "vyrn:coverage";
 /// the direct backend writes exports it.
 pub const STOP_EXPORT: &str = "__vyrn_stop";
 
+/// The export name of the function that drops module state and then reports what memory is left,
+/// in an audited build of a test host. In any other audited build `_start` does both.
+pub const LEFT_EXPORT: &str = "__vyrn_left";
+
 /// The export name of an immutable global holding the address of the `i32`
 /// word that counts the open regions.
 pub const NESTING_EXPORT: &str = "__vyrn_nesting";

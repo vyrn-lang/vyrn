@@ -1348,3 +1348,42 @@ test "any bytes" {
     );
     assert!(run(&[]).starts_with(found), "the kept case fails again");
 }
+
+/// `vyrn test` under the free audit keeps module state for the tests, and fails where memory is
+/// left once they passed: here, what a task that never ends holds.
+#[test]
+fn the_free_audit_looks_after_the_tests_of_a_file() {
+    let dir = std::env::temp_dir().join(format!("vyrn-audit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let run = |name: &str, source: &str| {
+        let file = dir.join(name);
+        std::fs::write(&file, source).expect("write the program");
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_vyrn"))
+            .arg("test")
+            .arg(&file)
+            .env("VYRN_LEAK_CHECK", "1")
+            .output()
+            .expect("vyrn test");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        (
+            out.status.success(),
+            text + &String::from_utf8_lossy(&out.stderr),
+        )
+    };
+    let state = "import { assertEq } from \"std/assert\"\nlet kept = \"a\\{3}\"\n\
+                 test \"state\" { assertEq(kept, \"a3\") }\n";
+    let (passed, said) = run("state.vyrn", state);
+    assert!(passed, "{said}");
+    let asked = "import { assertEq } from \"std/assert\"\n\
+                 fn bad(n: Int64) -> Result<String, String> { return Err(\"no\\{n}\") }\n\
+                 fn some(n: Int64) -> Option<String> { return Some(\"s\\{n}\") }\n\
+                 test \"asked\" { assertEq(bad(1).isSuccess(), false) assertEq(some(1).isSuccess(), true) }\n";
+    let (passed, said) = run("asked.vyrn", asked);
+    assert!(passed, "{said}");
+    let stuck = "import { permits, Permits } from \"std/task/permits\"\n\
+                 fn hold(p: Permits) -> Int64 { let a = await p.take() let b = await p.take() return 1 }\n\
+                 test \"stuck\" { let p = permits(1) let t = fork hold(p) }\n";
+    let (passed, said) = run("stuck.vyrn", stuck);
+    assert!(!passed && said.contains("never freed"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
