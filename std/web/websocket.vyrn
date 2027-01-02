@@ -62,6 +62,9 @@ type Line = {
     gone: Bool,
     // Whether bytes came since the last beat.
     heard: Bool,
+    // The pong of the last ping whose pong is not written, empty for none. It
+    // answers those before it too (RFC 6455, section 5.5.3).
+    pong: Array<UInt8>,
     // Whether the frames that come are masked: a client is at the other end.
     masked: Bool,
     // The most bytes a frame may take, 0 for any.
@@ -267,6 +270,7 @@ fn say(h: Handle<Line>, b: consume Array<UInt8>) {
 /// it broke the protocol.
 fn hangUp(h: Handle<Line>, code: Int64) {
     outboxes[h.slot].clear()
+    lines[h].pong = []
     shut(h, code)
 }
 
@@ -352,6 +356,7 @@ export fn socketBegin(most: Int64, masked: Bool) -> WebSocket {
         code: None,
         gone: false,
         heard: true,
+        pong: [],
         masked: masked,
         most: most,
         inward: Bell.new(),
@@ -402,8 +407,10 @@ export fn socketGone(client: WebSocket) {
 export fn socketSays(client: WebSocket) -> Option<Array<UInt8>> {
     let h = client.line
     while lines.alive(h) && !lines[h].gone {
-        if outboxes[h.slot].length > 0 {
-            let out = outboxes.replace(h.slot, [])
+        if outboxes[h.slot].length + lines[h].pong.length > 0 {
+            let mut out = outboxes.replace(h.slot, [])
+            out.append(lines[h].pong.copy())
+            lines[h].pong = []
             lines[h].outward.ring()
             return Some(out)
         }
@@ -491,7 +498,8 @@ fn takeFrame(h: Handle<Line>, opcode: UInt8, last: Bool, payload: Array<UInt8>) 
             return
         }
         9 => {
-            say(h, pongFrame(payload))
+            lines[h].pong = pongFrame(payload)
+            lines[h].outward.ring()
             return
         }
         10 => {
@@ -684,5 +692,14 @@ test "a client that answers no ping is gone at the second beat" {
         Some(_) => false,
         None => true,
     })
+    socketEnd(w)
+}
+
+test "a client that reads nothing has one pong waiting, whatever it asks" {
+    let w = socketBegin(0, true)
+    for i in 0..1000 {
+        await socketHears(w, sent(137, "\{i % 10}"))
+    }
+    assertEq(await socketSays(w) ?? [], [138, 1, '9'])
     socketEnd(w)
 }
