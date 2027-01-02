@@ -1,0 +1,20 @@
+// A name in scope is the nearest one: a function value named as a built-in is what a call runs.
+import { assertEq } from "std/assert"
+
+fn stopped(panic: fn(Int64) -> Int64) -> Int64 {
+    let first = panic(2)
+    return first + panic(3)
+}
+
+fn converted(Int64: fn(Int64) -> Int64, Int32: fn(Int64) -> String) -> String {
+    return "\{Int64(2)} \{Int32(3)}"
+}
+
+test "a parameter hides a built-in" {
+    assertEq(stopped(x -> x + 1), 7)
+    assertEq(converted(x -> x + 5, x -> "<\{x}>"), "7 <3>")
+    let panic = (x: Int64) -> x * 2
+    assertEq(panic(4), 8)
+}
+
+fn main() -> Int64 { return 0 }

@@ -6007,10 +6007,12 @@ impl<'a> Builder<'a> {
     }
 
     /// Whether a call of `name` never returns: a stamped `panic`, or an intrinsic that
-    /// answers `Never`.
+    /// answers `Never`. A binding of that name is another callee.
     fn never_returns(&self, name: &str) -> bool {
         name == vyrn_frontend::ast::PANIC_AT
-            || (self.program.intrinsics().iter()).any(|f| f.ret == Type::Never && f.name == name)
+            || self.lookup(name).is_none()
+                && (self.program.intrinsics().iter())
+                    .any(|f| f.ret == Type::Never && f.name == name)
     }
 
     /// Marks `n`, bound by a `let` of `name`, as a String accumulator where
@@ -9346,6 +9348,10 @@ impl<'a> Builder<'a> {
     /// `Int32` is `n`: std writes such a one where a type's width follows the target.
     fn unconverted(&self, mut e: &'a Expr) -> &'a Expr {
         while let Expr::Call { name, args, .. } = e {
+            // A binding of the type's name is what such a call runs.
+            if self.lookup(name).is_some() {
+                break;
+            }
             let ([of], Some(to)) = (
                 args.as_slice(),
                 vyrn_frontend::types::numeric_conv_target(name),
@@ -12530,9 +12536,10 @@ impl<'a> Builder<'a> {
         self.frame.after.extend(temps_to_drop);
         // `Int32(n)` and its siblings convert between scalars. The operand is
         // read above like any argument, so the keying and drains stay.
-        let to = match vyrn_frontend::types::converts_open(name) {
-            true => ret.clone(),
-            false => vyrn_frontend::types::numeric_conv_target(name),
+        let to = match kind {
+            Callee::Value(_) => None,
+            _ if vyrn_frontend::types::converts_open(name) => ret.clone(),
+            _ => vyrn_frontend::types::numeric_conv_target(name),
         };
         if let (Some(to), [(Arg::Val(v), _)]) = (to, vs.as_slice()) {
             return Ok(Rhs::Prim(Op::Conv(to), vec![v.clone()], ret));
