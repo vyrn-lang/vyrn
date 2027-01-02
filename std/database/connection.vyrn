@@ -7,8 +7,8 @@ import { Duration } from "std/time/duration"
 import { assert, assertEq } from "std/assert"
 import { urlDecode } from "std/encoding"
 import { Connection, NetError, NetworkFault, Socket } from "std/sockets"
-import { Permit, Permits, permits } from "std/task/permits"
-import { timeout } from "std/task"
+import { Permit, Permits, permits, takeWithin } from "std/task/permits"
+import { join, timeout } from "std/task"
 import { monotonic } from "std/time"
 import { TlsConnection } from "std/tls"
 
@@ -259,14 +259,23 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     return pools.length - 1
 }
 
-/// Waits until `pool` may open one more connection.
+/// Waits until `pool` may open one more connection, for 10 seconds at most: a task that holds
+/// one may itself wait for a second.
 export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn seatIn(
     pool: Int64,
 ) -> Result<Permit, Fault> {
+    let closed = "the database was closed"
     if pools[pool].closed {
-        return Err(Fault { code: "", why: "the database was closed" })
+        return Err(Fault { code: "", why: closed })
     }
-    return Ok(await pools[pool].seats.copy().take())
+    let seats = pools[pool].seats.copy()
+    let Some(permit) = await takeWithin(seats, Duration.seconds(10)) else {
+        return Err(Fault {
+            code: "",
+            why: "all connections of the pool are in use for 10 seconds: in a transaction, run each query on the database that it gives",
+        })
+    }
+    return if pools[pool].closed { Err(Fault { code: "", why: closed }) } else { Ok(permit) }
 }
 
 /// How long a connection may stay unused before it is tried
@@ -367,4 +376,16 @@ test "an address is read part by part" {
     assert(isLocal("127.0.0.1") && isLocal("/run/x") && !isLocal("db.example"))
     // A name that only starts as an address of this machine.
     assert(!isLocal("127.evil.example") && !isLocal("127.0.0.1.evil.example"))
+}
+
+test "a task that waits for a connection when the database closes is refused" {
+    let pool = newPool(Err("no place"), 1)
+    let permit = await seatIn(pool)
+    let waiting = fork seatIn(pool)
+    closePool(pool)
+    drop permit
+    assert(match await join(waiting) {
+        Ok(_) => false,
+        Err(f) => f.why == "the database was closed",
+    })
 }

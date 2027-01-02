@@ -21,7 +21,9 @@
 
 import { assertEq, panic } from "std/assert"
 import { Deque } from "std/collections/deque"
+import { isSome } from "std/option"
 import { Bell, Undo, cancel, join, onTrap, settled, sleep } from "std/task"
+import { Duration } from "std/time/duration"
 
 /// A task that waits for a permit, or that gave up the wait: then `left` is true.
 type Turn = { number: Int64, bell: Bell, left: Bool }
@@ -126,13 +128,50 @@ impl Permits {
             return granted(gate)
         }
         let bell = Bell.new()
-        turnsGiven = turnsGiven + 1
-        let mut turn = Waiting { gate: gate, number: turnsGiven, over: false }
-        gates[gate].turns.pushBack(Turn { number: turn.number, bell: bell, left: false })
+        let mut turn = lineUp(gate, bell)
         await bell.wait()
         turn.over = true
         return granted(gate)
     }
+}
+
+/// A place at the end of the queue of `gate`, whose turn rings `bell`.
+fn lineUp(gate: Int64, bell: Bell) -> Waiting {
+    turnsGiven = turnsGiven + 1
+    gates[gate].turns.pushBack(Turn { number: turnsGiven, bell: bell, left: false })
+    return Waiting { gate: gate, number: turnsGiven, over: false }
+}
+
+/// Rings `bell` after `limit`, unless this is released before.
+type Alarm = { task: Task<Bool> }
+
+impl Owned for Alarm {
+    fn release(consume self) {
+        cancel(consume self.task)
+    }
+}
+
+fn ringAfter(bell: Bell, limit: Duration) -> Bool {
+    await sleep(limit)
+    bell.ring()
+    return true
+}
+
+/// Waits for a permit of `p` as `take` does, or answers `None` after `limit`. The permit is
+/// the running task's, which `timeout` around a `fork` of `take` would make another's.
+export to "std/database/connection" fn takeWithin(p: Permits, limit: Duration) -> Option<Permit> {
+    if gates[p.gate].free > 0 {
+        return Some(await p.take())
+    }
+    let bell = Bell.new()
+    let mut turn = lineUp(p.gate, bell)
+    let alarm = Alarm { task: fork ringAfter(bell, limit) }
+    await bell.wait()
+    if turnAt(p.gate, turn.number) >= 0 {
+        return None
+    }
+    turn.over = true
+    return Some(granted(p.gate))
 }
 
 let mut busy: Int64 = 0
@@ -220,5 +259,19 @@ test "a permit whose first task trapped is given back once" {
     let p = permits(1)
     let _ = await settled(fork passing(p))
     passed.clear()
+    assertEq(gates[p.gate].free, 1)
+}
+
+test "a wait for a permit ends after its limit" {
+    let p = permits(1)
+    let held = await p.take()
+    let waiting = fork takeWithin(p, Duration.seconds(60))
+    let none = await takeWithin(p, Duration.millis(2))
+    assertEq(isSome(none), false)
+    drop held
+    let got = await join(waiting)
+    assertEq(isSome(got), true)
+    assertEq(gates[p.gate].turns.length, 0)
+    drop got
     assertEq(gates[p.gate].free, 1)
 }
