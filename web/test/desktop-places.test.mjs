@@ -13,18 +13,19 @@ const [before, table, after] = source.split(/(?<=fn cases\(\) -> String \{\n {4}
 const rows = table.split("\n\n").map((one) => one.split("\n"));
 const font = [...source.split("let packed =")[1].split("let Some")[0].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("");
 
-// As `places` of the module sets a page up. The root of a window scrolls, so no margin leaves it.
+// As `places` of the module sets a page up. The root is as high as the window and scrolls, and a field is 12 em
+// wide, which are 24 characters. A window cuts a word that is wider than its line.
 const usual = `@font-face { font-family: half; src: url(data:font/ttf;base64,${font}) }
-  body, p { margin: 0 } main { display: block; min-height: 600px; overflow: auto }
-  * { font-family: half; line-height: 1; font-size: 20px; scrollbar-width: none }
-  input { box-sizing: content-box; width: 240px; padding: 0; border: 0 }`;
+  body, p { margin: 0 } main { display: block; height: 600px; overflow: auto }
+  * { font-family: half; line-height: 1; font-size: 20px; scrollbar-width: none; overflow-wrap: break-word }
+  input { box-sizing: content-box; padding: 0; border: 0 }`;
 
 test("Chrome puts the elements where the table says", { skip: mayLackChrome() }, () =>
   withPage(async ({ send, run }) => {
     await send("Emulation.setDeviceMetricsOverride", { width: 400, height: 600, deviceScaleFactor: 1, mobile: false });
     const asked = await run(`(async () => {
       const out = [];
-      for (const page of ${JSON.stringify(rows.map(([css, view]) => `<!doctype html><style>${usual} ${css}</style><main>${view}</main>`))}) {
+      for (const page of ${JSON.stringify(rows.map(([css, view]) => `<!doctype html><style>${usual} ${css}</style><main>${view.replaceAll("<input", "<input size=24")}</main>`))}) {
         document.open();
         document.write(page);
         document.close();

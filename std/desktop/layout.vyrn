@@ -24,8 +24,8 @@ export type Pointed = {
 }
 
 /// An element, a text or a row of them as it stands in the window. `path` are the child indexes
-/// that lead to the element, or to the one a text is in. `content` is how high what it holds is, and in
-/// a text how wide a space is. A padding in parts is measured by `base`, the width of the box around.
+/// that lead to the element, or to the one a text is in. `content` is how high what it holds is,
+/// and `space` how wide a space of a text is. A padding in parts is measured by `base`, the width of the box around.
 export type Box = {
     export tag: String,
     export style: Style,
@@ -38,6 +38,7 @@ export type Box = {
     export area: Area,
     export content: Float64,
     export base: Float64,
+    space: Float64,
     measured: Int64,
     /// How wide and high the picture in the box is by itself, or `None` if the box holds none.
     export picture: Option<(Float64, Float64)>,
@@ -102,6 +103,7 @@ fn bare(tag: String, style: Style, path: Array<Int64>, face: Face) -> Box {
         area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 },
         content: 0.0,
         base: 0.0,
+        space: 0.0,
         measured: -1,
         picture: None,
         choices: [],
@@ -213,6 +215,12 @@ fn fieldWidth(tag: String, attrs: Array<(String, String)>, size: Float64) -> Flo
 fn inlined(display: String) -> Bool { return display.startsWith("inline") }
 fn flexed(display: String) -> Bool { return display.endsWith("flex") }
 fn bigger(a: Float64, b: Float64) -> Float64 { return if a > b { a } else { b } }
+fn lesser(a: Float64, b: Float64) -> Float64 { return if a < b { a } else { b } }
+
+/// `x`, or the bound it is beyond.
+fn between(x: Float64, bounds: (Float64, Float64)) -> Float64 {
+    return bigger(lesser(x, bounds.1), bounds.0)
+}
 
 /// The border and the padding of two sides.
 fn rim(s: Style, a: Int64, b: Int64, whole: Float64) -> Float64 {
@@ -593,7 +601,7 @@ impl PlacedView {
         style.settle()
         let mut box = bare("", style, place, face)
         box.text = words
-        box.content = page.span(face, " ", style.size)
+        box.space = page.span(face, " ", style.size)
         box.measured = measured
         self.boxes.push(box)
         return self.boxes.length - 1
@@ -724,9 +732,24 @@ impl PlacedView {
         return out
     }
 
-    /// How wide box `i` is by what it holds: on one line if `most`, else with each line as
-    /// short as it goes.
+    /// How wide box `i` is beside others: by its style, or else by what it [`holds`].
     fn natural(modify self, i: Int64, most: Bool) -> Float64 {
+        let edge = rim(self.boxes[i].style, 1, 3, 0.0)
+        let border = self.boxes[i].style.borderBox
+        let fixed = asked(self.boxes[i].style.width, -1.0, edge, border)
+        return limited(
+            if fixed >= 0.0 { fixed } else { self.holds(i, most) + edge },
+            self.boxes[i].style.minWidth,
+            self.boxes[i].style.maxWidth,
+            -1.0,
+            edge,
+            border,
+        )
+    }
+
+    /// How wide what box `i` holds is: on one line if `most`, else with each line as short as it
+    /// goes.
+    fn holds(modify self, i: Int64, most: Bool) -> Float64 {
         if let Some(known) = if most { self.boxes[i].longest } else { self.boxes[i].shortest } {
             return known
         }
@@ -740,16 +763,11 @@ impl PlacedView {
     }
 
     fn spanned(modify self, i: Int64, most: Bool) -> Float64 {
-        let edge = rim(self.boxes[i].style, 1, 3, 0.0)
-        let border = self.boxes[i].style.borderBox
         let size = self.boxes[i].style.size
         let picture = self.boxes[i].picture.copy()
         let mut wide = 0.0
-        let fixed = asked(self.boxes[i].style.width, -1.0, edge, border)
-        if fixed >= 0.0 {
-            wide = fixed
-        } else if let Some((w, h)) = picture {
-            wide = self.pictured(i, w, h) + edge
+        if let Some((w, h)) = picture {
+            wide = self.pictured(i, w, h)
         } else if self.boxes[i].measured >= 0 {
             let k = self.boxes[i].measured
             if most || self.boxes[i].style.nowrap {
@@ -777,16 +795,8 @@ impl PlacedView {
                 wide += Float64(n - 1) * self.boxes[i].style.columnGap.px
             }
             wide = bigger(wide, self.boxes[i].own)
-            wide += edge
         }
-        return limited(
-            wide,
-            self.boxes[i].style.minWidth,
-            self.boxes[i].style.maxWidth,
-            -1.0,
-            edge,
-            border,
-        )
+        return wide
     }
 
     /// How wide the spaces at the ends of a text are.
@@ -797,7 +807,7 @@ impl PlacedView {
         } else {
             0
         })
-        return Float64(n) * self.boxes[i].content
+        return Float64(n) * self.boxes[i].space
     }
 
     /// Gives box `i` the width `wide` and finds its height. `high` is its height, or -1 if what
@@ -837,7 +847,8 @@ impl PlacedView {
                 if self.boxes[i].style.nowrap { 1e12 } else { wide + 0.01 },
                 size,
             )
-            self.boxes[i].area.high = if high >= 0.0 { high } else { Float64(lines.length) * per }
+            self.boxes[i].content = Float64(lines.length) * per
+            self.boxes[i].area.high = if high >= 0.0 { high } else { self.boxes[i].content }
             self.boxes[i].lines = lines
             return
         }
@@ -926,10 +937,8 @@ impl PlacedView {
         if own < 0.0 {
             wide = free
             if !stretch {
-                let n = self.natural(k, true)
-                if n < free {
-                    wide = n
-                }
+                let least = self.holds(k, false) + edge
+                wide = bigger(least, lesser(self.holds(k, true) + edge, free))
             }
         }
         return limited(
@@ -1001,7 +1010,7 @@ impl PlacedView {
         let gap = self.boxes[i].style.rowGap.within(bigger(tall, 0.0))
         let items = self.boxes[i].style.items.copy()
         let mut lengths: Array<Float64> = []
-        let mut least: Array<Float64> = []
+        let mut bounds: Array<(Float64, Float64)> = []
         let mut used = 0.0
         for k in kids {
             let how = if self.boxes[k].style.own == "auto" {
@@ -1012,30 +1021,30 @@ impl PlacedView {
             let wide = self.across(k, inner, how == "stretch")
             self.boxes[k].base = inner
             self.fit(k, wide, -1.0, tall, page)
-            let mut long = self.boxes[k].area.high
             let edge = rim(self.boxes[k].style, 0, 2, inner)
-            let basis = asked(self.boxes[k].style.basis, tall, edge, self.boxes[k].style.borderBox)
+            let border = self.boxes[k].style.borderBox
+            let held = self.boxes[k].content
+            let mut long = asked(self.boxes[k].style.basis, tall, edge, border)
             // Without a height of its own a column gives each what it holds.
-            if basis >= 0.0 && tall >= 0.0 {
-                long = basis
+            if long < 0.0 || (tall < 0.0 && long <= edge) {
+                long = asked(self.boxes[k].style.height, tall, edge, border)
             }
-            lengths.push(long)
-            least.push(
-                if self.boxes[k].style.overflow == "visible" {
-                    self.boxes[k].area.high
-                } else {
-                    edge
-                },
-            )
+            lengths.push(if long < 0.0 { held } else { long })
+            bounds.push(self.bounds(k, true, tall, held))
             used += outside(self.boxes[k].style, 0, 2, inner)
             self.aside(k, x, inner - wide - outside(self.boxes[k].style, 1, 3, inner), inner, how)
         }
         if kids.length > 1 {
             used += Float64(kids.length - 1) * gap
         }
-        if tall >= 0.0 {
-            self.share(kids, lengths, least, tall - used, 0, 2, tall)
-        }
+        self.share(
+            kids,
+            lengths,
+            bounds,
+            if tall >= 0.0 { bigger(tall - used, 0.0) } else { -1.0 },
+            0,
+            2,
+        )
         let mut sum = used
         for l in lengths {
             sum += l
@@ -1073,94 +1082,130 @@ impl PlacedView {
         return sum
     }
 
-    /// Lets each of `kids` grow into `free` units of room, or shrink out of them.
+    /// The least and the greatest width of box `k` in a flexbox, or its heights if `upright`. Without a
+    /// least size it stays as large as it is asked to be, but not larger than what it holds, `held`.
+    fn bounds(
+        self,
+        k: Int64,
+        upright: Bool,
+        whole: Float64,
+        held: Float64
+    ) -> (Float64, Float64) {
+        let border = self.boxes[k].style.borderBox
+        let edge = rim(
+            self.boxes[k].style,
+            if upright { 0 } else { 1 },
+            if upright { 2 } else { 3 },
+            self.boxes[k].base,
+        )
+        let mut low = asked(
+            if upright { self.boxes[k].style.minHeight } else { self.boxes[k].style.minWidth },
+            whole,
+            edge,
+            border,
+        )
+        let mut high = asked(
+            if upright { self.boxes[k].style.maxHeight } else { self.boxes[k].style.maxWidth },
+            whole,
+            edge,
+            border,
+        )
+        if high < 0.0 {
+            high = 1e12
+        }
+        if low < 0.0 && self.boxes[k].style.overflow == "visible" {
+            let own = asked(
+                if upright { self.boxes[k].style.height } else { self.boxes[k].style.width },
+                whole,
+                edge,
+                border,
+            )
+            low = lesser(if own < 0.0 { held } else { lesser(held, own) }, high)
+        }
+        low = bigger(low, edge)
+        return (low, bigger(low, high))
+    }
+
+    /// Lets each of `kids` grow into `room`, or shrink into it, from its length in `lengths` and
+    /// within its `bounds`. A `room` below 0 is unknown, and each keeps its length. (CSS Flexible
+    /// Box Layout, 9.7.)
     fn share(
         self,
         kids: Array<Int64>,
         lengths: modify Array<Float64>,
-        least: Array<Float64>,
+        bounds: Array<(Float64, Float64)>,
         room: Float64,
         a: Int64,
-        b: Int64,
-        whole: Float64
+        b: Int64
     ) {
-        let mut fixed: Array<Bool> = []
-        // What an element gives up counts by its first length, without its border and padding.
-        let mut gives: Array<Float64> = []
+        let first = lengths.copy()
+        let mut sum = 0.0
         for n in 0..kids.length {
-            fixed.push(false)
-            let edge = rim(self.boxes[kids[n]].style, a, b, self.boxes[kids[n]].base)
-            gives.push(self.boxes[kids[n]].style.shrink * bigger(lengths[n] - edge, 0.0))
+            lengths[n] = between(first[n], bounds[n])
+            sum += lengths[n]
         }
-        for turn in 0..kids.length + 1 {
-            let mut free = room
-            let mut parts = 0.0
+        if room < 0.0 {
+            return
+        }
+        let grows = sum < room
+        let mut free: Array<Int64> = []
+        let mut parts: Array<Float64> = []
+        for n in 0..kids.length {
+            let k = kids[n]
+            // What an element gives up counts by its first length, without its border and padding.
+            let edge = rim(self.boxes[k].style, a, b, self.boxes[k].base)
+            parts.push(if grows {
+                self.boxes[k].style.grow
+            } else {
+                self.boxes[k].style.shrink * bigger(first[n] - edge, 0.0)
+            })
+            if parts[n] > 0.0 && (if grows { first[n] <= lengths[n] } else {
+                first[n] >= lengths[n]
+            }) {
+                free.push(n)
+            }
+        }
+        let mut whole: Option<Float64> = None
+        // Each turn stops one box at least.
+        while free.length > 0 {
+            let mut left = room
+            let mut all = 0.0
+            let mut factors = 0.0
             for l in lengths {
-                free -= l
+                left -= l
             }
-            let grows = free > 0.0
-            for n in 0..kids.length {
-                if fixed[n] {
-                    continue
-                }
-                parts += if grows { self.boxes[kids[n]].style.grow } else { gives[n] }
-            }
-            if parts <= 0.0 || (free < 0.001 && free > -0.001) {
-                return
-            }
-            let mut stopped = false
-            for n in 0..kids.length {
-                if fixed[n] {
-                    continue
-                }
-                let k = kids[n]
-                let mine = if grows { self.boxes[k].style.grow } else { gives[n] }
-                if mine == 0.0 {
-                    continue
-                }
-                let want = lengths[n] + free * mine / (if grows && parts < 1.0 {
-                    1.0
+            for n in free {
+                left += lengths[n] - first[n]
+                all += parts[n]
+                factors += if grows {
+                    self.boxes[kids[n]].style.grow
                 } else {
-                    parts
-                })
-                let edge = rim(self.boxes[k].style, a, b, 0.0)
-                let border = self.boxes[k].style.borderBox
-                let mut got = if a == 0 {
-                    limited(
-                        want,
-                        self.boxes[k].style.minHeight,
-                        self.boxes[k].style.maxHeight,
-                        whole,
-                        edge,
-                        border,
-                    )
-                } else {
-                    limited(
-                        want,
-                        self.boxes[k].style.minWidth,
-                        self.boxes[k].style.maxWidth,
-                        whole,
-                        edge,
-                        border,
-                    )
+                    self.boxes[kids[n]].style.shrink
                 }
-                let floor = if a == 0 {
-                    self.boxes[k].style.minHeight == None
-                } else {
-                    self.boxes[k].style.minWidth == None
-                }
-                if !grows && floor && got < least[n] {
-                    got = if least[n] < lengths[n] { least[n] } else { lengths[n] }
-                }
-                if got != want {
-                    fixed[n] = true
-                    stopped = true
-                }
-                lengths[n] = got
             }
-            if !stopped {
-                return
+            // Factors of less than one in all share that part of the room there was at first.
+            let start = whole ?? left
+            whole = Some(start)
+            if factors < 1.0 && (if grows { start * factors < left } else {
+                start * factors > left
+            }) {
+                left = start * factors
             }
+            let mut over = 0.0
+            for n in free {
+                let want = first[n] + left * parts[n] / all
+                lengths[n] = between(want, bounds[n])
+                over += lengths[n] - want
+            }
+            // Of those that stand at a bound, the kind that took more stops.
+            let mut still: Array<Int64> = []
+            for n in free {
+                let want = first[n] + left * parts[n] / all
+                if (over > 0.0 && lengths[n] <= want) || (over < 0.0 && lengths[n] >= want) {
+                    still.push(n)
+                }
+            }
+            free = still
         }
     }
 
@@ -1172,30 +1217,19 @@ impl PlacedView {
         let items = self.boxes[i].style.items.copy()
         let justify = self.boxes[i].style.justify.copy()
         let wrap = self.boxes[i].style.wrap
-        let mut base: Array<Float64> = []
+        let mut first: Array<Float64> = []
+        let mut reach: Array<(Float64, Float64)> = []
         for k in kids {
             self.boxes[k].base = inner
             let edge = rim(self.boxes[k].style, 1, 3, inner)
-            let mut wide = asked(
-                self.boxes[k].style.basis,
-                inner,
-                edge,
-                self.boxes[k].style.borderBox,
-            )
+            let border = self.boxes[k].style.borderBox
+            let mut wide = asked(self.boxes[k].style.basis, inner, edge, border)
             if wide < 0.0 {
-                wide = asked(self.boxes[k].style.width, inner, edge, self.boxes[k].style.borderBox)
+                wide = asked(self.boxes[k].style.width, inner, edge, border)
             }
-            if wide < 0.0 {
-                wide = self.natural(k, true)
-            }
-            base.push(limited(
-                wide,
-                self.boxes[k].style.minWidth,
-                self.boxes[k].style.maxWidth,
-                inner,
-                edge,
-                self.boxes[k].style.borderBox,
-            ))
+            first.push(if wide < 0.0 { self.holds(k, true) + edge } else { wide })
+            let held = self.holds(k, false) + edge
+            reach.push(self.bounds(k, false, inner, held))
         }
         let mut y = 0.0
         let mut from = 0
@@ -1204,38 +1238,34 @@ impl PlacedView {
             let mut used = 0.0
             let mut line: Array<Int64> = []
             let mut lengths: Array<Float64> = []
-            let mut least: Array<Float64> = []
+            let mut bounds: Array<(Float64, Float64)> = []
             let mut taken = 0.0
             while to < kids.length {
                 let k = kids[to]
                 // A line does not start with a space, and one at its end takes no room.
                 if from > 0 && to == from && self.blank(k) {
-                    base[to] = 0.0
+                    first[to] = 0.0
+                    reach[to] = (0.0, 0.0)
                 }
                 let hangs = if self.boxes[k].measured >= 0 && self.boxes[k].text.endsWith(" ") {
-                    self.boxes[k].content
+                    self.boxes[k].space
                 } else {
                     0.0
                 }
-                let w = base[to] + outside(self.boxes[k].style, 1, 3, inner)
+                let wide = between(first[to], reach[to])
+                let w = wide + outside(self.boxes[k].style, 1, 3, inner)
                     + (if to > from { gap } else { 0.0 })
                 if wrap && to > from && taken + w - hangs > inner + 0.01 {
                     break
                 }
                 taken += w
-                used += w - base[to]
+                used += w - wide
                 line.push(k)
-                lengths.push(base[to])
-                least.push(
-                    if self.boxes[k].style.overflow != "visible" {
-                        0.0
-                    } else {
-                        self.natural(k, false)
-                    },
-                )
+                lengths.push(first[to])
+                bounds.push(reach[to])
                 to += 1
             }
-            self.share(line, lengths, least, inner - used, 1, 3, inner)
+            self.share(line, lengths, bounds, bigger(inner - used, 0.0), 1, 3)
             let mut high = 0.0
             let mut rise = 0.0
             let mut strut = 0.0
@@ -1688,6 +1718,54 @@ fn cases() -> String {
 .o { position: relative; width: 200px; height: 100px } .a { position: absolute; right: 5px; bottom: 5px }
 <div class=o><div class=a>abc</div></div>
 0 0 200 100, 165 75 30 20
+
+.r { display: flex; width: 300px } .r > div { flex: 1 } .a { min-width: 200px }
+<div class=r><div class=a>a</div><div>b</div></div>
+0 0 300 20, 0 0 200 20, 200 0 100 20
+
+.r { display: flex; width: 300px } .a { flex: 1; min-width: 200px } .b { flex: 1 } .c { flex: 1; max-width: 20px }
+<div class=r><div class=a>a</div><div class=b>b</div><div class=c>c</div></div>
+0 0 300 20, 0 0 200 20, 200 0 80 20, 280 0 20 20
+
+.r { display: flex; width: 200px } .r > * { flex: 1 } .b { overflow: hidden }
+<div class=r><input><div>wordwordword</div><div class=b></div></div>
+0 0 200 20, 0 0 240 20, 240 0 120 20, 360 0 0 20
+
+.r { display: flex; width: 200px } .a { flex-grow: 0.5 }
+<div class=r><div class=a>a</div></div>
+0 0 200 20, 0 0 105 20
+
+.r { display: flex; width: 200px } .a { flex-shrink: 0.5; width: 300px; min-width: 0 }
+<div class=r><div class=a>a</div></div>
+0 0 200 20, 0 0 250 20
+
+.r { display: flex; width: 200px } .r > div { width: 150px }
+<div class=r><div>a</div><div>wordwordword</div></div>
+0 0 200 20, 0 0 80 20, 80 0 120 20
+
+.r { display: flex; width: 400px } .a { width: 240px } .b { width: 100% }
+<div class=r><div class=a>a</div><div class=b>b</div></div>
+0 0 400 20, 0 0 150 20, 150 0 250 20
+
+.c { display: flex; flex-direction: column; height: 60px } .a { height: 50px } .s { height: 50px; overflow: hidden }
+<div class=c><div class=a>a</div><div class=s>b</div></div>
+0 0 400 60, 0 0 400 30, 0 30 400 30
+
+.c { display: flex; flex-direction: column; max-height: 60px } .a { height: 50px } .s { overflow: auto }
+<div class=c><div class=a>a</div><div class=s>b<div class=a></div></div></div>
+0 0 400 60, 0 0 400 25, 0 25 400 35, 0 45 400 50
+
+.c { display: flex; flex-direction: column } .a { flex: 0 0 50px } .b { flex: 1 }
+<div class=c><div class=a>a</div><div class=b>b</div></div>
+0 0 400 70, 0 0 400 50, 0 50 400 20
+
+.c { display: flex; flex-direction: column } .b { display: flex; flex-direction: column; height: 10px }
+<div class=c>words <div class=b>more words that need two lines of it</div></div>
+0 0 400 30, 0 20 400 10
+
+.r { display: flex } .a { padding: 5%; min-width: 0 } .b { display: flex; flex-direction: column; align-items: flex-end; width: 30px }
+<div class=r><div class=a>two words</div><div class=b><div>words</div></div></div>
+0 0 400 60, 0 0 130 60, 130 0 30 60, 110 0 50 20
 """
 }
 
