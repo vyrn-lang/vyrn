@@ -36,7 +36,11 @@ first-post
 
 ## Time {#time}
 
-The time of a `find` grows linearly with the length of the text. `count` and `replaceAll` search once for each match, and a search can read far past its match: `a*b|a` reads a run of `a` to its end for each `a` in it.
+The time of a `find` grows linearly with the length of the text.
+
+`count` and `replaceAll` search once for each match, and a search can read far past its match.
+
+In a text of many letters a, the pattern `a*b|a` makes each search read all of them.
 
 Patterns with one of these constructs take longer:
 
