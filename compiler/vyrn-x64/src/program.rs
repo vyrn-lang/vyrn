@@ -127,7 +127,133 @@ fn finish_for<T: Target>(
     stack: u64,
     missing: impl Fn(&str) -> String,
 ) -> Result<Vec<u8>, String> {
-    let abi = host.abi();
+    // Nothing may lie between two parts of a PE file, so there the smallest page counts.
+    let page = match host.form {
+        Form::Pe => pe::PAGE,
+        Form::Elf | Form::MachO => T::PAGE,
+    };
+    let base = match host.form {
+        // The host has a part for the program, and that starts where its linker put it. For
+        // an Intel Mac that is a multiple of 4 KiB.
+        Form::MachO => host.end,
+        Form::Elf | Form::Pe => host.end.next_multiple_of(page),
+    };
+    let own = laid_out::<T>(m, of, host.abi(), threads, stack, missing)?;
+    let mut places = Vec::new();
+    for name in &own.outside {
+        let at = host.symbols.get(name.as_str());
+        places.push(*at.ok_or(format!("the host's `{name}`"))?);
+    }
+    let bytes = own.at::<T>(base, |k| places[k])?;
+    let functions = own.code.iter().zip(&own.starts).map(|(c, s)| (*s, c)).collect();
+    let program = Program {
+        base,
+        page,
+        bytes,
+        functions,
+        stack,
+    };
+    match host.form {
+        Form::Elf => elf::with(host, &program),
+        Form::Pe => pe::with(host, &program),
+        Form::MachO => macho::with(host, &program),
+    }
+}
+
+/// A module's code for the processor `arch` and a system, which a program of another language takes
+/// into its own: [`PIECE`] says how.
+pub struct Piece {
+    pub bytes: Vec<u8>,
+    /// The functions it calls, in the order of their jumps behind it.
+    pub calls: Vec<String>,
+}
+
+/// How far the jumps behind a [`Piece`] stand from each other. The first stands directly behind it.
+/// The piece itself starts at a multiple of 64 bytes.
+pub const PIECE: usize = 16;
+
+/// The code of the module `wasm` for `arch` and the calls of `abi`, as [`finish`] makes it, with no
+/// host.
+///
+/// # Errors
+///
+/// As [`finish`].
+pub fn piece(
+    wasm: &[u8],
+    arch: Arch,
+    abi: Abi,
+    threads: usize,
+    missing: impl Fn(&str) -> String,
+) -> Result<Piece, String> {
+    let m = Module::read(wasm)?;
+    let of: Vec<(String, First)> = m.imports.iter().map(|i| behind(i, &|_| None)).collect();
+    match arch {
+        Arch::X64 => piece_for::<X64>(&m, &of, abi, threads, missing),
+        Arch::A64 => piece_for::<A64>(&m, &of, abi, threads, missing),
+    }
+}
+
+fn piece_for<T: Target>(
+    m: &Module,
+    of: &[(String, First)],
+    abi: Abi,
+    threads: usize,
+    missing: impl Fn(&str) -> String,
+) -> Result<Piece, String> {
+    let own = laid_out::<T>(m, of, abi, threads, 0, missing)?;
+    let end = own.end.next_multiple_of(PIECE);
+    let mut bytes = own.at::<T>(0, |k| (end + PIECE * k) as u64)?;
+    bytes.resize(end, T::FILL);
+    Ok(Piece {
+        bytes,
+        calls: own.outside,
+    })
+}
+
+/// The code of a module, each part with its place from the start, before it is known where that
+/// stands.
+struct LaidOut {
+    /// The head and the data.
+    first: Vec<u8>,
+    code: Vec<Code>,
+    starts: Vec<usize>,
+    end: usize,
+    /// The functions of the host it calls. Their symbols start at `first_c`.
+    outside: Vec<String>,
+    first_c: u32,
+}
+
+impl LaidOut {
+    /// The bytes as they stand at `base`. `place` is that of a function of [`LaidOut::outside`].
+    fn at<T: Target>(&self, base: u64, place: impl Fn(usize) -> u64) -> Result<Vec<u8>, String> {
+        let mut own = self.first.clone();
+        for (c, start) in self.code.iter().zip(&self.starts) {
+            own.resize(*start, T::FILL);
+            own.extend(&c.bytes);
+            for r in &c.relocs {
+                let at = start + r.at as usize;
+                let to = match r.symbol.checked_sub(self.first_c) {
+                    None => base + self.starts[r.symbol as usize] as u64,
+                    Some(k) => place(k as usize),
+                };
+                let by = to.wrapping_sub(base + at as u64) as i64;
+                if !T::patch(&mut own[at..], by) {
+                    return Err("more code than a call reaches over".into());
+                }
+            }
+        }
+        Ok(own)
+    }
+}
+
+fn laid_out<T: Target>(
+    m: &Module,
+    of: &[(String, First)],
+    abi: Abi,
+    threads: usize,
+    stack: u64,
+    missing: impl Fn(&str) -> String,
+) -> Result<LaidOut, String> {
     if m.globals.len() > WORDS {
         return Err(format!("{} globals", m.globals.len()));
     }
@@ -137,13 +263,10 @@ fn finish_for<T: Target>(
     // The symbols: the module's functions, the helpers, and
     // from `first_c` the host's.
     let first_c = (m.imports.len() + bodies.len() + Helper::ALL.len()) as u32;
-    let mut outside: Vec<u64> = Vec::new();
+    let mut outside: Vec<String> = Vec::new();
     let mut find = |name: &str| {
-        let at = host.symbols.get(name).ok_or(format!("the host's `{name}`"));
-        at.map(|at| {
-            outside.push(*at);
-            first_c + outside.len() as u32 - 1
-        })
+        outside.push(name.to_string());
+        first_c + outside.len() as u32 - 1
     };
     let mut code: Vec<Code> = Vec::new();
     for (k, i) in m.imports.iter().enumerate() {
@@ -151,15 +274,15 @@ fn finish_for<T: Target>(
             let place = (HEAD + data.len()) as u32;
             data.extend(missing(i.name).as_bytes());
             data.push(0);
-            T::end(i64::from(place), find("vyrn_x64_missing")?, abi)
+            T::end(i64::from(place), find("vyrn_x64_missing"), abi)
         } else {
             let (name, first) = &of[k];
-            let stub = T::to_c(m.func_type(k as u32), find(name)?, *first, abi);
+            let stub = T::to_c(m.func_type(k as u32), find(name), *first, abi);
             stub.map_err(|e| format!("`{}.{}`: {e}", i.space, i.name))?
         });
     }
     code.extend(bodies);
-    let (trap, grow) = (find(TRAP)?, find(GROW)?);
+    let (trap, grow) = (find(TRAP), find(GROW));
     for h in Helper::ALL {
         code.push(helper::<T>(h, m.wide, trap, grow, abi));
     }
@@ -214,45 +337,14 @@ fn finish_for<T: Target>(
     });
     own.extend(((HEAD + table) as u32).to_le_bytes());
     own.extend(data);
-    // Nothing may lie between two parts of a PE file, so there the smallest page counts.
-    let page = match host.form {
-        Form::Pe => pe::PAGE,
-        Form::Elf | Form::MachO => T::PAGE,
-    };
-    let base = match host.form {
-        // The host has a part for the program, and that starts where its linker put it. For
-        // an Intel Mac that is a multiple of 4 KiB.
-        Form::MachO => host.end,
-        Form::Elf | Form::Pe => host.end.next_multiple_of(page),
-    };
-    for (c, start) in code.iter().zip(&starts) {
-        own.resize(*start, T::FILL);
-        own.extend(&c.bytes);
-        for r in &c.relocs {
-            let at = start + r.at as usize;
-            let to = match r.symbol.checked_sub(first_c) {
-                None => base + starts[r.symbol as usize] as u64,
-                Some(k) => outside[k as usize],
-            };
-            let by = to.wrapping_sub(base + at as u64) as i64;
-            if !T::patch(&mut own[at..], by) {
-                return Err("more code than a call reaches over".into());
-            }
-        }
-    }
-    let functions = code.iter().zip(&starts).map(|(c, s)| (*s, c)).collect();
-    let program = Program {
-        base,
-        page,
-        bytes: own,
-        functions,
-        stack,
-    };
-    match host.form {
-        Form::Elf => elf::with(host, &program),
-        Form::Pe => pe::with(host, &program),
-        Form::MachO => macho::with(host, &program),
-    }
+    Ok(LaidOut {
+        first: own,
+        code,
+        starts,
+        end,
+        outside,
+        first_c,
+    })
 }
 
 /// Whether each piece of code can run: one of the `roots`, or what such a piece calls.
