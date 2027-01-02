@@ -5,9 +5,9 @@
 /// with 12 bits, with four inks, without loss or with arithmetic codes are refused.
 
 import { assert, assertEq, panic } from "std/assert"
-import { Damaged, TooLarge } from "std/compression/deflate"
+import { Damaged, TooLarge, Unsupported } from "std/bytes"
 import { base64DecodeBytes } from "std/encoding"
-import { Image, ImageError, Unsupported } from "std/graphics/image"
+import { Image, ImageError } from "std/graphics/image"
 
 /// A Huffman code. `short` has an entry for each 9 bits: `length * 256 + sign` of the code they start
 /// with, or 0 for a longer one. A code of `n` bits is at most `largest[n]`, and its sign is

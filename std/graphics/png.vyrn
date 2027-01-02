@@ -5,7 +5,8 @@
 /// 8 stay. Profiles of color, times and texts are skipped.
 
 import { assert, assertEq } from "std/assert"
-import { Damaged, TooLarge, crc32, deflate, inflate } from "std/compression/deflate"
+import { Damaged, TooLarge } from "std/bytes"
+import { crc32, deflate, inflate } from "std/compression/deflate"
 import { Image, ImageError } from "std/graphics/image"
 
 fn signature() -> Array<UInt8> { return [137, 80, 78, 71, 13, 10, 26, 10] }

@@ -4,9 +4,9 @@
 
 import { assertEq } from "std/assert"
 import { readUInt } from "std/bytes"
-import { Damaged, TooLarge } from "std/compression/deflate"
+import { Damaged, TooLarge, Unsupported } from "std/bytes"
 import { base64DecodeBytes } from "std/encoding"
-import { Image, ImageError, Unsupported } from "std/graphics/image"
+import { Image, ImageError } from "std/graphics/image"
 import { readLossless } from "std/graphics/webp/lossless"
 import { readLossy } from "std/graphics/webp/lossy"
 

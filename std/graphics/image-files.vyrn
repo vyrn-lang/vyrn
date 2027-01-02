@@ -2,8 +2,8 @@
 /// bytes, so the name of a file does not matter.
 
 import { assert, assertEq } from "std/assert"
-import { Damaged, TooLarge } from "std/compression/deflate"
-import { Image, ImageError, Unsupported } from "std/graphics/image"
+import { Damaged, TooLarge, Unsupported } from "std/bytes"
+import { Image, ImageError } from "std/graphics/image"
 import { readJpeg } from "std/graphics/jpeg"
 import { png, readPng } from "std/graphics/png"
 import { readWebp } from "std/graphics/webp"

@@ -7,13 +7,8 @@
 /// data need them.
 
 import { assert, assertEq } from "std/assert"
+import { Damaged, TooLarge } from "std/bytes"
 import { isSome } from "std/option"
-
-/// The bytes are not compressed data, or were changed or cut.
-export type Damaged = {}
-
-/// The data holds more bytes than the caller takes.
-export type TooLarge = {}
 
 /// Why data did not decompress.
 export type InflateError = Damaged | TooLarge
