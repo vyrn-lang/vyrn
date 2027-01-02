@@ -322,6 +322,17 @@ fn shrunk(p: Png, wide: Int64, high: Int64, across: Int64, down: Int64) -> Png {
     return Png { wide: outWide, high: outHigh, pixels: pixels }
 }
 
+/// The letter of a command such as Ctrl+C, lower-case: what the key means to the user, or on a
+/// keyboard of other letters, such as a Greek one, what a US keyboard has at its place.
+fn commandOf(key: String, code: String) -> String {
+    // The Latin letters end at U+024F.
+    return if (key == "" || key >= "\u{250}") && code.startsWith("Key") {
+        part(code, 3, 4).toLower()
+    } else {
+        key.toLower()
+    }
+}
+
 /// The place of the character before or after `at`.
 fn next(text: String, at: Int64, by: Int64) -> Int64 {
     let raw = text.bytes()
@@ -1091,20 +1102,21 @@ impl AppPage {
         if !command {
             return
         }
-        if code == "KeyA" {
+        let letter = commandOf(key, code)
+        if letter == "a" {
             self.edit.anchor = 0
             self.edit.caret = end
         }
-        if code == "KeyC" || code == "KeyX" {
+        if letter == "c" || letter == "x" {
             let some = self.selected()
             if some != "" && self.kindOf(b) != "password" {
                 self.clipboard = some
-                if code == "KeyX" {
+                if letter == "x" {
                     self.write("")
                 }
             }
         }
-        if code == "KeyV" {
+        if letter == "v" {
             let said = self.clipboard.replace("\r\n", "\n")
             self.write(if several { said } else { said.replace("\n", " ") })
         }
@@ -2026,11 +2038,12 @@ export fn app(
             }
             if let KeyDown(key, code, with, again) = e {
                 let command = with.control || with.system
-                let copies = command && (code == "KeyC" || code == "KeyX")
+                let letter = commandOf(key, code)
+                let copies = command && (letter == "c" || letter == "x")
                 if copies {
                     page.clipboard = ""
                 }
-                if command && code == "KeyV" {
+                if command && letter == "v" {
                     page.clipboard = pastedText()
                 }
                 page.key(key, code, with, again)
@@ -2184,4 +2197,25 @@ test "a field keeps its text and the focus by its key" {
     assertEq(filled(page), "Bob= Zoe=")
     page.show(fields(["Bob", "Ann"]))
     assertEq(filled(page), "Bob= Ann=")
+}
+
+/// A key with Ctrl held.
+fn command(page: modify AppPage, key: String, code: String) {
+    page.key(key, code, Modifiers { shift: false, control: true, alt: false, system: false })
+}
+
+test "Ctrl and a letter go by the letter, and by the place where the keyboard has no such letters" {
+    let mut page = blankPage()
+    page.show(el("input", [], []))
+    page.key("Tab")
+    page.write("one")
+    // A French keyboard has A where a US one has Q.
+    command(page, "a", "KeyQ")
+    command(page, "x", "KeyX")
+    assertEq("\{page.clipboard} \{page.edit.value}", "one ")
+    command(page, "v", "KeyV")
+    command(page, "q", "KeyA")
+    assertEq(page.selected(), "")
+    command(page, "\u{444}", "KeyA")
+    assertEq(page.selected(), "one")
 }
