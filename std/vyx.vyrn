@@ -2327,12 +2327,12 @@ fn vyxClassWords(v: VyxSpan, from: Int64, to: Int64, path: String, out: modify A
             i = i + 1
         }
         if i > start {
-            let word = vyxSlice(vb, start, i)
+            let word = vyxSpanIn(v.text, v.line, v.col, start, vyxSlice(vb, start, i))
             out.push(VyxClassUse {
-                name: "." + word,
+                name: "." + word.text,
                 file: path.copy(),
-                line: v.line,
-                col: v.col + start,
+                line: word.line,
+                col: word.col,
                 kind: "class",
             })
         }

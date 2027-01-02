@@ -1880,7 +1880,7 @@ fn a_style_block_warns_of_undefined_classes_and_unused_rules() {
     );
     write(
         &dir.join("comp/Widget.vyx"),
-        "<template>\n<p class=\"used linked globbed missing\"><b :class='\"lit\"'>x</b></p>\n</template>\n\
+        "<template>\n<p class=\"used linked globbed missing\n  \u{e9}t\u{e9} gone\"><b :class='\"lit\"'>x</b></p>\n</template>\n\
          <style>\n.used { a: b; }\n.lit { a: b; }\n.spare { a: b; }\n.used :global(.child) { a: b; }\n</style>\n",
     );
     write(
@@ -1899,11 +1899,16 @@ fn a_style_block_warns_of_undefined_classes_and_unused_rules() {
         out.contains("Widget.vyx:2:31: warning: no stylesheet defines the class `missing`"),
         "{out}"
     );
+    // A word is found at its own line, and its column counts characters.
     assert!(
-        out.contains("Widget.vyx:7:1: warning: the rule for `.spare` styles nothing"),
+        out.contains("Widget.vyx:3:7: warning: no stylesheet defines the class `gone`"),
         "{out}"
     );
-    assert_eq!(out.matches("warning:").count(), 2, "{out}");
+    assert!(
+        out.contains("Widget.vyx:8:1: warning: the rule for `.spare` styles nothing"),
+        "{out}"
+    );
+    assert_eq!(out.matches("warning:").count(), 4, "{out}");
 }
 
 /// A project of `<Btn>` and a page that calls it with `call` as its whole markup.
