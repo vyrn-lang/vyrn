@@ -669,9 +669,12 @@ impl PlacedView {
         let mut run: Array<Int64> = []
         let flex = flexed(style.display)
         for i in 0..inside.length + 1 {
-            let loose = i < inside.length
-                && inlined(self.boxes[inside[i]].style.display)
-                && self.boxes[inside[i]].style.position != "absolute"
+            // A box with a place of its own ends no line.
+            if !flex && i < inside.length && self.boxes[inside[i]].style.position == "absolute" {
+                out.push(inside[i])
+                continue
+            }
+            let loose = i < inside.length && inlined(self.boxes[inside[i]].style.display)
             if loose && !flex {
                 run.push(inside[i])
                 continue
@@ -708,7 +711,6 @@ impl PlacedView {
                     && self.fills(k)
                     && self.boxes[k].style.display == "block"
                     && self.boxes[k].style.overflow == "visible"
-                    && self.boxes[k].style.position != "absolute"
                 out.push(inside[i])
             }
         }
@@ -979,11 +981,13 @@ impl PlacedView {
         )
     }
 
-    /// The width of box `k` in a column `inner` wide: all of it if `stretch`.
+    /// The width of box `k` in a column `inner` wide: all of it if `stretch`. Its parts are measured
+    /// by its `base`.
     fn across(modify self, k: Int64, inner: Float64, stretch: Bool) -> Float64 {
-        let edge = rim(self.boxes[k].style, 1, 3, inner)
-        let free = bigger(inner - outside(self.boxes[k].style, 1, 3, inner), 0.0)
-        let own = asked(self.boxes[k].style.width, inner, edge, self.boxes[k].style.borderBox)
+        let whole = self.boxes[k].base
+        let edge = rim(self.boxes[k].style, 1, 3, whole)
+        let free = bigger(inner - outside(self.boxes[k].style, 1, 3, whole), 0.0)
+        let own = asked(self.boxes[k].style.width, whole, edge, self.boxes[k].style.borderBox)
         let mut wide = own
         if own < 0.0 {
             wide = free
@@ -996,7 +1000,7 @@ impl PlacedView {
             wide,
             self.boxes[k].style.minWidth,
             self.boxes[k].style.maxWidth,
-            inner,
+            whole,
             edge,
             self.boxes[k].style.borderBox,
         )
@@ -1040,10 +1044,20 @@ impl PlacedView {
         out.empty = self.boxes[i].open
         let mut gap = nothing().above
         let mut y = 0.0
-        for k in self.flows(i) {
+        for k in self.boxes[i].kids.copy() {
+            // Where it would stand, for `pinned`.
+            if self.boxes[k].style.position == "absolute" {
+                self.boxes[k].area.x = x
+                self.boxes[k].area.y = top + y + (if out.empty && top == 0.0 {
+                    0.0
+                } else {
+                    gap.size()
+                })
+                continue
+            }
             let fill = self.boxes[k].style.own != "start" && self.fills(k)
-            let wide = self.across(k, inner, fill)
             self.boxes[k].base = inner
+            let wide = self.across(k, inner, fill)
             self.fit(k, wide, -1.0, tall, page)
             self.aside(
                 k,
@@ -1115,8 +1129,8 @@ impl PlacedView {
         let mut used = 0.0
         for k in kids {
             let how = self.leans(k, items)
-            let wide = self.across(k, inner, how == "stretch" && !self.loose(k, 1, 3))
             self.boxes[k].base = inner
+            let wide = self.across(k, inner, how == "stretch" && !self.loose(k, 1, 3))
             self.fit(k, wide, -1.0, whole, page)
             let edge = rim(self.boxes[k].style, 0, 2, inner)
             let border = self.boxes[k].style.borderBox
@@ -1559,23 +1573,12 @@ impl PlacedView {
         self.boxes[i].area.x += x
         self.boxes[i].area.y += y
         if self.boxes[i].style.position == "relative" {
-            for side in 0..4 {
-                if let Some(l) = self.boxes[i].style.inset[side] {
-                    let by = l.within(if side % 2 == 0 { held.high } else { held.wide })
-                    if side == 0 {
-                        self.boxes[i].area.y += by
-                    }
-                    if side == 2 && self.boxes[i].style.inset[0] == None {
-                        self.boxes[i].area.y -= by
-                    }
-                    if side == 3 {
-                        self.boxes[i].area.x += by
-                    }
-                    if side == 1 && self.boxes[i].style.inset[3] == None {
-                        self.boxes[i].area.x -= by
-                    }
-                }
-            }
+            let wide = self.boxes[i].base
+            let high = self.boxes[i].wanted.whole
+            self.boxes[i].area.x += self.inset(i, 3, wide)
+                ?? 0.0 - (self.inset(i, 1, wide) ?? 0.0)
+            self.boxes[i].area.y += self.inset(i, 0, high)
+                ?? 0.0 - (self.inset(i, 2, high) ?? 0.0)
         }
         let area = self.boxes[i].area.copy()
         let seen = opacity * self.boxes[i].style.opacity
@@ -1613,51 +1616,92 @@ impl PlacedView {
                 self.settle(k, area.x, area.y - up, cut, around, seen, page)
             }
             if self.boxes[k].style.position == "absolute" {
-                self.pinned(k, around, page)
+                self.pinned(k, i, up, around, page)
                 self.settle(k, 0.0, 0.0, cut, around, seen, page)
             }
         }
     }
 
-    /// Gives box `k` its place in `held` by its `inset`.
-    fn pinned(modify self, k: Int64, held: Area, page: Canvas) {
-        let mut at: Array<Float64> = []
-        for side in 0..4 {
-            at.push(match self.boxes[k].style.inset[side] {
-                Some(l) => l.within(if side % 2 == 0 { held.high } else { held.wide }),
-                None => -1e9,
-            })
-        }
-        let both = at[1] > -1e8 && at[3] > -1e8
-        let wide = self.across(
-            k,
-            if both { held.wide - at[1] - at[3] } else { held.wide },
-            both && self.fills(k),
-        )
-        let tall = if at[0] > -1e8 && at[2] > -1e8 && self.boxes[k].style.height == None {
-            held.high - at[0] - at[2] - outside(self.boxes[k].style, 0, 2, held.wide)
-        } else {
-            -1.0
-        }
+    /// How far box `k` is from `side`, or `None` if its style leaves it open. A part of an unknown
+    /// `whole` is open too.
+    fn inset(self, k: Int64, side: Int64, whole: Float64) -> Option<Float64> {
+        let Some(l) = self.boxes[k].style.inset[side] else { return None }
+        return if l.part != 0.0 && whole < 0.0 { None } else { Some(l.within(whole)) }
+    }
+
+    /// Gives box `k` its place in `held` by its `inset`. A way with none keeps the place that the box
+    /// would have in `i`, which holds it and is scrolled by `up`.
+    fn pinned(modify self, k: Int64, i: Int64, up: Float64, held: Area, page: Canvas) {
         self.boxes[k].base = held.wide
+        let mut left = self.inset(k, 3, held.wide)
+        let right = self.inset(k, 1, held.wide)
+        let mut above = self.inset(k, 0, held.high)
+        let below = self.inset(k, 2, held.high)
+        let flex = flexed(self.boxes[i].style.display)
+        if left == None && right == None && !flex {
+            left = Some(self.boxes[i].area.x + self.boxes[k].area.x - held.x)
+        }
+        let room = held.wide - (left ?? 0.0) - (right ?? 0.0)
+        let both = left != None && right != None
+        let fill = both && self.fills(k) && self.boxes[k].style.own != "start"
+        let wide = self.across(k, room, fill)
+        let mut tall = -1.0
+        if above != None && below != None && self.boxes[k].style.height == None && self.fills(k) {
+            tall = limited(
+                held.high - (above ?? 0.0) - (below ?? 0.0)
+                    - outside(self.boxes[k].style, 0, 2, held.wide),
+                self.boxes[k].style.minHeight,
+                self.boxes[k].style.maxHeight,
+                held.high,
+                rim(self.boxes[k].style, 0, 2, held.wide),
+                self.boxes[k].style.borderBox,
+            )
+        }
         self.fit(k, wide, tall, held.high, page)
-        let left = margin(self.boxes[k].style, 3, held.wide)
-        let above = margin(self.boxes[k].style, 0, held.wide)
-        self.boxes[k].area.x = held.x + left + (if at[3] > -1e8 {
-            at[3]
-        } else if at[1] > -1e8 {
-            held.wide - at[1] - wide - left - margin(self.boxes[k].style, 1, held.wide)
+        let high = self.boxes[k].area.high
+        // A flexbox places it as if it held no other.
+        if flex {
+            let (x, y) = self.corner(i)
+            let s = self.boxes[i].style.copy()
+            let across = self.boxes[i].area.wide - rim(s, 1, 3, self.boxes[i].base) - wide
+                - outside(self.boxes[k].style, 1, 3, held.wide)
+            let down = self.boxes[i].area.high - rim(s, 0, 2, self.boxes[i].base) - high
+                - outside(self.boxes[k].style, 0, 2, held.wide)
+            let (along, _) = spaced(s.justify, if s.direction == "row" { across } else { down }, 1)
+            let (aside, _) = spaced(
+                self.leans(k, s.items),
+                if s.direction == "row" { down } else { across },
+                1,
+            )
+            if left == None && right == None {
+                left = Some(
+                    self.boxes[i].area.x + x - held.x
+                        + (if s.direction == "row" { along } else { aside }),
+                )
+            }
+            if above == None && below == None {
+                above = Some(
+                    self.boxes[i].area.y + y - up - held.y
+                        + (if s.direction == "row" { aside } else { along }),
+                )
+            }
+        } else if above == None && below == None {
+            above = Some(self.boxes[i].area.y + self.boxes[k].area.y - up - held.y)
+        }
+        let beside = room - wide - outside(self.boxes[k].style, 1, 3, held.wide)
+        if both {
+            self.aside(k, held.x + (left ?? 0.0), beside, held.wide, "start")
         } else {
-            0.0
-        })
-        self.boxes[k].area.y = held.y + above + (if at[0] > -1e8 {
-            at[0]
-        } else if at[2] > -1e8 {
-            held.high - at[2] - self.boxes[k].area.high - above
-                - margin(self.boxes[k].style, 2, held.wide)
-        } else {
-            0.0
-        })
+            self.boxes[k].area.x = held.x + margin(self.boxes[k].style, 3, held.wide)
+                + (left ?? beside)
+        }
+        let beneath = held.high - (above ?? 0.0) - (below ?? 0.0) - high
+            - outside(self.boxes[k].style, 0, 2, held.wide)
+        let mut down = above ?? beneath
+        if above != None && below != None && self.boxes[k].style.margin[0] == None {
+            down += if self.boxes[k].style.margin[2] == None { beneath / 2.0 } else { beneath }
+        }
+        self.boxes[k].area.y = held.y + margin(self.boxes[k].style, 0, held.wide) + down
     }
 
     /// The topmost box at a place, or -1.
@@ -1972,6 +2016,38 @@ fn cases() -> String {
 .c { display: flex; flex-direction: column } .r { display: flex; height: 100px } .a { margin: 5px auto } .b { margin: auto 0 }
 <div class=c><div class=a>a</div></div><div class=r><div class=b>b</div></div>
 0 0 400 30, 195 5 10 20, 0 30 400 100, 0 70 10 20
+
+.o { position: absolute; inset: 0; margin: auto; width: 200px; height: 100px }
+<div class=o>a</div>
+100 250 200 100
+
+.o { position: absolute; left: 10px; right: 10px; bottom: 10px; max-width: 200px; margin: 0 auto }
+<div class=o>a</div>
+100 570 200 20
+
+.o { position: absolute; inset: 10px; margin: auto; max-height: 100px; width: 50% }
+<div class=o>a</div>
+100 250 200 100
+
+.o { position: relative; width: 200px; height: 100px } .a { position: absolute; left: 150px }
+<div class=o><div class=a>some words here</div></div>
+0 0 200 100, 150 0 50 60
+
+.o { position: relative; padding: 10px } .a { position: absolute } .b { height: 20px; margin-bottom: 5px }
+<div class=o><div class=b></div><div class=a>abc</div><div class=b></div></div>
+0 0 400 70, 10 10 380 20, 10 35 30 20, 10 35 380 20
+
+.o { display: flex; width: 100px; height: 100px; justify-content: center; align-items: flex-end } .a { position: absolute }
+<div class=o><div class=a>abc</div><div>b</div></div>
+0 0 100 100, 35 80 30 20, 45 80 10 20
+
+.o { height: 100px; width: 100px } .p { width: 50px } .a { position: relative; left: 50%; top: 10%; height: 10px }
+<div class=o><div class=a></div></div><div class=p><div class=a></div></div>
+0 0 100 100, 50 10 100 10, 0 100 50 10, 25 100 50 10
+
+.o { position: relative } .a { position: absolute; left: 30px; top: 100% }
+<div class=o>one <div class=a>tip</div>line</div>
+0 0 400 20, 30 20 30 20
 """
 }
 
