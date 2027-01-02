@@ -232,6 +232,9 @@ const SILENCE: Duration = Duration::from_millis(500);
 /// How long an operation waits where the system can say no time: out of
 /// descriptors, or a Unix socket's queue is full.
 const PAUSE: Duration = Duration::from_millis(10);
+/// How many pieces of 4 KiB a closed connection reads before the others get their
+/// turn: a client that sends faster than that ends no such loop.
+const GULPS: usize = 16;
 /// The most bytes one send takes. Windows takes all it is given while there is any
 /// room, and a write then shows nothing of how the other side reads.
 const PIECE: usize = if cfg!(windows) { 1 << 16 } else { usize::MAX };
@@ -716,23 +719,25 @@ impl Sockets {
                 let mut b = [0; 4096];
                 let now = Instant::now();
                 let mut came = !began;
-                loop {
+                if now >= end {
+                    return Step::done(ok());
+                }
+                for _ in 0..GULPS {
                     match (&socket).read(&mut b) {
-                        Ok(1..) if now < end => came = true,
-                        Err(e) if waits(&e) && came && now < end => {
-                            return Step::Waits(Wait {
-                                on: Some((fd(&socket), For::Input)),
-                                until: Some(end.min(now + SILENCE)),
-                                act: Act::Linger {
-                                    socket,
-                                    end,
-                                    began: true,
-                                },
-                            })
-                        }
+                        Ok(1..) => came = true,
+                        Err(e) if waits(&e) && came => break,
                         _ => return Step::done(ok()),
                     }
                 }
+                Step::Waits(Wait {
+                    on: Some((fd(&socket), For::Input)),
+                    until: Some(end.min(now + SILENCE)),
+                    act: Act::Linger {
+                        socket,
+                        end,
+                        began: true,
+                    },
+                })
             }
             Act::Answer(r) => Step::done(r),
         }

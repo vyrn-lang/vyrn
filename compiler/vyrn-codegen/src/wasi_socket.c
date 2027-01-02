@@ -23,6 +23,9 @@ struct sockaddr_un {
 #define LINGER 2000
 #define SILENCE 500
 #define PAUSE 10
+/* How many pieces of 4 KiB a closed connection reads before the others get their
+   turn: a client that sends faster than that ends no such loop. */
+#define GULPS 16
 /* The most bytes one send takes. Windows takes all it is given while there is any
    room, and a write then shows nothing of how the other side reads. */
 #ifdef _WIN32
@@ -605,8 +608,9 @@ static int linger(struct op* q) {
     uint64_t now = vyrn_ms();
     int came = !q->began, n = 1;
     if (came) q->deadline = now + LINGER;
-    while (now < q->deadline && (n = (int)recv(s, b, sizeof b, 0)) > 0) came = 1;
-    if (now >= q->deadline || !n || !came || !vyrn_sock_waits()) return ok(q);
+    if (now >= q->deadline) return ok(q);
+    for (int k = 0; k < GULPS && (n = (int)recv(s, b, sizeof b, 0)) > 0; k++) came = 1;
+    if (!n || !came || (n < 0 && !vyrn_sock_waits())) return ok(q);
     q->until = now + SILENCE < q->deadline ? now + SILENCE : q->deadline;
     return wait_for(q, s, POLLIN);
 }

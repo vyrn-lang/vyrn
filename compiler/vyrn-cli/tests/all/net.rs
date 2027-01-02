@@ -199,3 +199,45 @@ fn main() -> Int64 {
         "refused\nrefused\nrefused\nrefused\nlistens\n",
     );
 }
+
+/// A connection that the program closed is read on for a while, and a peer that sends into it
+/// without end holds up no timer.
+#[test]
+fn a_flood_into_a_closed_connection_stops_no_timer() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a port");
+    let port = l.local_addr().expect("the bound port").port();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            std::thread::spawn(move || while s.write_all(&[b'x'; 1 << 20]).is_ok() {});
+        }
+    });
+    let src = r#"import { print } from "std/io"
+import { Connection, NetError } from "std/sockets"
+import { sleep } from "std/task"
+import { monotonic } from "std/time"
+import { Duration } from "std/time/duration"
+fn closed() -> Result<Bool, NetError> {
+    for _ in 0..8 {
+        await Connection.open("127.0.0.1", PORT)?
+    }
+    return Ok(true)
+}
+fn main() -> Int64 {
+    print("\{await closed() ?? false}")
+    let mut longest = Duration.millis(0)
+    for _ in 0..300 {
+        let from = monotonic()
+        await sleep(Duration.millis(1))
+        let took = monotonic() - from
+        longest = if took > longest { took } else { longest }
+    }
+    print(if longest < Duration.millis(100) { "in time" } else { "late by \{longest}" })
+    return 0
+}
+"#;
+    both_say(
+        "net-flood",
+        &src.replace("PORT", &port.to_string()),
+        "true\nin time\n",
+    );
+}
