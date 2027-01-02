@@ -1905,6 +1905,14 @@ pub(crate) fn member_args<'t>(
             &mut solved,
         );
     }
+    // A parameter no argument fixes, an order's or one the body alone names,
+    // is the call's to write. The member's own parameters are its last, and
+    // the checker's solution ends with them.
+    let declared = (target.type_params.iter()).filter(|p| !p.name.contains('.'));
+    let given = checked.iter().filter(|(p, _)| !p.contains('.'));
+    for (p, (_, b)) in declared.rev().zip(given.rev()) {
+        solved.entry(p.name.clone()).or_insert_with(|| b.clone());
+    }
     solved
 }
 

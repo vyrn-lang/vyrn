@@ -106,6 +106,31 @@ data, stated by a protocol. A refusal names the reason, the line and the call
 chain: "`weigh` allocates at line 12 via `Array.push`". A device picked at run
 time holds a function to the rules of every device it may be.
 
+## Turns that share memory
+
+A `parallel` loop inside another is a group of lanes, and a fixed array the outer turn makes is
+their memory. There is no word for a group, its memory or a barrier: an inner loop ends before the
+next statement starts, so the translator knows where the lanes must wait. One program means the
+same on CPU threads, where the inner loops run in order.
+
+`std/gpu/spirv` gives each outer turn one workgroup of 64 lanes, which take the numbers of an inner
+loop 64 at a time. A GPU promises 16,384 bytes of such memory. A kernel that shares more gives each
+outer turn one lane, which runs its inner loops in order. A kernel of groups holds both forms, and
+`std/c/gpu.c` takes the second from 2,048 outer turns on, because they fill a GPU by themselves.
+Best of 7 on a Tesla T4, in ms, for 16,777,216 numbers counted into a table of 256 per group:
+
+| Groups | 64 lanes each | One lane each |
+|---|---|---|
+| 16 | 11.2 | 154 |
+| 256 | 1.9 | 11.7 |
+| 1,024 | 2.4 | 3.6 |
+| 4,096 | 4.0 | 1.9 |
+| 16,384 | 26.0 | 3.1 |
+
+So does `std/gpu/wgsl` always: WGSL
+refuses a barrier inside a branch or a loop if it cannot prove that all lanes reach it, and the
+failed checks of a kernel are such branches.
+
 ## Results
 
 A type gives one result on every device. `Int64` and narrower integers do so on
@@ -143,7 +168,7 @@ reading has the effect `lane`, which only what a device runs may have. `get` cop
 element, after the kernels the device was given before.
 
 `dev.send(xs)` puts an array of the program's there, for more than one kernel to
-read. A `DeviceArray` never changes, so where it is shows in the time alone, and
+read. Only a `parallel` loop changes a `DeviceArray`, and every device then lets go of what it was. So where it is shows in the time alone, and
 on `Cpu.threads()` it is an array. `vyrn why --cost` names each array a run
 copies.
 
@@ -321,6 +346,20 @@ kernels whose time is in the table.
 `robustBufferAccess` is on: a module that reads past an array gets a value of the
 program or 0. Over 63 rows the median time with it was 0.99 of the time without it.
 
+`scan`, `filter` and `sort` (`std/gpu/rearrange`) on the same T4 on 2027-01-01, over
+`Int32` elements that are on the device already, the best of 6 in milliseconds. `filter` keeps
+half of them. The CPU is one thread of that machine, with the same member of `Cpu`:
+
+| | T4, 1,000,000 | CPU | T4, 10,000,000 | CPU |
+|---|---|---|---|---|
+| `scan` | 1.2 | 4.6 | 15.4 | 46.8 |
+| `filter` | 1.1 | 1.7 | 7.4 | 20.0 |
+| `sort` | 8.3 | 84.1 | 62.0 | 1,029.0 |
+
+A `Cpu` also keeps the runs of `scan`; a plain loop over 10,000,000 elements takes 24 ms. So one
+`scan` or `filter` alone is not worth sending an array for. The first call on a device takes up
+to 110 ms, in which the driver compiles the kernels.
+
 ## What the language has, and lacks
 
 Tried on 2026-12-25 with a `Kernels` protocol whose `fill` is generic and takes
@@ -344,9 +383,15 @@ a lambda:
 
 ## Open
 
-- A union, an `Option` or an array of fixed size as an element or a result. A kernel holds
-  integers, `Bool`, `Float32`, records of them and `read` arrays of either, and `vyrn check`
-  refuses any other function by its calls and line.
+- A union in a kernel whose payload has a box of its own, such as an `Option` of a record that
+  is not two `Int64`. A kernel holds integers, `Bool`, `Float32`, records, unions and fixed
+  arrays of them and `read` arrays of these, and `vyrn check` refuses any other function by its
+  calls and line. In memory a union is the number of its case and then its
+  words, as on the CPU. In a kernel it is that number and the payloads of each case, so a
+  `match` reads its own and converts nothing. A fixed array of records is one array for each
+  number in the record, and one of fixed arrays is flat. An index the program computes into a
+  fixed array that stands in an element of a device's array compares itself with each place, so
+  copy such an array first if it is long.
 
 ## Not built
 

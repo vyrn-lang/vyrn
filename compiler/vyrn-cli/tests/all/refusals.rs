@@ -4020,6 +4020,17 @@ fn a_type_parameter_calls_its_bounds_members() {
     assert_eq!((out.status.code(), err.as_ref()), (Some(14), ""));
 }
 
+/// A call of a protocol's member writes the type parameters that its arguments do
+/// not fix, an order among them, and each instance runs the impl member under them.
+#[test]
+fn a_member_writes_its_type_arguments() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_member_writes_its_type_arguments.vyrn");
+    let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!((out.status.code(), err.as_ref()), (Some(71), ""));
+}
+
 /// A static member of a generic impl has no argument to solve the impl's
 /// parameters from: the type it is called on does, a constant only the body
 /// reads included.

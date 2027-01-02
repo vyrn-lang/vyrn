@@ -164,6 +164,7 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         "halfsubnormals.vyrn",
         "both.vyrn",
         "matrices.vyrn",
+        "groups.vyrn",
     ] {
         for words in modules(
             &dir,
@@ -250,6 +251,12 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ),
         ("maps.vyrn", 17, 0, "error: division by zero"),
         ("checks.vyrn", 3, 0, "error: "),
+        ("stays.vyrn", 34, 0, "error: division by zero"),
+        ("given.vyrn", 5, 0, ""),
+        ("boards.vyrn", 9, 0, ""),
+        ("cases.vyrn", 0, 10, ""),
+        ("groups.vyrn", 9, 0, "error: array index 60 out of bounds"),
+        ("rearranged.vyrn", 219, 0, "error: division by zero"),
         ("started.vyrn", 8, 0, ""),
         ("waits.vyrn", 12, 0, "error: division by zero"),
         ("joined.vyrn", 5, 0, ""),

@@ -11,6 +11,11 @@
 
 /* The entry point of a kernel's module. */
 #define VYRN_ENTRY "main"
+/* The entry point of a kernel whose every turn is a group of lanes. */
+#define VYRN_ENTRY_TURNS "turns"
+/* From this many turns on, a lane for each fills a GPU, and a group for each is slower: measured on a
+   Tesla T4 (docs/design/devices.md). */
+#define VYRN_MANY_TURNS 2048
 /* Those of the module of a pipeline (`scene.c`): for a corner or a patch, and for a pixel. */
 #define VYRN_ENTRY_CORNER "corner"
 #define VYRN_ENTRY_PIXEL "pixel"
@@ -34,6 +39,10 @@ enum { VYRN_SPAN_READ, VYRN_SPAN_RESULTS, VYRN_SPAN_CHANGED };
 #define VYRN_SPAN_PARTS (1u << 16)
 /* Set where other code of the program may write the array while the kernel runs. */
 #define VYRN_SPAN_LOOSE (1u << 17)
+/* What the host adds to an array a loop changes that a device held: the device alone has it once
+   the loop is done, or the program's memory does and no device. */
+#define VYRN_SPAN_STAYS (1u << 18)
+#define VYRN_SPAN_HERE (1u << 19)
 enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XOR };
 /* The most buffers one kernel binds: what every Vulkan device allows a stage. */
 #define VYRN_MOST_SPANS 16

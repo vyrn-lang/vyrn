@@ -2431,6 +2431,10 @@ const SPAN_CHANGED: i32 = 2;
 const SPAN_PARTS: i32 = 1 << 16;
 /// The bit of the role of an array that other code may write while the kernel runs.
 const SPAN_LOOSE: i64 = 17;
+/// What the host adds to the role of an array a loop changes that a device held: the device alone
+/// has it from here on, or the program's memory does.
+const SPAN_STAYS: i64 = 1 << 18;
+const SPAN_HERE: i64 = 1 << 19;
 /// A kernel the program waits for, which may read its arrays where they are (`gpu.h`).
 const HOW_LENT: i64 = 3;
 
@@ -5675,6 +5679,45 @@ impl<'p> Fn_<'_, 'p> {
         Ok(ty)
     }
 
+    /// `filled(x)`: an inline array with a copy of `x` as each element, in a slot of the call's own.
+    /// Each copy of bytes doubles what is there.
+    fn filled(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        x: &Val,
+        ret: Option<&Type>,
+        line: usize,
+    ) -> Result<Type, String> {
+        let Some(ty) = ret.map(|t| self.cx.resolve(t)) else {
+            return internal("a filled array the checker did not type", line);
+        };
+        let Some((Intrinsic::ArrayN, inner, n)) = ty.as_inline() else {
+            return internal("a `filled` that is no fixed array", line);
+        };
+        let l = self.cx.layout(&ty, line)?;
+        let off = b.alloc(l.size, l.align);
+        let (all, mut done) = (self.extent(inner, n, line)?, self.stride(inner, line)?);
+        if n > 0 {
+            self.fixed_elems(m, b, Dest::Slot(off), inner, std::slice::from_ref(x), line)?;
+        }
+        while done < all {
+            let more = done.min(all - done);
+            b.slot(off + done);
+            b.slot(off);
+            b.copy(more);
+            done += more;
+        }
+        if self.dups(&ty) {
+            let at = b.addr_local();
+            b.slot(off);
+            b.ins(&Instruction::LocalSet(at));
+            self.copy_at(m, b, at, &ty, line)?;
+        }
+        b.slot(off);
+        Ok(ty)
+    }
+
     /// `bytes(s)` and `bytes(s, start, end)`: a call to `std/runtime`'s `bytesOf`, which copies.
     /// The one-argument form is the range `0..s.byteLength`. `row` is the three-argument form's
     /// check, which runs here before the copy; `None` when a pass proved it.
@@ -5995,6 +6038,17 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     fn field_of(&self, ty: &Type, field: &str, line: usize) -> Result<(u32, Type), String> {
+        // The case of a union and its words, and an element of a fixed array, as a caller that
+        // copies a value cell by cell names them
+        // (`vyrn_lower::verdict::cells`).
+        if let Some(cell) = vyrn_lower::verdict::cell_of(field) {
+            return Ok((8 * cell as u32, Type::Int));
+        }
+        if let Some(k) = vyrn_lower::verdict::item_of(field) {
+            let (elem, _) = vyrn_lower::verdict::fixed(ty, self.cx.types)
+                .ok_or_else(|| defect(&format!("an element of `{ty}`"), line))?;
+            return Ok((k as u32 * self.stride(&elem, line)?, elem));
+        }
         let fs = self
             .cx
             .fields(ty)
@@ -14283,7 +14337,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     body: inner, lanes, ..
                 } => {
                     let out = match lanes {
-                        Some(l) => self.turns_out(m, b, *l, body.names[l.turn.index()].line)?,
+                        Some(l) => {
+                            let line = body.names[l.turn.index()].line;
+                            self.take_turns_home(m, b, *l, inner, line)?;
+                            self.turns_out(m, b, *l, line)?
+                        }
                         None => false,
                     };
                     let over = self.core_w.over.len();
@@ -15335,28 +15393,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 ty
             }
             Away::Home => {
-                let n = b.local(ValType::I64);
-                arr_capacity(b, xs);
-                b.ins(&Instruction::I64Const(0))
-                    .ins(&Instruction::I64LtS)
-                    .ins(&Instruction::If(BlockType::Result(ValType::I32)));
-                self.ask(b, &hosts, Asked::Home, None, (from, bytes));
-                b.ins(&Instruction::If(BlockType::Result(ValType::I32)));
-                arr_count(b, xs);
-                b.ins(&Instruction::LocalSet(n))
-                    .ins(&Instruction::LocalGet(xs))
-                    .ins(&Instruction::LocalGet(n))
-                    .ins(&Instruction::I64Store(at(arr_len())))
-                    .ins(&Instruction::LocalGet(xs))
-                    .ins(&Instruction::LocalGet(n))
-                    .ins(&Instruction::I64Store(at(arr_cap())))
-                    .ins(&Instruction::I32Const(1))
-                    .ins(&Instruction::Else)
-                    .ins(&Instruction::I32Const(0))
-                    .ins(&Instruction::End)
-                    .ins(&Instruction::Else)
-                    .ins(&Instruction::I32Const(1))
-                    .ins(&Instruction::End);
+                self.bring_home(b, &hosts, xs, (from, bytes));
                 Type::Bool
             }
             Away::About => {
@@ -15395,6 +15432,70 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             Away::Ask | Away::Element => unreachable!(),
         })
+    }
+
+    /// Copies the array at the local `xs` back if the device alone has it, where `pair` holds the
+    /// bytes the host names it by, and pushes whether its elements are here.
+    fn bring_home(&mut self, b: &mut Frame, hosts: &[u32], xs: u32, pair: (u32, u32)) {
+        arr_capacity(b, xs);
+        b.ins(&Instruction::I64Const(0))
+            .ins(&Instruction::I64LtS)
+            .ins(&Instruction::If(BlockType::Result(ValType::I32)));
+        self.ask(b, hosts, Asked::Home, None, pair);
+        b.ins(&Instruction::If(BlockType::Result(ValType::I32)));
+        let n = b.local(ValType::I64);
+        arr_count(b, xs);
+        b.ins(&Instruction::LocalSet(n));
+        for off in [arr_len(), arr_cap()] {
+            b.ins(&Instruction::LocalGet(xs))
+                .ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I64Store(at(off)));
+        }
+        b.ins(&Instruction::I32Const(1))
+            .ins(&Instruction::Else)
+            .ins(&Instruction::I32Const(0))
+            .ins(&Instruction::End)
+            .ins(&Instruction::Else)
+            .ins(&Instruction::I32Const(1))
+            .ins(&Instruction::End);
+    }
+
+    /// Readies the array of `elem` at the local `xs` for turns that write it here: it comes back
+    /// if the device alone has it, and no device holds what it was. One that is lost stays away,
+    /// and the turns stop at their first index of it.
+    fn take_home(
+        &mut self,
+        b: &mut Frame,
+        xs: u32,
+        elem: &Type,
+        written: bool,
+        line: usize,
+    ) -> Result<(), String> {
+        let hosts = self.device_hosts()?;
+        if hosts.is_empty() {
+            return Ok(());
+        }
+        let size = self.stride(elem, line)?;
+        let (from, bytes) = (b.local(ValType::I64), b.local(ValType::I64));
+        arr_data(b, xs);
+        b.i64_of_addr().ins(&Instruction::LocalSet(from));
+        arr_count(b, xs);
+        b.ins(&Instruction::I64Const(size.into()))
+            .ins(&Instruction::I64Mul)
+            .ins(&Instruction::LocalSet(bytes));
+        self.bring_home(b, &hosts, xs, (from, bytes));
+        if !written {
+            b.ins(&Instruction::Drop);
+            return Ok(());
+        }
+        b.ins(&Instruction::If(BlockType::Empty))
+            .ins(&Instruction::LocalGet(from))
+            .ins(&Instruction::I64Const(1))
+            .ins(&Instruction::I64Add)
+            .ins(&Instruction::LocalSet(bytes));
+        self.ask(b, &hosts, Asked::Drop, None, (from, bytes));
+        b.ins(&Instruction::Drop).ins(&Instruction::End);
+        Ok(())
     }
 
     /// Pushes whether the array at the local `xs`, whose elements are `elem`, may be module state
@@ -15690,7 +15791,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let mut captures = Vec::new();
         for (v, _) in args.get(4..).unwrap_or_default() {
             let ty = cx.sub(&self.core_ty(v, &Type::Int)).into_owned();
-            for (path, leaf) in vyrn_lower::verdict::leaves(&ty, cx.types) {
+            for (path, leaf) in vyrn_lower::verdict::captured(&ty, cx.types) {
                 captures.push((v, path, leaf));
             }
         }
@@ -15746,7 +15847,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// What the role of a span says of elements of `elem`: [`SPAN_PARTS`] or nothing.
     fn span_parts(&self, elem: &Type) -> i32 {
-        match vyrn_lower::verdict::leaves(elem, self.cx.types).len() {
+        match vyrn_lower::verdict::cells(elem, self.cx.types).len() {
             0 | 1 => 0,
             _ => SPAN_PARTS,
         }
@@ -15792,6 +15893,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&Instruction::I64Store(at(0)));
         };
         let mut bound = 1 + u32::from(results.is_some());
+        let mut changed = Vec::new();
         for (i, t) in types.iter().enumerate() {
             let slot = slots + 8 * i as u32;
             // The kernel takes every sequence ([`crate::fncode`]), and each keeps its elements
@@ -15820,6 +15922,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     0 => 0,
                     is => is | self.span_parts(&w.elem),
                 };
+                if is != 0 && self.cx.resolve(t).array_of().is_some() {
+                    changed.push((w.data, span + 16));
+                }
                 let loose = b.local(ValType::I32);
                 match self.cx.resolve(t).array_of() {
                     Some(of) => self.is_state(m, b, w.data, &of.clone(), line)?,
@@ -15884,9 +15989,38 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::LocalGet(l)).i64_of_addr();
             });
         }
-        b.slot(work)
-            .ins(&Instruction::Call(host))
-            .slot(lane + 16)
+        b.slot(work).ins(&Instruction::Call(host));
+        for (xs, role) in changed {
+            let n = b.local(ValType::I64);
+            let is = |b: &mut Frame, bits: i64| {
+                b.slot(role)
+                    .ins(&Instruction::I64Load(at(0)))
+                    .ins(&Instruction::I64Const(bits))
+                    .ins(&Instruction::I64And)
+                    .ins(&Instruction::I64Eqz);
+            };
+            is(b, SPAN_STAYS | SPAN_HERE);
+            b.ins(&Instruction::I32Eqz)
+                .ins(&Instruction::If(BlockType::Empty));
+            arr_count(b, xs);
+            b.ins(&Instruction::LocalSet(n))
+                .ins(&Instruction::LocalGet(xs))
+                .ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I64Const(0));
+            is(b, SPAN_STAYS);
+            b.ins(&Instruction::Select)
+                .ins(&Instruction::I64Store(at(arr_len())))
+                .ins(&Instruction::LocalGet(xs))
+                .ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I64Const(0))
+                .ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I64Sub);
+            is(b, SPAN_STAYS);
+            b.ins(&Instruction::Select)
+                .ins(&Instruction::I64Store(at(arr_cap())))
+                .ins(&Instruction::End);
+        }
+        b.slot(lane + 16)
             .ins(&Instruction::I32Load(word_at(0)))
             .ins(&Instruction::I32GtU);
         Ok(())
@@ -16097,6 +16231,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     ("concat", [(x, _), (y, _)]) => self.concat(m, b, x, y, line),
                     ("bounded", [(v, _)]) => self.bounded(m, b, v, ret, hint, line),
                     ("heaped", [(v, _), (more, _)]) => self.heaped(m, b, v, more, line),
+                    ("filled", [(v, _)]) => self.filled(m, b, v, ret, line),
                     ("stringOf", _) => self.string_of(m, b, range, args, line),
                     ("fromArray", [(v, _)]) => {
                         let aty = self.core_ty(v, &Type::Int);

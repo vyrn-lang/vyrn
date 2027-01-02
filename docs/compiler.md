@@ -1086,7 +1086,9 @@ calls, with structured rows of about 25 steps. Generics, lambdas and captured
 functions are resolved (`core::Target`), so a function that takes one is written
 once per target. A record is each scalar and array it holds, in memory order
 (`verdict::leaves`), so a function answers one value per number of its result, and an array of
-records has a `Layout` that says where each number stands (`layout::in_layout_order`). Each check no pass proved is an `If` around a `Fail`. The
+records has a `Layout` that says where each number stands (`layout::in_layout_order`). Each check no pass proved is an `If` around a `Fail`. A
+`parallel` loop inside another is a function of its own that a `Turns` row calls once per number,
+and a fixed array its turns change is one of the outer function's `shared` arrays. The
 compiler's core stays private: a change to it moves `fncode.rs`, not a library.
 
 `with` is an exported `gen fn(CheckedCode) -> Translation`. The build runs it as it runs
@@ -1255,7 +1257,12 @@ elements are then on the device alone. The array's header says so: a length of 0
 and a capacity of the count below zero. So `a[i]` fails its bound and nothing
 else asks where an array is; `at` then asks the host to fill the block,
 and the header is an ordinary one from there on. The buffer stays, so the next
-kernel still copies nothing. With `how` 2 and 3 the array is away too, and the host
+kernel still copies nothing. A loop on one device that changes an array the device holds
+runs on a copy of the buffer, which takes the buffer's place once no lane failed (`stay`). The
+host says so in the binding's role (`VYRN_SPAN_STAYS`), and the emitter then writes the away header. For
+a loop on several devices the host first fills the block, and no device holds the array
+afterwards (`VYRN_SPAN_HERE`). A loop on the CPU asks for each array its turns index through
+`Away::Home` before them (`take_turns_home`), and makes the devices let go of those they write. With `how` 2 and 3 the array is away too, and the host
 waits for the kernel when it is asked for the elements. A release asks the host to forget it, and a memory with no
 number asks nothing. `get` asks for one element (`VYRN_ASKED_NEXT` with the count of them), which
 the host writes into its place in the block, and `arrayElement` reads it there although the

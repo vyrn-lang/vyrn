@@ -8752,7 +8752,16 @@ impl<'a> Checker<'a> {
                         let call = (args, true);
                         self.call_declared(row, call, written, line, scope, expected, fn_ret)
                     }
-                    None => self.method_call(name, Some(p), args, scope, expected, fn_ret, line),
+                    None => self.method_call(
+                        name,
+                        Some(p),
+                        written,
+                        args,
+                        scope,
+                        expected,
+                        fn_ret,
+                        line,
+                    ),
                 };
             };
             self.owned_method(callee, &key, name, line)?;
@@ -8911,7 +8920,7 @@ impl<'a> Checker<'a> {
             let own = crate::prelude::gives(&crate::types::resolved(&recv, self), name)
                 && self.protocol_methods.get(name).nth(1).is_none();
             if !own && self.calls_method(name, dot, Some(&recv)) {
-                return self.method_call(name, None, args, scope, expected, fn_ret, line);
+                return self.method_call(name, None, written, args, scope, expected, fn_ret, line);
             }
         }
         self.call_declared(name, (args, dot), written, line, scope, expected, fn_ret)
@@ -9216,6 +9225,7 @@ impl<'a> Checker<'a> {
         &self,
         name: &str,
         via: Option<&str>,
+        given_types: &[Arg],
         args: &[Expr],
         scope: &Scope,
         expected: Option<&Type>,
@@ -9420,8 +9430,8 @@ impl<'a> Checker<'a> {
                         caps: Some(&caps),
                         bounds: Some(&bounds),
                         recv: Some(&recv),
-                        written: &[],
-                        dot: false,
+                        written: given_types,
+                        dot: true,
                     },
                     args,
                     scope,
@@ -9436,7 +9446,15 @@ impl<'a> Checker<'a> {
         if proto == Role::Show.name()
             && crate::types::renders_written(self.impls, &recv, &self.base(&recv))
         {
-            return self.check_signature_call(&sig, &recv, args, scope, (expected, fn_ret), line);
+            return self.check_signature_call(
+                &sig,
+                &recv,
+                given_types,
+                args,
+                scope,
+                (expected, fn_ret),
+                line,
+            );
         }
         match crate::types::type_key(&recv) {
             Some(key) if self.implements(&proto, &key) => {
@@ -9498,8 +9516,8 @@ impl<'a> Checker<'a> {
                         caps: mcaps.as_ref(),
                         bounds: self.all_bounds.get(mangled.as_str()).copied(),
                         recv: Some(&recv),
-                        written: &[],
-                        dot: false,
+                        written: given_types,
+                        dot: true,
                     },
                     args,
                     scope,
@@ -9516,6 +9534,10 @@ impl<'a> Checker<'a> {
             // as its declaration in std/types/builtins types it; the core lowers
             // the call as the member's operator or form.
             _ if crate::prelude::built_in(&proto, &self.base(&recv)) => {
+                if !given_types.is_empty() {
+                    let shown = crate::prelude::method_surface(name);
+                    return Err(cerr!(line, NoTypeParams, shown));
+                }
                 let base = self.base(&recv);
                 let key = crate::types::built_in_key(&base);
                 let f = key.and_then(|k| crate::prelude::built_in_member_of(&proto, k, name));
@@ -9524,9 +9546,15 @@ impl<'a> Checker<'a> {
             }
             // An implied impl's member is typed by the protocol's
             // declaration: its body is written once this check has asked.
-            _ if self.has_impl(&proto, &recv) => {
-                self.check_signature_call(&sig, &recv, args, scope, (expected, fn_ret), line)
-            }
+            _ if self.has_impl(&proto, &recv) => self.check_signature_call(
+                &sig,
+                &recv,
+                given_types,
+                args,
+                scope,
+                (expected, fn_ret),
+                line,
+            ),
             // `any::declare` refused the type, so its members have no impl.
             _ if crate::any::of(&recv) == Some(&*proto) => Ok(Type::Err),
             _ => Err(cerr!(line, NotImplemented, recv, proto, name)),
@@ -9539,6 +9567,7 @@ impl<'a> Checker<'a> {
         &self,
         sig: &crate::ast::MethodSig,
         recv: &Type,
+        given_types: &[Arg],
         args: &[Expr],
         scope: &Scope,
         (expected, fn_ret): (Option<&Type>, Option<&Type>),
@@ -9557,8 +9586,8 @@ impl<'a> Checker<'a> {
                 caps: Some(&sig.caps()),
                 bounds: Some(&sig.type_bounds.map_types(selfed)),
                 recv: Some(recv),
-                written: &[],
-                dot: false,
+                written: given_types,
+                dot: true,
             },
             args,
             scope,
@@ -9621,12 +9650,6 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
-        // A protocol's member and a built-in one take every type from their
-        // arguments, so one written would look honoured.
-        if dot && !written.is_empty() && crate::ast::owner_of(name).is_none() {
-            let shown = crate::prelude::method_surface(name);
-            return Err(cerr!(line, NoTypeParams, shown));
-        }
         // A dot call reaches a type's own function or a protocol member,
         // never a plain function ([`Checker::owned_callee`]).
         let plain = |d: DeclId| !self.functions[d.index()].is_intrinsic;
@@ -10193,10 +10216,15 @@ impl<'a> Checker<'a> {
         let recv = (dot && self.sig(name).is_some() && self.protocol_methods.contains(name))
             .then(|| self.expr(args.first()?, scope, None, fn_ret).ok())
             .flatten();
-        // A member takes no type argument, so `schemaOf<T>()` is the built-in.
+        // Of a built-in function and a member, type arguments name the function: `schemaOf<T>()`.
         let built_in = !written.is_empty() && crate::prelude::plain_row(name, self.intrinsics);
         if !built_in && self.calls_method(name, dot, recv.as_ref()) {
-            return self.method_call(name, None, args, scope, expected, fn_ret, line);
+            return self.method_call(name, None, written, args, scope, expected, fn_ret, line);
+        }
+        // A built-in member takes every type from its arguments.
+        if dot && !written.is_empty() && crate::ast::owner_of(name).is_none() {
+            let shown = crate::prelude::method_surface(name);
+            return Err(cerr!(line, NoTypeParams, shown));
         }
 
         // `x.f(..)` naming a projection on `x`'s type is an access, typed as

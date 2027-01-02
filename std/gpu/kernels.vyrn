@@ -4,6 +4,7 @@ import { panic } from "std/assert"
 import { askElement, askHost, stepped } from "std/gpu/device-table"
 import { parallelMap, parallelRuns, workers } from "std/parallel"
 import { runOf, unrun } from "std/parallel/turns"
+import { Elem, Order, sort } from "std/sorting"
 
 /// A device that computes arrays by one function of an index or an element. Each
 /// device gives the same results.
@@ -31,6 +32,18 @@ export protocol Kernels {
 
     /// `reduce` of an array on the device, which stays there.
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
+
+    /// The running folds of `xs` by `f`: element `i` of the answer is `xs[0]` to `xs[i]`
+    /// folded. Where `f` rounds, each device still gives one answer: a run of 64 elements
+    /// folds from its first, and the answers of the runs before it are scanned the same way.
+    fn scan<T>(self, xs: DeviceArray<T>, f: fn(T, T) -> T effects trap) -> DeviceArray<T>
+
+    /// The elements of `xs` that `f` holds for, in order.
+    fn filter<T>(self, xs: DeviceArray<T>, f: fn(T) -> Bool effects trap) -> DeviceArray<T>
+
+    /// The elements of `xs` in the order `O` of `std/sorting`, such as `Asc<Person, age>`.
+    /// Two that tie stay in the order they had.
+    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>>
 
     /// The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`, or
     /// `await parallel i in dev.lanes(n)` if `dev` may be a GPU. A turn writes only
@@ -117,8 +130,9 @@ intrinsic fn arrayCount<T>(xs: Array<T>) -> Int64
 intrinsic fn arrayForget<T>(xs: Array<T>)
 
 /// An array a device holds. A kernel of that device reads `a[i]` with no copy. Elsewhere
-/// `await a.get(i)` brings one element back and `await a.toArray()` all of them. It never
-/// changes, so where its elements are shows in the time alone.
+/// `await a.get(i)` brings one element back and `await a.toArray()` all of them. The
+/// turns of a `parallel` loop may write their own elements of it, and on its device these
+/// stay there too. Where its elements are shows in the time alone.
 export type DeviceArray<T> = { xs: Array<T> }
 
 // The words of a table about an array, and what they ask for (`gpu.h`).
@@ -180,6 +194,16 @@ fn lost() {
 impl<T> Index for DeviceArray<T> {
     fn at(read self, i: Int64) -> read T {
         // An array on the device alone has no length here.
+        if i >= self.xs.length && !arrayHeld(self.xs) {
+            lost()
+        }
+        return self.xs[i]
+    }
+}
+
+/// A turn of a `parallel` loop writes its own elements where they are, on the device too.
+impl<T> IndexStore for DeviceArray<T> {
+    fn atSet(modify self, i: Int64) -> modify T {
         if i >= self.xs.length && !arrayHeld(self.xs) {
             lost()
         }
@@ -449,6 +473,19 @@ impl<D: Shares> Kernels for DeviceGroup<D> {
         return await reduceThere(self, xs, zero, f)
     }
 
+    // One of them does it: each step reads what the others made of the last one.
+    fn scan<T>(self, xs: DeviceArray<T>, f: fn(T, T) -> T) -> DeviceArray<T> {
+        return await self.each[0].scan(xs, f)
+    }
+
+    fn filter<T>(self, xs: DeviceArray<T>, f: fn(T) -> Bool) -> DeviceArray<T> {
+        return await self.each[0].filter(xs, f)
+    }
+
+    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>> {
+        return await self.each[0].sort<O>(xs)
+    }
+
     fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
         return await self.fill(xs.length, i -> f(xs[i]))
     }
@@ -539,6 +576,28 @@ impl Tensors for Cpu {
     }
 }
 
+/// The running folds of `xs` by `f`, by runs of 64 elements as `scan` of `std/gpu/rearrange`.
+fn scanned<T>(xs: Array<T>, f: fn(T, T) -> T effects alloc + trap + unbounded) -> Array<T> {
+    // Each run folded from its first element on, and then the last of each.
+    let mut out: Array<T> = []
+    out.reserve(xs.length)
+    let mut ends: Array<T> = []
+    for i in 0..xs.length {
+        out.push(if i % 64 == 0 { xs[i].copy() } else { f(out[i - 1], xs[i]) })
+        if i % 64 == 63 || i == xs.length - 1 {
+            ends.push(out[i].copy())
+        }
+    }
+    if ends.length < 2 {
+        return out
+    }
+    let prior = scanned(ends, f)
+    for i in 64..out.length {
+        out[i] = f(prior[i / 64 - 1], out[i])
+    }
+    return out
+}
+
 // A thread takes a run of indexes at a time, four for each thread, so one that
 // ends early takes another. Only the elements a job reads are copied to it, so
 // `map` and `reduce` are no `fill` that captures `xs`.
@@ -616,5 +675,41 @@ impl Kernels for Cpu {
             lost()
         }
         return self.reduce(xs.xs, zero, f)
+    }
+
+    // One thread does these: a step for each element costs less than handing it to another.
+    fn scan<T>(
+        self,
+        xs: DeviceArray<T>,
+        f: fn(T, T) -> T effects alloc + trap + unbounded
+    ) -> DeviceArray<T> {
+        if !arrayHome(xs.xs) {
+            lost()
+        }
+        return deviceArray(scanned(xs.xs, f))
+    }
+
+    fn filter<T>(
+        self,
+        xs: DeviceArray<T>,
+        f: fn(T) -> Bool effects alloc + trap + unbounded
+    ) -> DeviceArray<T> {
+        if !arrayHome(xs.xs) {
+            lost()
+        }
+        let mut out: Array<T> = []
+        for x in xs.xs {
+            if f(x) {
+                out.push(x.copy())
+            }
+        }
+        return deviceArray(out)
+    }
+
+    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>> {
+        if !arrayHome(xs.xs) {
+            lost()
+        }
+        return deviceArray(sort<O>(xs.xs.copy()))
     }
 }
