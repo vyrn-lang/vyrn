@@ -1,0 +1,32 @@
+// The element a pull wrote has its slot to the end of the turn, so a copy made in the turn
+// lies elsewhere.
+import { assertEq } from "std/assert"
+import { fromArray, merge } from "std/stream"
+
+type Row = { name: String }
+
+fn rows(n: Int64) -> Array<Row> {
+    let mut out: Array<Row> = []
+    for i in 0..n {
+        out.push(Row { name: "p\{i}" })
+    }
+    return out
+}
+
+test "the copy and the element are two values" {
+    let mut out: Array<Row> = []
+    for x in fromArray(rows(2)) {
+        out.push(x.copy())
+        out.push(x)
+    }
+    assertEq(out.map(r -> r.name.copy()), ["p0", "p0", "p1", "p1"])
+    let mut both: Array<String> = []
+    for x in merge(fromArray(rows(1)), fromArray(rows(2))) {
+        both.push(x.name.copy())
+    }
+    assertEq(both, ["p0", "p0", "p1"])
+}
+
+fn main() -> Int64 {
+    return 0
+}
