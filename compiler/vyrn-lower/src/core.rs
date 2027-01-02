@@ -5738,13 +5738,10 @@ impl<'a> Builder<'a> {
                 let loops_alone = !ic.borrow && !ic.bound_by_let;
                 // A projection yields a place in the container, never its own
                 // element. A loop that takes its container owns each
-                // must-use element, which the body disposes of.
+                // element, which a `match` in the body may take apart.
                 let owned = self.owns(&ety)
                     && !projected
-                    && (streaming
-                        || loops_alone
-                            && (self.seed.contains(&ekey)
-                                || *consuming && self.proto.must_use(&ety)));
+                    && (streaming || loops_alone && (self.seed.contains(&ekey) || *consuming));
                 // Where every element left through the variable, the
                 // container's release frees the buffer alone, and nothing
                 // where the elements lie in the value itself (`Array<T, N>`).
