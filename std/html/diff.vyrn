@@ -146,8 +146,8 @@ fn attrsEqual(a: Array<Attr>, b: Array<Attr>) -> Bool {
     return true
 }
 
-/// `None` for anything but a keyed element. `keyed` appends the key, so the
-/// last one counts.
+/// `None` for anything but a keyed element. `keyed` writes the key last, so the search
+/// starts there.
 fn htmlKey(h: Html) -> Option<String> {
     if let El(_, attrs, _) = h {
         let mut i = attrs.length - 1
