@@ -126,12 +126,12 @@ fn a_rule_reports_at_the_line_and_column_of_the_vyx_file() {
         r.stderr
     );
     assert_eq!(r.stdout, "1\n", "the program ran, and said what it checked");
-    // Line 7 is the `<img>`, column 16 its first attribute value. The author
+    // Line 7 holds the `<img>`, at column 5. The author
     // never sees the generated module, so a report must anchor in the `.vyx`.
     assert!(
         r.stderr
-            .contains("widgets/Card.vyx:7:16: warning: a11y/img-alt:"),
-        "anchored in the .vyx, at the attribute:\n{}",
+            .contains("widgets/Card.vyx:7:5: warning: a11y/img-alt:"),
+        "anchored in the .vyx, at the tag:\n{}",
         r.stderr
     );
     assert!(
@@ -179,7 +179,7 @@ fn configuration_turns_a_rule_off_and_moves_another_to_error() {
     let r = run_in(&dir, "run", "app.vyrn");
     assert_ne!(r.code, 0, "the raised rule failed the build:\n{}", r.stderr);
     assert!(
-        r.stderr.contains("widgets/Card.vyx:7:16: a11y/img-alt:"),
+        r.stderr.contains("widgets/Card.vyx:7:5: a11y/img-alt:"),
         "at error severity, with no marker:\n{}",
         r.stderr
     );

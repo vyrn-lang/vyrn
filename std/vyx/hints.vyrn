@@ -32,7 +32,8 @@
 
 import { reportHere, Severity, Warning, Error } from "std/generator/diagnostics"
 import {
-    Finding, earned, findingsText, noPolicy, policyIn, policyOf, reports, unusedWaivers, HintPolicy,
+    Finding, earned, findingsText, noPolicy, policyIn, policyOf, reports, unusedWaivers, waived,
+    HintPolicy,
 } from "std/generator/hint-levels"
 import {
     vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxFolders, vyxIsCall, vyxIsComponent,
@@ -41,7 +42,7 @@ import {
 import { syntax } from "std/generator/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { join } from "std/generator/code"
-import { lineAt } from "std/text"
+import { colAt, lineAt } from "std/text"
 import { panic, assert, assertEq } from "std/assert"
 import { DirEntry, readFile, listDir } from "std/files"
 import { htmlSpec, htmlElement, specFlag, specHas, HtmlSpec } from "std/html/specification"
@@ -193,20 +194,33 @@ gen fn vhModule(checked: Int64) -> Code {
 gen fn vhFindings(p: HintPolicy, spec: HtmlSpec, set: Array<VhTree>, at: Int64) -> Array<Finding> {
     let mut found: Array<Finding> = []
     let src = set[at].src
-    vhNodes(set[at].ast.nodes, spec, bytes(src), false, false, false, false, found)
+    let marked = src.contains("vyrn-ignore")
+    vhNodes(
+        set[at].ast.nodes,
+        spec,
+        VhSrc { text: src.copy(), ba: bytes(src), marked: marked },
+        false,
+        false,
+        false,
+        false,
+        found,
+    )
     let top = VhAt { tree: at, frame: -1, site: -1, loop: false, cond: false }
     let mut open: Array<VhOpen> = []
     let mut frames: Array<VhFrame> = []
     let mut ids: Array<VhId> = []
     vhWalk(set, set[at].top, None, top, open, frames, ids, found)
     // Only a template carrying a marker pays for the waiver audit.
-    if src.contains("vyrn-ignore") {
+    if marked {
         for w in unusedWaivers(p, src, found) {
             found.push(w)
         }
     }
     return found
 }
+
+/// The text of the checked file and its bytes. `marked` says it holds a waiver.
+type VhSrc = { text: String, ba: Array<UInt8>, marked: Bool }
 
 /// One `.vyx` file: the tag that calls it, its path and text, and its template as
 /// nodes that name their first child and next sibling by index, -1 for none. `top`
@@ -229,7 +243,7 @@ type VhValue = { text: String, bound: Bool }
 /// One tag of a template and what HTML says of it. `id` is its id, `gives` what a call of
 /// a component hands over by name, `cond` says
 /// a `v-if`, `v-else-if` or `v-else` guards it and `loop` that a `v-for` repeats it.
-/// `at` is its place in the file and `idAt` its id's. `known` says HTML has rules for
+/// `at` is its place in the file. `known` says HTML has rules for
 /// what it holds.
 /// `name` is the slot a `<slot/>` is and `slot` the one a component's child fills, `""`
 /// for the unnamed one; `text` says it holds text of its own. `is` holds its categories as `@name`, those its attributes settle included.
@@ -243,7 +257,6 @@ type VhNode = {
     cond: Bool,
     loop: Bool,
     at: VhMark,
-    idAt: VhMark,
     is: Array<String>,
     known: Bool,
     holds: Array<String>,
@@ -335,8 +348,8 @@ fn vhPlant(
         if let vx.VyxNodeVyxElem(e) = n {
             let i = out.length
             let at = VhMark {
-                line: vhAnchorLine(ba, e.attrs, lineAt(ba, e.start)),
-                col: vhAnchorCol(ba, e.attrs),
+                line: lineAt(ba, e.start),
+                col: colAt(ba, e.start),
             }
             let el = htmlElement(spec, if opaque { "" } else { e.tag.text })
             out.push(VhNode {
@@ -348,7 +361,6 @@ fn vhPlant(
                 gives: if vyxIsComponent(e.tag.text) { vhGives(e.attrs) } else { [:] },
                 cond: vhHasAny(e.attrs, "v-if", "v-else-if", "v-else"),
                 loop: vhHas(e.attrs, "v-for"),
-                idAt: vhMarkOf(ba, e.attrs, "id", at),
                 at: at,
                 is: vhCategories(vhListOf(el.is), e.attrs),
                 known: opaque == false
@@ -548,7 +560,7 @@ fn vhWalk(
             }
             let id = vhSaid(n.id, at.frame, frames)
             if id != "" {
-                let mark = if at.site < 0 { n.idAt } else { set[root].nodes[site].at }
+                let mark = set[root].nodes[site].at
                 let cure = if n.id.bound {
                     "give each call a value of its own"
                 } else {
@@ -698,7 +710,7 @@ fn vhIdOnce(
 fn vhNodes(
     nodes: Array<vx.VyxNode>,
     spec: HtmlSpec,
-    ba: Array<UInt8>,
+    src: VhSrc,
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
@@ -710,9 +722,9 @@ fn vhNodes(
             // `<slot/>` is where a caller's markup goes, which its own file checks.
             if e.tag.text != "slot" {
                 if let Some(kids) = e.body {
-                    vhElem(e, kids.nodes, spec, ba, inLabel, inForm, inForeign, inCall, out)
+                    vhElem(e, kids.nodes, spec, src, inLabel, inForm, inForeign, inCall, out)
                 } else {
-                    vhElem(e, [], spec, ba, inLabel, inForm, inForeign, inCall, out)
+                    vhElem(e, [], spec, src, inLabel, inForm, inForeign, inCall, out)
                 }
             }
         }
@@ -724,7 +736,7 @@ fn vhElem(
     e: vx.VyxElem,
     kids: Array<vx.VyxNode>,
     spec: HtmlSpec,
-    ba: Array<UInt8>,
+    src: VhSrc,
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
@@ -737,24 +749,27 @@ fn vhElem(
     // A component call renders markup its tag name does not reveal; its own
     // file is checked on its own terms, so only its children are walked.
     if isComp == false {
+        let tagAt = VhMark { line: lineAt(src.ba, e.start), col: colAt(src.ba, e.start) }
+        let before = out.length
         vhElemRules(
             tag,
             attrs,
             kids,
             spec,
-            lineAt(ba, e.start),
-            ba,
+            tagAt,
+            src,
             inLabel,
             inForm,
             inForeign,
             inCall,
             out,
         )
+        vhWaiveTag(src, tagAt, before, out)
     }
     vhNodes(
         kids,
         spec,
-        ba,
+        src,
         inLabel || tag == "label",
         inForm || tag == "form",
         inForeign || tag == "svg" || tag == "math",
@@ -763,15 +778,31 @@ fn vhElem(
     )
 }
 
+/// Moves each finding from `first` on to the tag at `tagAt` if a marker above the tag waives it.
+/// No comment may stand in a tag, so a tag of several lines has no other place for one.
+fn vhWaiveTag(src: VhSrc, tagAt: VhMark, first: Int64, out: modify Array<Finding>) {
+    if src.marked == false {
+        return
+    }
+    let mut i = first
+    while i < out.length {
+        if out[i].line != tagAt.line && waived(src.text, tagAt.line, out[i].code) {
+            out[i].line = tagAt.line
+            out[i].col = tagAt.col
+        }
+        i = i + 1
+    }
+}
+
 /// Every rule for one HTML element. A finding anchors at the attribute that
-/// earned it, or at the element's line.
+/// earned it, or at the element's tag.
 fn vhElemRules(
     tag: String,
     attrs: Array<vx.VyxAttr>,
     kids: Array<vx.VyxNode>,
     spec: HtmlSpec,
-    line: Int64,
-    ba: Array<UInt8>,
+    tagAt: VhMark,
+    src: VhSrc,
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
@@ -780,8 +811,6 @@ fn vhElemRules(
 ) {
     let el = htmlElement(spec, tag)
     let known = spec.elements.has(tag)
-    let aLine = vhAnchorLine(ba, attrs, line)
-    let aCol = vhAnchorCol(ba, attrs)
 
     // html/deprecated and html/element-name. Not inside `<svg>`/`<math>`, whose
     // vocabulary the table does not describe. A tag with `-` is a custom element.
@@ -791,8 +820,8 @@ fn vhElemRules(
             out.push(Finding {
                 code: "html/deprecated",
                 dflt: Error,
-                line: line,
-                col: 0,
+                line: tagAt.line,
+                col: tagAt.col,
                 message: "`<\{tag}>` was removed from HTML; the platform still renders it, but nothing specifies how \u{2014} write current markup",
             })
         } else if known == false {
@@ -801,15 +830,15 @@ fn vhElemRules(
             out.push(Finding {
                 code: "html/element-name",
                 dflt: Warning,
-                line: line,
-                col: 0,
+                line: tagAt.line,
+                col: tagAt.col,
                 message: "`<\{tag}>` is not an HTML element \u{2014} a typo? A custom element needs a `-` in its name; a component call starts with a capital",
             })
         }
     }
 
     for a in attrs {
-        let v = vyxAttrValue(ba, a)
+        let v = vyxAttrValue(src.ba, a)
         // sec/inline-handler. `@click` runs the view's own code and needs no `script-src 'unsafe-inline'`.
         if vyxEvt(a) == false
                 && a.name.text.startsWith("on")
@@ -941,8 +970,8 @@ fn vhElemRules(
         out.push(Finding {
             code: "html/entity-in-text",
             dflt: Warning,
-            line: aLine,
-            col: aCol,
+            line: tagAt.line,
+            col: tagAt.col,
             message: "`\{ent}` is not decoded here \u{2014} text is emitted escaped, so the page shows those bytes literally; write the character itself",
         })
     }
@@ -952,8 +981,8 @@ fn vhElemRules(
         out.push(Finding {
             code: "a11y/img-alt",
             dflt: Warning,
-            line: aLine,
-            col: aCol,
+            line: tagAt.line,
+            col: tagAt.col,
             message: "`<\{tag}>` has no `alt`; describe the image, or write `alt=\"\"` if it is decorative",
         })
     }
@@ -963,8 +992,8 @@ fn vhElemRules(
         out.push(Finding {
             code: "perf/img-size",
             dflt: Warning,
-            line: aLine,
-            col: aCol,
+            line: tagAt.line,
+            col: tagAt.col,
             message: "`<img>` has no `width` and `height`; the box cannot be reserved, so the page shifts when it loads",
         })
     }
@@ -974,8 +1003,8 @@ fn vhElemRules(
             out.push(Finding {
                 code: "a11y/click-target",
                 dflt: Warning,
-                line: aLine,
-                col: aCol,
+                line: tagAt.line,
+                col: tagAt.col,
                 message: "`@click` on `<\{tag}>` is not reachable by keyboard; use `<button>`, or add `role` and `tabindex`",
             })
         }
@@ -987,8 +1016,8 @@ fn vhElemRules(
             out.push(Finding {
                 code: "a11y/control-name",
                 dflt: Warning,
-                line: aLine,
-                col: aCol,
+                line: tagAt.line,
+                col: tagAt.col,
                 message: "`<\{tag}>` is empty, so it has no accessible name; give it text or an `aria-label`",
             })
         }
@@ -1002,8 +1031,8 @@ fn vhElemRules(
             out.push(Finding {
                 code: "a11y/input-label",
                 dflt: Warning,
-                line: aLine,
-                col: aCol,
+                line: tagAt.line,
+                col: tagAt.col,
                 message: "`<\{tag}>` has no accessible name and no `id` for a `<label for>` to reach; wrap it in a `<label>` or add `aria-label`",
             })
         }
@@ -1014,8 +1043,8 @@ fn vhElemRules(
         out.push(Finding {
             code: "a11y/button-type",
             dflt: Warning,
-            line: aLine,
-            col: aCol,
+            line: tagAt.line,
+            col: tagAt.col,
             message: "`<button>` in a `<form>` submits it by default; write `type=\"button\"` next to the `@click`",
         })
     }
@@ -1026,8 +1055,8 @@ fn vhElemRules(
         out.push(Finding {
             code: "a11y/th-scope",
             dflt: Error,
-            line: aLine,
-            col: aCol,
+            line: tagAt.line,
+            col: tagAt.col,
             message: "`<th>` has no `scope`; write `scope=\"col\"` for a column header or `scope=\"row\"` for a row header",
         })
     }
@@ -1037,8 +1066,8 @@ fn vhElemRules(
         out.push(Finding {
             code: "html/input-type",
             dflt: Error,
-            line: aLine,
-            col: aCol,
+            line: tagAt.line,
+            col: tagAt.col,
             message: "`<input>` has no `type`, so the browser makes it `text`; write the type you mean",
         })
     }
@@ -1048,8 +1077,8 @@ fn vhElemRules(
         out.push(Finding {
             code: "html/void-content",
             dflt: Error,
-            line: aLine,
-            col: aCol,
+            line: tagAt.line,
+            col: tagAt.col,
             message: "`<\{tag}>` is a void element and takes no children; write `<\{tag}/>` and put the content after it",
         })
     }
@@ -1059,8 +1088,8 @@ fn vhElemRules(
         out.push(Finding {
             code: "sec/require-sri",
             dflt: Error,
-            line: aLine,
-            col: aCol,
+            line: tagAt.line,
+            col: tagAt.col,
             message: "`<\{tag} \{vhSriUrlAttr(tag, attrs)}>` loads from another host with no `integrity`; add the sha384 hash that host publishes",
         })
     }
@@ -1292,33 +1321,6 @@ fn vhNodeHasContent(n: vx.VyxNode) -> Bool {
         return t.value.text.trimAscii() != ""
     }
     return true
-}
-
-/// The place of the attribute `name`, or `otherwise` when it is absent.
-fn vhMarkOf(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, name: String, otherwise: VhMark) -> VhMark {
-    for a in attrs {
-        if vyxEvt(a) == false && a.name.text == name {
-            let v = vyxAttrValue(ba, a)
-            return VhMark { line: v.line, col: v.col }
-        }
-    }
-    return otherwise.copy()
-}
-
-/// The first attribute's line, or `line` when there is none. An element has no column
-/// here, and the first attribute is on the tag.
-fn vhAnchorLine(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, line: Int64) -> Int64 {
-    for a in attrs {
-        return vyxAttrValue(ba, a).line
-    }
-    return line
-}
-
-fn vhAnchorCol(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>) -> Int64 {
-    for a in attrs {
-        return vyxAttrValue(ba, a).col
-    }
-    return 1
 }
 
 /// The reports `vhCheck` writes, as text a test can read.
@@ -1891,7 +1893,19 @@ test "configuration turns a rule off and moves another to error" {
     }
     let out = checkText(p, "<template>\n<img src=\"/a.png\"/>\n</template>\n", "T.vyx")
     assert(out.contains("perf/img-size") == false)
-    assert(out.contains("error T.vyx:2:11 a11y/img-alt:"))
+    assert(out.contains("error T.vyx:2:1 a11y/img-alt:"))
+}
+
+test "a marker above a tag of several lines covers the whole tag" {
+    let tag = "<img\n  src=\"/a.png\"\n  tabindex=\"2\"\n  alt=\"x\"\n/>"
+    assert(checkOf(tag).contains("T.vyx:2:1 perf/img-size"))
+    assert(checkOf(tag).contains("T.vyx:4:13 a11y/tabindex-positive"))
+    let sized = checkOf("<!-- vyrn-ignore perf/img-size: css sizes it -->\n" + tag)
+    assert(sized.startsWith("warning T.vyx:5:13 a11y/tabindex-positive"))
+    assert(sized.contains("perf/") == false)
+    let ordered = checkOf("<!-- vyrn-ignore a11y/tabindex-positive: a tour -->\n" + tag)
+    assert(ordered.startsWith("warning T.vyx:3:1 perf/img-size"))
+    assert(ordered.contains("tabindex-") == false)
 }
 
 test "a template that does not parse earns no advice" {
