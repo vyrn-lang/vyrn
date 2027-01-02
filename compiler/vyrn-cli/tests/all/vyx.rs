@@ -294,6 +294,11 @@ fn a_component_event_fills_a_function_prop() {
             "@pick=\"take(event)\" :onPick=\"take\"",
             "`:onPick` gives it too",
         ),
+        (
+            "cevboth",
+            "@pick=\"take(event)\" @pick=\"take(1)\"",
+            "`<Item>` is given its prop `onPick` twice",
+        ),
     ] {
         let dir = scratch(tag);
         write(
@@ -2811,5 +2816,39 @@ fn the_space_between_words_reaches_the_page() {
         let (ok, out) = html_of("space", &format!("<template>\n{markup}\n</template>\n"));
         assert!(ok, "{markup}:\n{out}");
         assert_eq!(out, format!("{html}\n"), "{markup}");
+    }
+}
+
+/// A page keeps the first of two attributes of one name, so the second must join it or be
+/// refused, and a directive that nothing reads is refused too.
+#[test]
+fn every_attribute_of_a_tag_counts_or_is_refused() {
+    const SCRIPT: &str = "<script>\nfn c() -> String { return \"b\" }\n</script>\n";
+    for (markup, says) in [
+        (
+            "<p class=\"a\" :class=\"c()\"></p>",
+            "<p class=\"a b\"></p>",
+        ),
+        (
+            "<div><p :class=\"c()\" id=\"i\" class=\"a\"></p></div>",
+            "<div><p class=\"b a\" id=\"i\"></p></div>",
+        ),
+        (
+            "<p\n href=\"/x\"\n :href=\"c()\"></p>",
+            "Widget.vyx:8:1: `href` is given twice",
+        ),
+        (
+            "<p class=\"a\" class=\"b\"></p>",
+            "Widget.vyx:6:1: `class` is given twice",
+        ),
+        (
+            "<input v-model=\"c()\"/>",
+            "Widget.vyx:6:1: `v-model` is no directive",
+        ),
+    ] {
+        let source = format!("{SCRIPT}\n<template>\n{markup}\n</template>\n");
+        let (ok, out) = html_of("attrs", &source);
+        assert_eq!(ok, says.starts_with('<'), "{markup}:\n{out}");
+        assert!(out.contains(says), "{markup}:\n{out}");
     }
 }

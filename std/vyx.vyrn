@@ -70,7 +70,7 @@
 /// | `v-if="c"`, `v-else-if="c"`, `v-else` | One branch of the chain, or nothing. Each `v-else-if` and `v-else` is the next sibling element. Whitespace and comments may stand between. |
 /// | `v-for="x in expr"` | A loop, with a required `:key="expr"`. A `<template>` takes neither a `v-for` nor a `v-if`, because a browser does not show it. |
 /// | `:name="expr"` | An attribute from an expression, `:class` and `:value` included: the text of any `std/html/attributes:AttrText`, and no attribute for `None`. A `Bool` for an attribute that HTML reads by presence, such as `disabled`, adds or omits it. |
-/// | `name="..."` | A fixed attribute. `class` is checked if the module is themed. |
+/// | `name="..."` | A fixed attribute. `class` is checked if the module is themed, and joins a `:class` of the same tag. Any other name twice is refused. |
 /// | `<Card :p="e" q="s" r/>`, `<Card>...</Card>` | A component call. A prop is given by its name, and a bare one is `true`. A `class`, an `@event` and a hyphenated attribute that is no prop go to the root element of the component. |
 /// | `<msg.accept :count="n"><a slot="terms" href="/terms"></a></msg.accept>` | A call of a function of the imported namespace `msg`, such as a message of `std/i18n`. An attribute and a child with a `slot` are each the argument of that name. The child is a tag of the message, whose text goes after the child's own content, or to the `<slot/>` of a component. A child that closes itself (`<Icon slot="icon"/>`) is a tag without text. |
 /// | `<List @select="open(event)"/>` | The prop `onSelect: fn(T)` of the component. The code reads the argument of the call as `event`. A prop of type `fn()` has no `event`. |
@@ -713,11 +713,7 @@ fn vyxStripDirectives(
     let mut out: Array<vx.VyxAttr> = []
     for a in attrs {
         let n = a.name.text
-        let structural = n == "v-if"
-            || n == "v-else-if"
-            || n == "v-else"
-            || n == "v-for"
-            || n == "v-html"
+        let structural = vyxDirectives().includes(n)
         let isKey = dropKey && vyxEvt(a) == false && n == "key"
         let isSlot = dropSlot && vyxEvt(a) == false && n == "slot"
         if structural == false && isKey == false && isSlot == false {
@@ -1067,6 +1063,44 @@ gen fn vyxPairs(file: String, code: VyxSpan, errs: modify Array<VyxErr>) {
     }
 }
 
+/// The attributes that the compiler reads and does not write on the element.
+fn vyxDirectives() -> Array<String> {
+    return ["v-if", "v-else-if", "v-else", "v-for", "v-html"]
+}
+
+/// Reports each of `attrs` that is code with a lone bracket, a directive that does not
+/// exist, or a second value of one name, of which a page keeps the first. A `class` and a
+/// `:class` are one list of classes, and two handlers of an event both run.
+gen fn vyxAttrFaults(attrs: Array<vx.VyxAttr>, src: VyxSource, errs: modify Array<VyxErr>) {
+    let mut given: Array<String> = []
+    for a in attrs {
+        let n = a.name.text
+        let directive = vyxEvt(a) == false && n.startsWith("v-")
+        let v = vyxAttrValue(src, a)
+        if vyxEvt(a) || vyxDyn(a) || directive {
+            vyxPairs(src.path, v, errs)
+        }
+        if directive && vyxDirectives().includes(n) == false {
+            errs.push(vyxErr(
+                src.path,
+                v.line,
+                "`\{n}` is no directive \u{2014} a template has `v-if`, `v-else-if`, `v-else`, `v-for` and `v-html`",
+            ))
+        }
+        let as = if n == "class" && vyxDyn(a) { ":class" } else { n.copy() }
+        if vyxEvt(a) == false {
+            if given.includes(as) {
+                errs.push(vyxErr(
+                    src.path,
+                    v.line,
+                    "`\{n}` is given twice, and only the first would count \u{2014} write it once",
+                ))
+            }
+            given.push(as)
+        }
+    }
+}
+
 /// Groups a sibling list into the control flow: a `v-if` chain becomes one `VNIf`, a
 /// `v-for` element a `VNFor`, a `v-html` element's content one `VNRaw`. The chain is a
 /// running accumulator: a head opens it, `v-else-if` appends, `v-else` closes it, and
@@ -1115,11 +1149,7 @@ gen fn vyxGroupNodes(
                 out.push(VNInterp(code))
             }
             vx.VyxNodeVyxElem(e) => {
-                for a in e.attrs {
-                    if vyxEvt(a) || vyxDyn(a) || a.name.text.startsWith("v-") {
-                        vyxPairs(src.path, vyxAttrValue(src, a), errs)
-                    }
-                }
+                vyxAttrFaults(e.attrs, src, errs)
                 let line = vyxLineIn(src.lines, e.start)
                 let head = vyxDir(src, e.attrs, "v-if")
                 let chained = vyxDir(src, e.attrs, "v-else-if")
@@ -3166,14 +3196,47 @@ gen fn vyxEmitElem(
     // Expression-bearing attributes are hoisted onto their own `let`
     // bindings (`pre`), so a type error shows at the `.vyx` column.
     let mut pre: Array<Code> = []
-    let list = vyxEmitAttrs(attrs, reg, src, "k" + path, pre, errs)
+    let el = vyxEmitTag(tag, attrs, reg, src, "k" + path, pre, errs)
     let hoisted = join(pre, vyrn"\n")
     return vyrn"""
         let mut \{kacc}: Array<Html> = []
         \{body}
         \{hoisted}
-        \{name(acc)}.push(vyxHtml.el(\{tag}, \{list}, \{kacc}))
+        \{name(acc)}.push(\{el})
         """
+}
+
+/// The element `tag` with `attrs` and the children `kids` holds. A second list of classes
+/// joins the first, as the one that a caller gives does.
+gen fn vyxEmitTag(
+    tag: String,
+    attrs: Array<vx.VyxAttr>,
+    reg: VyxRegistry,
+    src: VyxSource,
+    kids: String,
+    pre: modify Array<Code>,
+    errs: modify Array<VyxErr>,
+) -> Code {
+    let mut own: Array<vx.VyxAttr> = []
+    let mut more: Array<vx.VyxAttr> = []
+    let mut classed = false
+    for a in attrs {
+        let isClass = vyxEvt(a) == false && a.name.text == "class"
+        if isClass && classed {
+            more.push(a.copy())
+        } else {
+            own.push(a.copy())
+        }
+        classed = classed || isClass
+    }
+    let list = vyxEmitAttrs(own, reg, src, kids, pre, errs)
+    let el = vyrn"vyxHtml.el(\{tag}, \{list}, \{name(kids)})"
+    if more.length == 0 {
+        return el
+    }
+    let mut bare = src.copy()
+    bare.scope = ""
+    return vyrn"vyxAttr.adorn(\{el}, \{vyxEmitAttrs(more, reg, bare, kids + "_more", pre, errs)})"
 }
 
 /// The call of the function `tag`, whose arguments have the names of the attributes and
@@ -3414,9 +3477,20 @@ gen fn vyxCallOf(
         }
     }
     let mut passed: Array<vx.VyxAttr> = []
+    let mut taken: Array<String> = []
     for a in attrs {
         let n = a.name.text
         let prop = if vyxEvt(a) { vyxEventProp(n) } else { n.copy() }
+        let mark = if vyxEvt(a) { "@" + n } else { n.copy() }
+        let apart = vyxEvt(a) || n == "class"
+        if apart && vyxHasProp(comp.script.props, prop) && taken.includes(mark) {
+            errs.push(vyxErr(
+                src.path,
+                vyxAttrValue(src, a).line,
+                "`<\{tag}>` is given its prop `\{prop}` twice \u{2014} a prop has one value",
+            ))
+        }
+        taken.push(mark)
         if vyxHasProp(comp.script.props, prop) == false {
             // No prop is spelled like these, so none of them is a misspelled prop.
             if vyxEvt(a) || n == "class" || n.contains("-") {
@@ -4336,13 +4410,13 @@ gen fn vyxEmitRootElem(
     }
     let body = vyxEmitChildren(kids, "kr", "r", reg, src, errs, imports)
     let mut pre: Array<Code> = []
-    let list = vyxEmitAttrs(attrs, reg, src, "kr", pre, errs)
+    let el = vyxEmitTag(tag, attrs, reg, src, "kr", pre, errs)
     let hoisted = join(pre, vyrn"\n")
     return vyrn"""
         let mut kr: Array<Html> = []
         \{body}
         \{hoisted}
-        return vyxHtml.el(\{tag}, \{list}, kr)
+        return \{el}
         """
 }
 
