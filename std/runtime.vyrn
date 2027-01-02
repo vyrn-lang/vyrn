@@ -1476,6 +1476,21 @@ export fn nowMillis(fixedTime: Addr) -> Int64 {
     return Int64(load64(out) / 1000000)
 }
 
+/// `now_ticks`: the time of `nowMillis` in 1/4096 of a millisecond, so the
+/// whole milliseconds are the bits from 12 up.
+export fn nowTicks(fixedTime: Addr) -> Int64 {
+    let e = injected(fixedTime)
+    if e != 0 {
+        return strI64(e) * 4096
+    }
+    let out = partAt(heapBase(), "Heap.scratch")
+    if clockTimeGet(0, 1, out) != 0 {
+        return 0
+    }
+    let nanos = load64(out)
+    return Int64(nanos / 1000000 * 4096 + nanos % 1000000 * 4096 / 1000000)
+}
+
 /// `mono_nanos`: monotonic nanoseconds. Under a fixed clock, the interpreter's
 /// `1e9 + n * 1e6` for the n-th call, so engines agree byte for byte.
 export fn monoNanos(fixedTime: Addr) -> Int64 {

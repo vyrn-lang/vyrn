@@ -260,3 +260,35 @@ fn main() -> Int64 {
         assert_eq!(said(&mut c), "true\n");
     }
 }
+
+/// Both hosts give `Uuid.ordered` a clock finer than a millisecond, and `VYRN_FIXED_TIME` in
+/// milliseconds.
+#[test]
+fn ids_made_one_after_another_sort_in_that_order() {
+    let _end = deadline("ids_made_one_after_another_sort", 120);
+    let dir = scratch("uuidorder");
+    let src = r#"import { print } from "std/io"
+import { Uuid } from "std/uuid"
+fn main() -> Int64 {
+    let first = Uuid.ordered()
+    let mut last = first.copy()
+    let mut behind = 0
+    for _ in 0..10000 {
+        let id = Uuid.ordered()
+        if id < last {
+            behind = behind + 1
+        }
+        last = id
+    }
+    print("\{first} \{behind}")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        let line = said(&mut c);
+        let behind: u32 = line.trim().split_once(' ').unwrap().1.parse().unwrap();
+        assert!(behind < 2500, "{behind} of 10000 sort before the last one");
+        let fixed = said(c.env("VYRN_FIXED_TIME", "1645557742000"));
+        assert!(fixed.starts_with("017f22e2-79b0-7000-"), "{fixed}");
+    }
+}
