@@ -63,6 +63,19 @@ export fn el(tag: consume String, attrs: consume Array<Attr>, kids: consume Arra
     return El(tag, attrs, kids)
 }
 
+/// A text node. It is escaped in each element, `script` and `style` too, where a browser
+/// does not undo the escape: `a < b` arrives there as `a &lt; b`. Write code of the program as
+/// `Raw(TrustedMarkup(code))`, and a value that a script reads as JSON without a `<`, which
+/// could end the element:
+///
+/// ```vyrn
+/// import { Html, Raw, TrustedMarkup, attr, el } from "std/html"
+///
+/// fn data(names: Array<String>) -> Html {
+///     let json = toJson(names).replace("<", "\\u003C")
+///     return el("script", [attr("type", "application/json")], [Raw(TrustedMarkup(json))])
+/// }
+/// ```
 export fn text(s: consume String) -> Html {
     return Text(s)
 }
@@ -373,4 +386,11 @@ test "a line break at the start of pre and textarea stays" {
         assertEq(toHtmlString(el(tag.copy(), [], kids)), page)
     }
     assertEq(toHtmlString(el("pre", [], none)), "<pre></pre>")
+}
+
+test "text in a script cannot end it" {
+    assertEq(
+        toHtmlString(el("script", [], [text("\"</script>\"")])),
+        "<script>&quot;&lt;/script&gt;&quot;</script>",
+    )
 }
