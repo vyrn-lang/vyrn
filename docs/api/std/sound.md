@@ -312,6 +312,12 @@ The mixer's own engine, with all that was asked for. `keep` puts it back.
 fn Mixer.keep(modify self: Mixer, engine: consume Engine) -> Unit
 ```
 
+## Mixer.taken
+
+```vyrn
+fn Mixer.taken(self: Mixer, clip: Clip) -> Int64
+```
+
 ## Mixer.known
 
 ```vyrn
