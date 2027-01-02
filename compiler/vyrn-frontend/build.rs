@@ -56,7 +56,9 @@ fn main() {
         let mut homes = Vec::new();
         // Each type the module declares `export type`, and each it writes a
         // constructor protocol's impl (`impl P for T<_>`) or an inherent impl for.
+        // A type only the modules beside it may import is no home.
         let (mut declared, mut ctor) = (Vec::new(), Vec::new());
+        let closed = text.lines().any(|l| l.starts_with("export module to "));
         // Whether the module holds module state.
         let mut stateful = false;
         let mut own = Vec::new();
@@ -134,7 +136,8 @@ fn main() {
         // A module is also the home of a type it declares and writes a
         // constructor protocol's impl or an inherent impl for (`Option` in
         // `std/option`, `String` in `std/strings`).
-        for name in declared.into_iter().filter(|t| ctor.contains(t)) {
+        let open = declared.into_iter().filter(|_| !closed);
+        for name in open.filter(|t| ctor.contains(t)) {
             rows.push(format!("    (\"{name}\", \"std/{stem}\"),\n"));
             named.push(format!("    \"{name}\",\n"));
             homes.push(name);
