@@ -90,4 +90,5 @@ fn Speakers.finish(self: Speakers, mixer: modify Mixer) -> Unit
 ```
 
 Plays on until each sound of `mixer` that ends by itself was heard. A program whose last act
-is a sound calls it before it ends. Sounds that repeat and paused ones are not waited for.
+is a sound calls it before it ends. Sounds that repeat, paused ones and those at speed 0 are not
+waited for. A source that never ends is: stop it first.
