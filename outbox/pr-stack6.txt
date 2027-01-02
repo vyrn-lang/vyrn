@@ -1,0 +1,81 @@
+kind: pr
+head: long-calls-to-libraries
+base: main
+title: feat(foreign)!: programs call C libraries and Rust crates, and can be called back
+
+## What changed
+
+A program can use a Rust crate or a C library by declaring the functions it calls. `vyrn.json` names the library:
+
+```json
+"libraries": { "regex": { "by": "std/foreign/rust", "crate": "regex@1.13" } }
+```
+
+```vyrn
+export extern "regex" type Regex
+
+extern "regex" impl Regex {
+    fn new(pattern: String) -> Result<Regex, String>
+    fn isMatch(self, text: String) -> Bool
+}
+```
+
+rustc or clang checks each declaration against the library, and its error stands at the declaration's line. The compiler knows neither language: a module of std, or of the project, writes the code between the two.
+
+- **Values**: arrays, texts and structs are lent in place. A Rust value is released like any other.
+- **Calls back**: a program can lend a function, which is a closure in Rust and a function pointer in C.
+- **Long calls**: with `effects waits` a call runs on another thread, and other tasks go on.
+- **Packages**: a library can come from a repository on GitHub, pinned in `vyrn.lock`.
+- **Direct calls**: native code calls the library in registers. A Rust crate needs no clang on Linux.
+
+### BREAKING CHANGE
+
+- The key `c` of `vyrn.json` is `libraries`, and each library names its module: `"zlib": { "by": "std/foreign/c", "headers": ["zlib.h"] }`.
+- The option `c` of `runVyrn` in `web/wasi-min.js` is `libraries` too.
+
+### Also in this branch
+
+- `windows-and-mac-hear-only-news`: the event loop of a native server hears only of the sockets with news, on Linux, macOS and Windows.
+- `functions-called-once-stand-in-their-caller`: our own generator runs 22% fewer instructions in the calculator, 15% in fannkuch and 14% in wordcount.
+- `functions-start-at-a-cache-line`: each function starts at a multiple of 64 bytes, so a change in one no longer moves the loops of the others. With both changes 15 programs take 0.958 of main's time on ARM Linux and 0.960 on a Mac.
+- `generic-functions-as-values`: a generic function is a function value.
+- `parts-read-in-place-from-impl`: a type's own impl lends a part of a value. A picture's renderer holds 1,023 pictures instead of 64.
+
+### Errors found on the way
+
+- A page whose program called two functions of a library did not start.
+- A native program could not hold a Rust library beside TLS.
+- What a program printed was lost if its host ended it.
+- A `--clang` program crashed if a function called from C made its memory grow.
+- Under `vyrn run`, a library function with the name of one in libc, such as `times`, called libc's and crashed.
+- `github:o/r@feature/2/x.vyrn`, where `feature/2` is the ref, was fetched from the path `2/x.vyrn`.
+
+## Numbers
+
+Cloud machine, x86-64 Linux, `vyrn build`, best of 45, next to the same crate called from Rust.
+
+| | Vyrn | Rust |
+|---|---|---|
+| empty call | 2.1 ns | 1.0 ns |
+| a call back into the program | 2.1 ns | 1.0 ns |
+| a record by value | 13.5 ns | 10.4 ns |
+| 8 MB summed in place | 513 us | 500 us |
+| 8 MB returned | 1,083 us | 490 us |
+| an empty call on another thread | 26.6 us | not measured |
+
+## Gates
+
+On Linux, with the records written once at the top:
+
+- the workspace's 2,635 tests, in a release build and with debug assertions, and 45 slow suites, among them every example against its record, on both engines, and std's proofs
+- the editor server, the playground, the site and the web tests, with a page that calls a library
+- `vyrn check` takes at most 2.5% more allocations, in `drawing`, and fuel is within its pins
+- the tests of libraries on Windows and Linux on ARM, Windows on x86-64 and macOS, from a branch that never lands
+
+The two joins after that (main with PR 692, and `functions-start-at-a-cache-line`) ran the route, library, parallel and bench tests, the censuses and vyrn-x64's tests on x86-64.
+
+Besides the sentences about libraries, six recorded refusals moved: two about generic functions as values, one about default arguments, and three that name a line of std/graphics/scene. The commits name them.
+
+### Left for later
+
+Results without a copy are the next branch. Then Vyrn code called from Rust, and `vyrn add` writing the `libraries` line.
