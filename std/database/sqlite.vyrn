@@ -32,14 +32,16 @@
 /// keeps its queries short. A native program or `vyrn run` opens a database; a
 /// page and a wasm module do not.
 
-import { assert, assertEq } from "std/assert"
+import { assert, assertEq, panic } from "std/assert"
 import {
     Database, FromRow, RowReader, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat,
     SqlInt,
     SqlNull, SqlOffline, SqlQuery, SqlRefused, SqlText, SqlValue, answered, listed, misplaced, sql,
     sqlName,
 } from "std/database/sql"
+import { onTrap, settled, sleep } from "std/task"
 import { stringFromBytes } from "std/text"
+import { Duration } from "std/time/duration"
 
 extern "sqlite" type sqlite3
 extern "sqlite" type sqlite3_stmt
@@ -251,6 +253,28 @@ fn ran(st: Running) -> Result<Rows, SqlError> {
     return Ok(answered(columns, cells, if wrote { Int64(sqlite3_changes(st.db)) } else { 0 }))
 }
 
+/// Runs the one statement of `q`.
+fn asked(db: sqlite3, q: SqlQuery) -> Result<Rows, SqlError> {
+    let text = q.marked("?", false)
+    let found = single(db, bytes(text))?
+    let Some(st) = found else {
+        return Ok(answered([], [], 0))
+    }
+    let places = Int64(sqlite3_bind_parameter_count(st.at))
+    if places != q.values.length {
+        return Err(misplaced("25", places, q.values.length))
+    }
+    for k in 0..q.values.length {
+        bound(st, Int32(k + 1), q.values[k])?
+    }
+    return ran(st)
+}
+
+/// Undoes the transaction that `db` is in.
+fn undone(db: sqlite3) {
+    let _ = asked(db, sql"ROLLBACK")
+}
+
 impl Sqlite {
     /// Opens the database file at `path`, and makes it if there is none.
     /// `:memory:` is a database that goes with the value. Foreign keys are
@@ -272,7 +296,7 @@ fn undo(db: Sqlite, part: Bool) {
         let _ = db.query(sql"ROLLBACK TO part")
         let _ = db.query(sql"RELEASE part")
     } else {
-        let _ = db.query(sql"ROLLBACK")
+        undone(db.at)
     }
 }
 
@@ -280,19 +304,7 @@ impl Database for Sqlite {
     /// Runs one statement. Each value is a hole: a `?` that the text writes itself,
     /// and a second statement, are refused. SQLite keeps no truth value, so a `Bool` is 1 or 0.
     fn query(self, q: SqlQuery) -> Result<Rows, SqlError> {
-        let text = q.marked("?", false)
-        let found = single(self.at, bytes(text))?
-        let Some(st) = found else {
-            return Ok(answered([], [], 0))
-        }
-        let places = Int64(sqlite3_bind_parameter_count(st.at))
-        if places != q.values.length {
-            return Err(misplaced("25", places, q.values.length))
-        }
-        for k in 0..q.values.length {
-            bound(st, Int32(k + 1), q.values[k])?
-        }
-        return ran(st)
+        return asked(self.at, q)
     }
 
     /// Runs `work` as one change: every query of it holds, or none does if
@@ -304,7 +316,10 @@ impl Database for Sqlite {
         // A savepoint's name means the innermost one, so each part may use the same.
         let part = sqlite3_get_autocommit(self.at) == 0
         self.query(if part { sql"SAVEPOINT part" } else { sql"BEGIN IMMEDIATE" })?
+        let db = self.at
+        let trapped = onTrap(_ -> undone(db))
         let done = work(self)
+        drop trapped
         if done.isSuccess() {
             let kept = self.query(if part { sql"RELEASE part" } else { sql"COMMIT" })
             // A commit that is refused, for a row another table still needs or
@@ -465,6 +480,36 @@ fn refusedLate() -> Result<Int64, SqlError> {
 
 test "a commit that is refused ends its transaction" {
     assertEq(refusedLate() ?? -1, 1)
+}
+
+let mut shared: Array<Sqlite> = []
+
+/// A row, and then a trap, in one transaction.
+fn trapping(after: Int64) -> Result<Int64, SqlError> {
+    return shared[0].transaction(tx -> {
+        let rows = tx.query(sql"INSERT INTO t (name) VALUES ('half')")?
+        if after == 0 {
+            panic("the task ends here")
+        }
+        return Ok(rows.changed)
+    })
+}
+
+fn trappingApart() -> Int64 {
+    await sleep(Duration.millis(0))
+    return trapping(0) ?? -1
+}
+
+fn afterwards() -> Result<Int64, SqlError> {
+    shared.push(made()?)
+    let _ = await settled(fork trappingApart())
+    shared[0].transaction(tx -> tx.query(sql"INSERT INTO t (name) VALUES ('whole')"))?
+    let open = sqlite3_get_autocommit(shared[0].at) == 0
+    return if open { Ok(-1) } else { shared[0].query(sql"SELECT count(*) FROM t")?.value<Int64>() }
+}
+
+test "a trap in a transaction undoes it" {
+    assertEq(await afterwards() ?? -2, 1)
 }
 
 test "a refused query says why and leaves the database in use" {
