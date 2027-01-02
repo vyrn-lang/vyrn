@@ -485,11 +485,11 @@ Asks the user for a folder.
 ## Tray
 
 ```vyrn
-type Tray = { shown: Bool }
+type Tray = { number: Int64 }
 ```
 
-The program's icon in the system's tray. A program has one, and it is there for as long as this value
-is: keep it in a name.
+The program's icon in the system's tray. It is there for as long as this value is: keep it in a name.
+A program has one, so a new one takes the place of the one before.
 
 ## Tray.open
 
@@ -506,7 +506,7 @@ it and a menu of `entries`. On Linux it needs GTK 3 and the library of app indic
 fn Tray.setEntries(self: Tray, entries: Array<TrayEntry>) -> Bool
 ```
 
-Gives the menu other entries.
+Gives the menu other entries. False if a newer icon took the place of this one.
 
 ## useGamepads
 
