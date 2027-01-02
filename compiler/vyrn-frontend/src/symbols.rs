@@ -921,6 +921,21 @@ fn analyze_inner(
     for imp in &member_src.impls {
         let module = imp.module.as_deref();
         let tokens = lexed.entry(module).or_insert_with(|| lex_module(module));
+        for m in own_projections(imp) {
+            let (_, name) = ast::owner_of(&m.name).expect("an owned name");
+            let at = word_on_line(tokens, name, m.line);
+            let decl = MethodDecl {
+                protocol: imp.protocol.clone(),
+                completion: Completion {
+                    label: name.to_string(),
+                    kind: SymbolKind::Method,
+                    detail: projection_detail(&m, &spellings),
+                    doc: m.doc.clone(),
+                },
+                site: at.map(|at| site_in(module, at)),
+            };
+            impl_members.push((imp.ty.clone(), decl));
+        }
         for m in &imp.methods {
             let doc = m
                 .doc
@@ -2549,7 +2564,7 @@ fn receiver_protocols(analysis: &Analysis, recv: &TokenInfo, line: usize) -> Vec
         return Vec::new();
     };
     let mut names: Vec<&str> = (analysis.impl_members.iter())
-        .filter(|(t, _)| *t == ty)
+        .filter(|(t, m)| *t == ty && m.protocol != ast::OWN)
         .map(|(_, m)| m.protocol.as_str())
         .collect();
     if let (Type::Named(n) | Type::Param(n) | Type::App(Head::Param(n), _), Some(fl)) =
@@ -2770,6 +2785,13 @@ fn decl_symbols(
                     claim_doc(f, sp, f.doc.clone()),
                 ),
             ));
+        }
+    }
+    for m in program.impls.iter().flat_map(own_projections) {
+        if keep(Of::Function, &m.name, false) {
+            let detail = projection_detail(&m, sp);
+            let sym = sym(&m.name, SymbolKind::Function, m.line, detail, m.doc.clone());
+            out.push(one(Of::Function, sym));
         }
     }
     for g in &program.globals {
@@ -3566,6 +3588,26 @@ fn claim_doc(f: &Function, sp: &Spellings, doc: Option<String>) -> Option<String
 }
 
 pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
+    member_detail(f, sp, "")
+}
+
+/// [`function_detail`] of a projection of [`own_projections`].
+fn projection_detail(f: &Function, sp: &Spellings) -> String {
+    member_detail(f, sp, "read ")
+}
+
+/// The projections `imp` holds where it is a type's own `impl`, under the names the type's
+/// other functions have: `Model.parts`.
+fn own_projections(imp: &ast::ImplBlock) -> impl Iterator<Item = Function> + '_ {
+    let key = crate::types::owner_key(&imp.ty).unwrap_or_default();
+    (imp.places.iter().filter(|_| imp.is_own())).map(move |f| Function {
+        name: ast::owned_name(&key, &f.name).into(),
+        ..f.clone()
+    })
+}
+
+/// [`function_detail`] with `lends` before the result's type.
+fn member_detail(f: &Function, sp: &Spellings, lends: &str) -> String {
     let mut types: Vec<&Type> = f.params.iter().map(|p| &p.ty).collect();
     types.push(&f.ret);
     let say = signature_speech(sp, &types, &[&f.name]);
@@ -3638,7 +3680,7 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
         .or_else(|| Some(rules_detail(f, f.rules.as_deref()?, sp)))
         .unwrap_or_default();
     format!(
-        "{} {}{}({}) -> {}{ensures}{}",
+        "{} {}{}({}) -> {lends}{}{ensures}{}",
         kw,
         name,
         tp,
@@ -3982,6 +4024,21 @@ pub fn module_doc(source: &str) -> ModuleDoc {
                 members: Vec::new(),
             });
         }
+    }
+    for f in program
+        .impls
+        .iter()
+        .flat_map(own_projections)
+        .filter(public)
+    {
+        exports.push(DocExport {
+            name: f.name.to_string(),
+            kind: SymbolKind::Function,
+            line: f.line,
+            signature: projection_detail(&f, &Spellings::default()),
+            doc: f.doc.clone(),
+            members: Vec::new(),
+        });
     }
     // The home of a built-in type documents the members std/types/builtins' impls
     // give it (`Array.push`), after its own.
@@ -5418,6 +5475,32 @@ return 0\n\
         assert_eq!(r.hover, "fn show(self: R) -> String\n\nwhat show does");
         // Go-to-definition still lands on the impl, not the signature.
         assert_eq!(r.target_line, 7);
+    }
+
+    /// A projection of a type's own `impl` completes, hovers and is documented as its other
+    /// functions are.
+    #[test]
+    fn a_projection_of_a_type_is_one_of_its_functions() {
+        let src = "export type Parts = { size: Int64 }\n\
+export type Model = { inner: Parts }\n\
+impl Model {\n\
+/// the parts\n\
+fn parts(self) -> read Parts { return self.inner }\n\
+}\n\
+fn main() -> Int64 {\n\
+let m = Model { inner: Parts { size: 1 } }\n\
+return m.parts().size\n\
+}\n";
+        let want = "fn Model.parts(self: Model) -> read Parts";
+        let a = analyze(src);
+        let r = resolve(&a, 9, 11).expect("parts at (9,11) resolves");
+        assert_eq!(r.hover, format!("{want}\n\nthe parts"));
+        assert_eq!(r.target_line, 5);
+        let found = member_completions(&a, 9, 10);
+        let found = found.iter().filter(|c| c.label == "parts");
+        assert_eq!(found.map(|c| &c.detail).collect::<Vec<_>>(), [want]);
+        let doc = module_doc(src);
+        assert!(doc.exports.iter().any(|e| e.signature == want));
     }
 
     #[test]

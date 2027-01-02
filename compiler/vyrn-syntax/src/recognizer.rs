@@ -58,6 +58,8 @@ const HOOKS: &[&str] = &[
     "Recv",
     "RCap",
     "IMethod",
+    "OFn",
+    "OName",
     "IProto",
     "PName",
     "MName",

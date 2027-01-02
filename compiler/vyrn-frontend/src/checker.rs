@@ -889,16 +889,23 @@ fn check_accum_inner(
     }
     // A type's own functions live in the module that declares it, and a
     // method takes no field's name.
-    let mut away: HashSet<(&Option<Name>, &str)> = HashSet::new();
-    for f in &program.functions {
-        // The constructor of a field's own rule, `where$pListen.port`, in a
-        // program checked before: no type owns it.
-        if f.name.starts_with(crate::ctor::PREFIX) || f.is_short() {
-            continue;
-        }
-        let Some((ty, name)) = crate::ast::owner_of(program.spellings.written(&f.name)) else {
-            continue;
-        };
+    let mut away: HashSet<(&Option<Name>, String)> = HashSet::new();
+    // The constructor of a field's own rule, `where$pListen.port`, in a program checked
+    // before: no type owns it.
+    let functions = (program.functions.iter())
+        .filter(|f| !f.name.starts_with(crate::ctor::PREFIX) && !f.is_short())
+        .filter_map(|f| {
+            let (ty, name) = crate::ast::owner_of(program.spellings.written(&f.name))?;
+            Some((f, std::borrow::Cow::from(ty), name, false))
+        });
+    let places = (program.impls.iter().filter(|i| i.is_own())).flat_map(|i| {
+        let key = crate::types::type_key(&i.ty);
+        let ty = key.map(|k| program.spellings.written(&k).to_string());
+        (i.places.iter()).filter_map(move |f| Some((f, ty.clone()?.into(), f.name.as_str(), true)))
+    });
+    let mut placed: HashSet<(&Option<Name>, String)> = HashSet::new();
+    for (f, ty, name, place) in functions.chain(places) {
+        let ty = &*ty;
         // Two modules may each declare a type written `ty`: the function's own
         // module's wins, then the first declared, never the hash map's order. A type of
         // the prelude, on no line of a source, has the home std gives it, and there a
@@ -919,7 +926,7 @@ fn check_accum_inner(
         let known = decl.is_some() || spec.is_some();
         let root = Some(program.spellings.root.as_str());
         let rule = if !known || home.as_deref().or(root) != f.module.as_deref().or(root) {
-            if !away.insert((&f.module, ty)) {
+            if !away.insert((&f.module, ty.to_string())) {
                 continue;
             }
             match known {
@@ -931,8 +938,25 @@ fn check_accum_inner(
             }
         } else if decl.is_some_and(|(_, d)| field(d)) {
             rule!(OwnedNamesField, ty, name)
-        } else {
+        } else if !place {
             continue;
+        } else {
+            let owned = crate::ast::owned_name(ty, name);
+            let same =
+                |g: &&Function| g.module == f.module && program.spellings.written(&g.name) == owned;
+            if let Some(protocol) = crate::prelude::projecting(name) {
+                rule!(OwnProjectionOfProtocol, ty, name, protocol)
+            } else if f.params[0].capability != Capability::Read {
+                rule!(OwnProjectionWrites, ty, name)
+            } else if f.params.iter().any(|p| p.default.is_some()) {
+                rule!(ParamDefault)
+            } else if program.functions.iter().any(|g| same(&g))
+                || !placed.insert((&f.module, owned.clone()))
+            {
+                rule!(FunctionDefinedTwice, name = DeclName(&owned))
+            } else {
+                continue;
+            }
         };
         let (col, end_col) = f.name_span(&program.spellings);
         out.push(
@@ -963,7 +987,7 @@ fn check_accum_inner(
             crate::prelude::protocol_named(&program.protocols, name).map(crate::prelude::protocol)
         })
     };
-    for imp in &program.impls {
+    for imp in program.impls.iter().filter(|i| !i.is_own()) {
         let mark = out.len();
         let decl = protocol_decl(&imp.protocol);
         // `x.length` names one thing: the impl's member or the field.

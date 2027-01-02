@@ -844,6 +844,8 @@ impl<'t> Recognizer<'t> {
                     self.answers_to(name(start.at));
                 }
             }
+            Hook::OName => self.method = name(start.at),
+            Hook::OFn => self.projection = false,
             Hook::PMethod => self.close_member(),
             Hook::Recv => {
                 self.receiver = match self.cur == start {

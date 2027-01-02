@@ -1807,7 +1807,7 @@ impl<'a> Build<'a> {
         match self.peek() {
             Tok::Fn => {
                 let skimmed = bodies.len();
-                let mut f = self.function(None, start, skips, bodies);
+                let (mut f, _) = self.function(None, start, skips, bodies);
                 f.is_gen = is_gen;
                 f.doc = doc;
                 f.exported = exported;
@@ -2407,6 +2407,7 @@ impl<'a> Build<'a> {
                 .map_or_else(|| ty.to_string(), std::borrow::Cow::into_owned);
             let head = Some(((line, col), (self.line(), self.col())));
             self.eat(&Tok::LBrace);
+            let mut places = Vec::new();
             loop {
                 let start = (self.line(), self.col());
                 let doc = self.take_docs();
@@ -2415,8 +2416,8 @@ impl<'a> Build<'a> {
                 }
                 let skimmed = bodies.len();
                 let owner = Some((&ty, key.as_str()));
-                let mut f = match self.at_word("intrinsic") {
-                    true => self.intrinsic_function(owner),
+                let (mut f, place) = match self.at_word("intrinsic") {
+                    true => (self.intrinsic_function(owner), None),
                     false => self.function(owner, start, skips, bodies),
                 };
                 if let Some(b) = bodies.get_mut(skimmed) {
@@ -2428,11 +2429,34 @@ impl<'a> Build<'a> {
                 for (p, bs) in &type_bounds {
                     f.type_bounds.extend(p, bs.iter().cloned());
                 }
+                if place.is_some() {
+                    self.defaults.clear();
+                    places.push(f);
+                    continue;
+                }
                 let claim = claim_of(&mut f);
                 let shorter = self.shorter(&f, bodies.len() > skimmed);
                 program.functions.push(f);
                 program.functions.extend(shorter);
                 program.functions.extend(claim);
+            }
+            if !places.is_empty() {
+                program.impls.push(ImplBlock {
+                    protocol: crate::ast::OWN.to_string(),
+                    type_params,
+                    type_bounds,
+                    ty,
+                    assoc: Vec::new(),
+                    consts: Vec::new(),
+                    methods: Vec::new(),
+                    places,
+                    proofs: Vec::new(),
+                    derived: false,
+                    implied: false,
+                    module: None,
+                    line,
+                    col,
+                });
             }
             return;
         }
@@ -3340,30 +3364,33 @@ impl<'a> Build<'a> {
         start: (usize, usize),
         skips: &[std::ops::Range<usize>],
         bodies: &mut Vec<SkimmedBody>,
-    ) -> Function {
+    ) -> (Function, Option<Capability>) {
         let line = self.line();
         self.at += 1;
         let col = self.col();
-        let name: Name = match (owner, self.advance()) {
-            (Some((_, key)), Tok::Ident(f)) => owned_name(key, &f).into(),
-            (None, Tok::Ident(f)) => f.into(),
-            (_, other) => unreachable!("the grammar's name is {other:?}"),
+        let Tok::Ident(written) = self.advance() else {
+            unreachable!("the grammar has a name here")
         };
         let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         let params = self.params(owner.map(|(ty, _)| ty));
         let annotations = std::mem::take(&mut self.member_anns);
         // No `-> Type` means Unit.
-        let ret = match self.eat(&Tok::Arrow) {
-            true => self.type_(),
-            false => Type::Unit,
+        let (place, ret) = match self.eat(&Tok::Arrow) {
+            true => (self.result_capability(), self.type_()),
+            false => (None, Type::Unit),
+        };
+        // A projection is found by its receiver's impls, as one of a protocol is.
+        let name: Name = match owner {
+            Some((_, key)) if place.is_none() => owned_name(key, &written).into(),
+            _ => written.into(),
         };
         let (clause_bounds, ret_clause) = self.where_clause();
         let effects = self.effects().unwrap_or_default();
         let body = self.skimmable_block((line, col), start, skips, bodies);
         let proof = self.proof_block();
         self.consts.close(mark);
-        Function {
+        let f = Function {
             name,
             exported: false,
             export_to: Default::default(),
@@ -3391,7 +3418,8 @@ impl<'a> Build<'a> {
             proof,
             annotations,
             rules: None,
-        }
+        };
+        (f, place)
     }
 
     /// The function each call of `f` that leaves arguments out calls

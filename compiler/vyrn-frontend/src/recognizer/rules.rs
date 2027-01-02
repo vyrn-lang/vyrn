@@ -35,6 +35,8 @@ pub enum Hook {
     Recv,
     RCap,
     IMethod,
+    OFn,
+    OName,
     IProto,
     PName,
     MName,
@@ -2472,15 +2474,16 @@ impl Recognizer<'_> {
 
     fn _o_fn(&mut self) -> R {
         let me = self;
+        let open = me.mark();
+        let start = me.cur;
         let hit = ({
             let p0 = me.save();
             (me.eat(&Tok::Fn)
-                && ({ let from = me.cur; (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_name = Capture { from, to: me.cur };
+                && ({ let from = me.cur; (me._o_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_name = Capture { from, to: me.cur };
                 ({ let _ = me._type_binder()?; true })
                 && (me.eat(&Tok::LParen) || (me.committed(p0) && me.expected("LParen")?))
                 && ((
-                me._alone()?
-                || ({
+                ({
                     let p0 = me.save();
                     (me.look(|me| Ok(({
                         let p0 = me.save();
@@ -2495,18 +2498,47 @@ impl Recognizer<'_> {
                         (me.eat(&Tok::Comma)
                             && (({ let old = std::mem::replace(&mut me.flags.defaults, true); let hit = me._param()?; me.flags.defaults = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                         || { me.back(p0); false }
-                    }) || me.cur == p { break; } me.laid(Form::After, Group::OFn, p); } true }))
+                    }) || me.cur == p { break; } me.laid(Form::After, Group::OFn, p); } true })
+                        && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?))
+                        && ({ let _ = ({
+                        let p0 = me.save();
+                        (me.eat(&Tok::Arrow)
+                            && ({ let _ = me._r_cap()?; true })
+                            && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                        || { me.back(p0); false }
+                    }); true }))
                     || { me.back(p0); false }
                 })
-                || ({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !({ let old = std::mem::replace(&mut me.flags.defaults, true); let hit = me._param()?; me.flags.defaults = old; hit }) { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::OFn, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::OFn, from); true })
+                || ({
+                    let p0 = me.save();
+                    ((
+                        me._alone()?
+                        || ({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !({ let old = std::mem::replace(&mut me.flags.defaults, true); let hit = me._param()?; me.flags.defaults = old; hit }) { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::OFn, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::OFn, from); true })
+                    )
+                        && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?))
+                        && ({ let _ = me._ret(l_name)?; true }))
+                    || { me.back(p0); false }
+                })
             ) || (me.committed(p0) && me.expected("\"\"")?))
-                && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?))
-                && ({ let _ = me._ret(l_name)?; true })
                 && ({ let _ = ({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._clause()?; me.flags.nostruct = old; hit }); true })
                 && ({ let _ = me._effects()?; true })
                 && (me._skim_body()? || (me.committed(p0) && me.expected("LBrace")?)) }) }))
             || { me.back(p0); false }
         });
+        if hit {
+            me.closed(Hook::OFn, open, start)?;
+        }
+        Ok(hit)
+    }
+
+    fn _o_name(&mut self) -> R {
+        let me = self;
+        let open = me.mark();
+        let start = me.cur;
+        let hit = me._ident()?;
+        if hit {
+            me.closed(Hook::OName, open, start)?;
+        }
         Ok(hit)
     }
 

@@ -1848,7 +1848,13 @@ pub fn built_in_place(
 /// Whether some prelude protocol declares the projection `member`, which a
 /// built-in impl may give a type: `nth`, `at`.
 pub fn projects(member: &str) -> bool {
-    (PROTOCOLS.iter().flat_map(|p| p.members)).any(|m| m.name == member && m.result_cap.is_some())
+    projecting(member).is_some()
+}
+
+/// The prelude protocol that declares the projection `member`.
+pub fn projecting(member: &str) -> Option<&'static str> {
+    let declares = |m: &Member| m.name == member && m.result_cap.is_some();
+    (PROTOCOLS.iter().find(|p| p.members.iter().any(declares))).map(|p| p.name)
 }
 
 /// A case of a builtin method's clause, as the prover reads it: the bounds

@@ -389,8 +389,11 @@ OItem = doc* (&'}' / &'@' ^AnnotationTarget / OIntrinsic / OFn)
 // receivers alone, so it takes the builtin's spelling from no other type.
 OIntrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
              Ret? Clause? ';'?
-OFn = 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' +defaults(Param))* / list +defaults(Param) sep ',' until ')') ')'
-      Ret? +nostruct(Clause)? Effects? SkimBody
+// `-> read T` on a method is a projection, as in an `impl` of a protocol.
+OFn = 'fn' name:OName TypeBinder? '(' ( &(SelfCap? 'self') Recv 'self' (',' +defaults(Param))* ')' ('->' RCap? Type)?
+                                      / (Alone / list +defaults(Param) sep ',' until ')') ')' Ret? )
+      +nostruct(Clause)? Effects? SkimBody
+OName = Ident
 
 // ------------------------------------------------------------------ types
 

@@ -1,0 +1,84 @@
+/// A type's own `impl` has projections: a part is read in place, with no protocol for it.
+type Parts = { names: Array<String>, size: Int64 }
+
+type Model = { inner: Parts }
+
+type Other = { names: Array<String> }
+
+type Bag<T> = { items: Array<T>, at: Int64 }
+
+impl Model {
+    /// The parts, which the model keeps.
+    fn parts(self) -> read Parts { return self.inner }
+
+    fn nameAt(read self, i: Int64) -> read String { return self.inner.names[i] }
+
+    fn count(self) -> Int64 { return self.parts().names.length }
+}
+
+impl Other {
+    fn parts(self) -> Array<String> {
+        let mut out: Array<String> = []
+        for n in self.names {
+            out.push("\{n}!")
+        }
+        return out
+    }
+}
+
+impl<T> Bag<T> {
+    fn now(self) -> read T { return self.items[self.at] }
+}
+
+/// A function of a projection's name is another thing: a dot call never means it.
+fn parts(n: Int64) -> Int64 { return n + 1 }
+
+fn joined(p: Parts) -> String {
+    let mut all = ""
+    for n in p.names {
+        all = "\{all}\{n}"
+    }
+    return all
+}
+
+fn model() -> Model { return Model { inner: Parts { names: ["a\{1}", "b\{2}"], size: 7 } } }
+
+test "a part is read, walked and lent" {
+    let m = model()
+    let mut all = ""
+    for n in m.parts().names {
+        all = "\{all}\{n}"
+    }
+    assertEq(all, "a1b2")
+    assertEq(joined(m.parts()), "a1b2")
+    assertEq(m.parts().size, 7)
+    assertEq(m.count(), 2)
+    assertEq(m.nameAt(1), "b2")
+}
+
+test "a loop walks a part of a value with no name" {
+    let mut all = ""
+    for n in model().parts().names {
+        all = "\{all}\{n}"
+    }
+    assertEq(all, "a1b2")
+}
+
+test "a part may have a name" {
+    let m = model()
+    let p = m.parts()
+    assertEq(p.names[0], "a1")
+}
+
+test "a generic type lends a part of its own" {
+    let b = Bag { items: ["x\{1}", "y\{2}"], at: 1 }
+    assertEq(b.now(), "y2")
+}
+
+test "another type's function and a plain one keep the name" {
+    let o = Other { names: ["a\{1}"] }
+    for n in o.parts() {
+        assertEq(n, "a1!")
+    }
+    assertEq(parts(1), 2)
+}

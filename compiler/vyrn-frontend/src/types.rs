@@ -504,8 +504,12 @@ impl Impls {
         if crate::project::is_builtin_container(ty) {
             return None;
         }
-        (self.of_key(&type_key(ty)?))
-            .find_map(|i| Some((i, i.places.iter().find(|f| f.name == name)?)))
+        let key = type_key(ty)?;
+        let of = |own: bool| {
+            (self.of_key(&key).filter(move |i| i.is_own() == own))
+                .find_map(|i| Some((i, i.places.iter().find(|f| f.name == name)?)))
+        };
+        of(true).or_else(|| of(false))
     }
 }
 

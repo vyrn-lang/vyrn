@@ -254,6 +254,7 @@ pull request.
 - `region { ... }` is explicit, a real bump arena, routed lexically. Inference is refused: 0 of 3,758 corpus bindings qualify, and the arena costs up to 1,023x the memory. Reopen with 20 qualifying bindings and a benchmark the arena wins.
 - A heap value inside a `region` cannot go to a `consume` parameter, and in-place append is refused inside a region.
 - There is no view type. A stored view is a source plus a locator (a byte range, a path, a handle), checked at use. A locator adds no heap edge, so it carries no proof obligation.
+- A type's own `impl` may hold projections, `-> read T` alone. They live in an `ImplBlock` whose protocol no source spells (`ast::OWN`), so each site that looks a projection up by its receiver's impls finds them, and no path knows two kinds. A `modify` one is refused: only `atSet` writes through a projection today. The loader renames a function with a projection's name apart, as it does for a builtin's, because the passes after the link know a projection by its name.
 - A projection is spelled `-> read T` or `-> modify T` on an impl member and is inlined at the access site. Projections are never inferred: an inference could turn a 1 ns alias into a 490 us copy with no diff at the call site.
 - An optional projection `-> read Option<T>` is read only by `if let` or `while let`. A protocol may declare a projection, but dispatch through a `<T: P>` bound is refused.
 - No call-shaped assignment (`x.f(i) = v`). Write `setF(modify self, ...)`.
