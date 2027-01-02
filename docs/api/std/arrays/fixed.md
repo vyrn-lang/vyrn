@@ -32,7 +32,7 @@ Moves the elements of `items` into an array on the heap, with room for `more` af
 ## filled
 
 ```vyrn
-fn filled<T, N: UInt32>(x: T) -> Array<T, N>
+fn filled<T: Copy, N: UInt32>(x: T) -> Array<T, N>
 ```
 
 An inline array with a copy of `x` as each element: `let seen: Array<Bool, 64> = filled(false)`.

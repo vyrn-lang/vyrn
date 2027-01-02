@@ -91,7 +91,7 @@ either is 0. Wraps past `Int64`, as `*` does.
 ## isNaN
 
 ```vyrn
-fn isNaN<T>(x: T) -> Bool
+fn isNaN<T: Real>(x: T) -> Bool
 ```
 
 Whether `x` is NaN, the one number that is not equal to itself.
@@ -99,7 +99,7 @@ Whether `x` is NaN, the one number that is not equal to itself.
 ## isFinite
 
 ```vyrn
-fn isFinite<T>(x: T) -> Bool
+fn isFinite<T: Real>(x: T) -> Bool
 ```
 
 Whether `x` is neither an infinity nor NaN.
@@ -132,7 +132,7 @@ The square root, as `x.sqrt()` of a `Float64` gives it.
 ## trunc
 
 ```vyrn
-fn trunc<T>(x: T) -> T
+fn trunc<T: Real>(x: T) -> T
 ```
 
 `x` rounded toward zero to a whole number. Exact. A zero keeps its sign,
@@ -141,7 +141,7 @@ and an infinity or a NaN is returned as it is.
 ## floor
 
 ```vyrn
-fn floor<T>(x: T) -> T
+fn floor<T: Real>(x: T) -> T
 ```
 
 The greatest whole number at or below `x`. Exact, with `trunc`'s zeros,
@@ -150,7 +150,7 @@ infinities and NaN.
 ## ceil
 
 ```vyrn
-fn ceil<T>(x: T) -> T
+fn ceil<T: Real>(x: T) -> T
 ```
 
 The least whole number at or above `x`. Exact; `ceil(-0.5)` is `-0.0`.
@@ -158,7 +158,7 @@ The least whole number at or above `x`. Exact; `ceil(-0.5)` is `-0.0`.
 ## round
 
 ```vyrn
-fn round<T>(x: T) -> T
+fn round<T: Real>(x: T) -> T
 ```
 
 `x` rounded to the nearest whole number, a half away from zero:
@@ -167,7 +167,7 @@ fn round<T>(x: T) -> T
 ## exp
 
 ```vyrn
-fn exp<T>(x: T) -> T
+fn exp<T: Real>(x: T) -> T
 ```
 
 e raised to `x`. Within 1 ulp. NaN gives NaN. Above 709.78, or 88.72 as a
@@ -176,7 +176,7 @@ e raised to `x`. Within 1 ulp. NaN gives NaN. Above 709.78, or 88.72 as a
 ## log
 
 ```vyrn
-fn log<T>(x: T) -> T
+fn log<T: Real>(x: T) -> T
 ```
 
 The natural logarithm of `x`. Within 1 ulp. Zero gives -infinity, a
@@ -185,7 +185,7 @@ negative `x` or NaN gives NaN, and infinity gives infinity.
 ## log2
 
 ```vyrn
-fn log2<T>(x: T) -> T
+fn log2<T: Real>(x: T) -> T
 ```
 
 The logarithm of `x` to base 2, exact at the powers of 2. Within 2 ulps. `log2` and
@@ -194,7 +194,7 @@ The logarithm of `x` to base 2, exact at the powers of 2. Within 2 ulps. `log2` 
 ## log10
 
 ```vyrn
-fn log10<T>(x: T) -> T
+fn log10<T: Real>(x: T) -> T
 ```
 
 The logarithm of `x` to base 10. Within 2 ulps, and exact at the powers of 10
@@ -203,7 +203,7 @@ as a `Float64`.
 ## pow
 
 ```vyrn
-fn pow<T>(x: T, y: T) -> T
+fn pow<T: Real>(x: T, y: T) -> T
 ```
 
 `x` raised to `y`. Within 1 ulp, or 2 as a `Float32`. A `Float64` result is exact
@@ -214,7 +214,7 @@ for zeros and infinities hold.
 ## sin
 
 ```vyrn
-fn sin<T>(x: T) -> T
+fn sin<T: Real>(x: T) -> T
 ```
 
 Sine of `x` radians. Within 1 ulp at every finite `x`; an infinity or NaN
@@ -223,7 +223,7 @@ gives NaN.
 ## cos
 
 ```vyrn
-fn cos<T>(x: T) -> T
+fn cos<T: Real>(x: T) -> T
 ```
 
 Cosine of `x` radians. Within 1 ulp at every finite `x`; an infinity or NaN
@@ -232,7 +232,7 @@ gives NaN.
 ## tan
 
 ```vyrn
-fn tan<T>(x: T) -> T
+fn tan<T: Real>(x: T) -> T
 ```
 
 Tangent of `x` radians. Within 1 ulp at every finite `x`, or 3 as a `Float32`;
@@ -241,7 +241,7 @@ an infinity or NaN gives NaN.
 ## atan
 
 ```vyrn
-fn atan<T>(x: T) -> T
+fn atan<T: Real>(x: T) -> T
 ```
 
 The angle whose tangent is `x`, within [-pi/2, pi/2]. Within 1 ulp, or 2 as a
@@ -250,7 +250,7 @@ The angle whose tangent is `x`, within [-pi/2, pi/2]. Within 1 ulp, or 2 as a
 ## atan2
 
 ```vyrn
-fn atan2<T>(y: T, x: T) -> T
+fn atan2<T: Real>(y: T, x: T) -> T
 ```
 
 The angle of the point (`x`, `y`) from the positive x axis, in radians
@@ -261,7 +261,7 @@ the quadrant as C99 states: `atan2(0.0, -1.0)` is pi and
 ## asin
 
 ```vyrn
-fn asin<T>(x: T) -> T
+fn asin<T: Real>(x: T) -> T
 ```
 
 The angle whose sine is `x`, within [-pi/2, pi/2]. Within 2 ulps, or 3 as a
@@ -270,7 +270,7 @@ The angle whose sine is `x`, within [-pi/2, pi/2]. Within 2 ulps, or 3 as a
 ## acos
 
 ```vyrn
-fn acos<T>(x: T) -> T
+fn acos<T: Real>(x: T) -> T
 ```
 
 The angle whose cosine is `x`, within [0, pi]. Within 2 ulps, or 3 as a
@@ -279,7 +279,7 @@ The angle whose cosine is `x`, within [0, pi]. Within 2 ulps, or 3 as a
 ## expm1
 
 ```vyrn
-fn expm1<T>(x: T) -> T
+fn expm1<T: Real>(x: T) -> T
 ```
 
 `exp(x) - 1`, which keeps its digits if `x` is near zero. Within 2 ulps.
@@ -287,7 +287,7 @@ fn expm1<T>(x: T) -> T
 ## log1p
 
 ```vyrn
-fn log1p<T>(x: T) -> T
+fn log1p<T: Real>(x: T) -> T
 ```
 
 `log(1 + x)`, which keeps its digits if `x` is near zero. Within 2 ulps.
@@ -295,7 +295,7 @@ fn log1p<T>(x: T) -> T
 ## sinh
 
 ```vyrn
-fn sinh<T>(x: T) -> T
+fn sinh<T: Real>(x: T) -> T
 ```
 
 The hyperbolic sine. Within 3 ulps.
@@ -303,7 +303,7 @@ The hyperbolic sine. Within 3 ulps.
 ## cosh
 
 ```vyrn
-fn cosh<T>(x: T) -> T
+fn cosh<T: Real>(x: T) -> T
 ```
 
 The hyperbolic cosine. Within 2 ulps.
@@ -311,7 +311,7 @@ The hyperbolic cosine. Within 2 ulps.
 ## tanh
 
 ```vyrn
-fn tanh<T>(x: T) -> T
+fn tanh<T: Real>(x: T) -> T
 ```
 
 The hyperbolic tangent. Within 3 ulps.
@@ -319,7 +319,7 @@ The hyperbolic tangent. Within 3 ulps.
 ## cbrt
 
 ```vyrn
-fn cbrt<T>(x: T) -> T
+fn cbrt<T: Real>(x: T) -> T
 ```
 
 The cube root of `x`, which may be negative. Within 1 ulp.
@@ -327,7 +327,7 @@ The cube root of `x`, which may be negative. Within 1 ulp.
 ## hypot
 
 ```vyrn
-fn hypot<T>(x: T, y: T) -> T
+fn hypot<T: Real>(x: T, y: T) -> T
 ```
 
 The length of the vector (`x`, `y`), `sqrt(x * x + y * y)` with no overflow

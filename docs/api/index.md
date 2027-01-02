@@ -7,7 +7,6 @@
 - [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
 - [std/binary](std/binary.md) — A reader and a writer for binary files and messages: each keeps its position, so a format is
 - [std/bytes](std/bytes.md) — Whole numbers in an array of bytes, at any offset and in either byte order.
-- [std/bytes/bits](std/bytes/bits.md)
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/codekit](std/codekit.md) — What the components in `std/codekit` share, and the folder itself: code, a diff, Markdown and
 - [std/collections/bit-set](std/collections/bit-set.md) — `BitSet`, a set of whole numbers from 0 up that takes one bit for each number.
@@ -53,9 +52,9 @@
 - [std/generator/symbol-map](std/generator/symbol-map.md) — The symbol map of a generated module: for each
 - [std/generator/syntax](std/generator/syntax.md) — A parser written from a `.syntax` grammar, as ordinary Vyrn code.
 - [std/generator/text-scanner](std/generator/text-scanner.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
+- [std/generator/vyrn-hints](std/generator/vyrn-hints.md) — A rule for Vyrn code that `vyrn check` reports only where a project asks for it.
 - [std/geometry](std/geometry.md) — Shapes in a plane and in space: the nearest place of one to a point, where a ray meets it, and the box around it.
 - [std/geometry/nearby](std/geometry/nearby.md) — Finds which of many shapes are near a place, within a box or first on a ray, without looking at each.
-- [std/generator/vyrn-hints](std/generator/vyrn-hints.md) — A rule for Vyrn code that `vyrn check` reports only where a project asks for it.
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
 - [std/gpu/kernel-tests](std/gpu/kernel-tests.md) — Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
 - [std/gpu/kernels](std/gpu/kernels.md) — A device that runs one function over many indexes, and the CPU's threads as one.

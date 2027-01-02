@@ -64,7 +64,7 @@ fn Vec.w<T, N: UInt32>(modify self: Vec<T, N>) -> modify T
 ## Vec.min
 
 ```vyrn
-fn Vec.min<T, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>) -> Vec<T, N>
+fn Vec.min<T: Num, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>) -> Vec<T, N>
 ```
 
 The lesser of each part and the same part of `other`.
@@ -72,7 +72,7 @@ The lesser of each part and the same part of `other`.
 ## Vec.max
 
 ```vyrn
-fn Vec.max<T, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>) -> Vec<T, N>
+fn Vec.max<T: Num, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>) -> Vec<T, N>
 ```
 
 The greater of each part and the same part of `other`.
@@ -80,7 +80,7 @@ The greater of each part and the same part of `other`.
 ## Vec.times
 
 ```vyrn
-fn Vec.times<T, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>) -> Vec<T, N>
+fn Vec.times<T: Num, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>) -> Vec<T, N>
 ```
 
 Each part times the same part of `other`, as a colored light does with a color.
@@ -88,7 +88,7 @@ Each part times the same part of `other`, as a colored light does with a color.
 ## Vec.dot
 
 ```vyrn
-fn Vec.dot<T, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>) -> T
+fn Vec.dot<T: Num, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>) -> T
 ```
 
 Above 0 if both point to one side. That of two unit vectors is the cosine of their angle.
@@ -96,7 +96,7 @@ Above 0 if both point to one side. That of two unit vectors is the cosine of the
 ## Vec.mix
 
 ```vyrn
-fn Vec.mix<T, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>, k: T) -> Vec<T, N>
+fn Vec.mix<T: Num, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>, k: T) -> Vec<T, N>
 ```
 
 The vector the part `k` of the way to `other`.
@@ -104,7 +104,7 @@ The vector the part `k` of the way to `other`.
 ## Vec.all
 
 ```vyrn
-fn Vec.all<T, N: UInt32>(x: T) -> Vec<T, N>
+fn Vec.all<T: Copy, N: UInt32>(x: T) -> Vec<T, N>
 ```
 
 The vector whose parts are all `x`.
@@ -112,13 +112,13 @@ The vector whose parts are all `x`.
 ## Vec.length
 
 ```vyrn
-fn Vec.length<T, N: UInt32>(self: Vec<T, N>) -> T
+fn Vec.length<T: Real, N: UInt32>(self: Vec<T, N>) -> T
 ```
 
 ## Vec.unit
 
 ```vyrn
-fn Vec.unit<T, N: UInt32>(self: Vec<T, N>) -> Vec<T, N>
+fn Vec.unit<T: Real, N: UInt32>(self: Vec<T, N>) -> Vec<T, N>
 ```
 
 The vector of length 1 that points the same way. That of a vector of length 0 is not a number.
@@ -126,7 +126,7 @@ The vector of length 1 that points the same way. That of a vector of length 0 is
 ## Vec.cross
 
 ```vyrn
-fn Vec.cross<T>(self: Vec<T, 3>, other: Vec<T, 3>) -> Vec<T, 3>
+fn Vec.cross<T: Num>(self: Vec<T, 3>, other: Vec<T, 3>) -> Vec<T, 3>
 ```
 
 The vector at a right angle to both. It points to the viewer if `other` is a turn of `self` against the clock.

@@ -110,7 +110,7 @@ The side of a straight edge: half of a plane if `N` is 2, and half of space if i
 ## ray
 
 ```vyrn
-fn ray<T, N: UInt32>(from: Vec<T, N>, along: Vec<T, N>) -> Ray<T, N>
+fn ray<T: Real, N: UInt32>(from: Vec<T, N>, along: Vec<T, N>) -> Ray<T, N>
 ```
 
 The ray from `from` in the direction `along`, which may have any length. One of length 0 has no
@@ -119,7 +119,7 @@ direction, and its ray meets nothing.
 ## Ray.between
 
 ```vyrn
-fn Ray.between<T, N: UInt32>(from: Vec<T, N>, to: Vec<T, N>) -> Ray<T, N>
+fn Ray.between<T: Real, N: UInt32>(from: Vec<T, N>, to: Vec<T, N>) -> Ray<T, N>
 ```
 
 The ray from `from` through `to`.
@@ -127,7 +127,7 @@ The ray from `from` through `to`.
 ## Ray.at
 
 ```vyrn
-fn Ray.at<T, N: UInt32>(self: Ray<T, N>, distance: T) -> Vec<T, N>
+fn Ray.at<T: Real, N: UInt32>(self: Ray<T, N>, distance: T) -> Vec<T, N>
 ```
 
 The place `distance` along the ray. That at 0 is its start.
@@ -135,7 +135,7 @@ The place `distance` along the ray. That at 0 is its start.
 ## Ray.direction
 
 ```vyrn
-fn Ray.direction<T, N: UInt32>(self: Ray<T, N>) -> Vec<T, N>
+fn Ray.direction<T: Real, N: UInt32>(self: Ray<T, N>) -> Vec<T, N>
 ```
 
 Its direction, of length 1.
@@ -143,7 +143,7 @@ Its direction, of length 1.
 ## plane
 
 ```vyrn
-fn plane<T, N: UInt32>(at: Vec<T, N>, normal: Vec<T, N>) -> Plane<T, N>
+fn plane<T: Real, N: UInt32>(at: Vec<T, N>, normal: Vec<T, N>) -> Plane<T, N>
 ```
 
 The half of space below the surface through `at` whose upper side `normal` points to.
@@ -151,7 +151,7 @@ The half of space below the surface through `at` whose upper side `normal` point
 ## Plane.above
 
 ```vyrn
-fn Plane.above<T, N: UInt32>(self: Plane<T, N>, p: Vec<T, N>) -> T
+fn Plane.above<T: Real, N: UInt32>(self: Plane<T, N>, p: Vec<T, N>) -> T
 ```
 
 How far `p` is above the surface, or below it if less than 0.
@@ -159,7 +159,7 @@ How far `p` is above the surface, or below it if less than 0.
 ## Plane.nearest
 
 ```vyrn
-fn Plane.nearest<T, N: UInt32>(self: Plane<T, N>, p: Vec<T, N>) -> Vec<T, N>
+fn Plane.nearest<T: Real, N: UInt32>(self: Plane<T, N>, p: Vec<T, N>) -> Vec<T, N>
 ```
 
 `p` itself if it is at or below the surface, otherwise the place of the surface nearest to it.
@@ -167,7 +167,7 @@ fn Plane.nearest<T, N: UInt32>(self: Plane<T, N>, p: Vec<T, N>) -> Vec<T, N>
 ## Plane.hit
 
 ```vyrn
-fn Plane.hit<T, N: UInt32>(self: Plane<T, N>, ray: Ray<T, N>) -> Option<Hit<T, N>>
+fn Plane.hit<T: Real, N: UInt32>(self: Plane<T, N>, ray: Ray<T, N>) -> Option<Hit<T, N>>
 ```
 
 Where `ray` meets the surface, from either side.
@@ -175,7 +175,7 @@ Where `ray` meets the surface, from either side.
 ## distance
 
 ```vyrn
-fn distance<S, T, N: UInt32>(shape: S, p: Vec<T, N>) -> T
+fn distance<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(shape: S, p: Vec<T, N>) -> T
 ```
 
 How far `p` is from `shape`: 0 inside it.
@@ -183,7 +183,7 @@ How far `p` is from `shape`: 0 inside it.
 ## touches
 
 ```vyrn
-fn touches<S, T, N: UInt32>(shape: S, ball: Ball<T, N>) -> Bool
+fn touches<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(shape: S, ball: Ball<T, N>) -> Bool
 ```
 
 Whether `ball` and `shape` have a place in common.
@@ -191,7 +191,7 @@ Whether `ball` and `shape` have a place in common.
 ## Box.around
 
 ```vyrn
-fn Box.around<T, N: UInt32>(p: Vec<T, N>) -> Box<T, N>
+fn Box.around<T: Real, N: UInt32>(p: Vec<T, N>) -> Box<T, N>
 ```
 
 The box of one place.
@@ -199,7 +199,7 @@ The box of one place.
 ## Box.with
 
 ```vyrn
-fn Box.with<T, N: UInt32>(self: Box<T, N>, other: Box<T, N>) -> Box<T, N>
+fn Box.with<T: Real, N: UInt32>(self: Box<T, N>, other: Box<T, N>) -> Box<T, N>
 ```
 
 The smallest box that holds both.
@@ -207,7 +207,7 @@ The smallest box that holds both.
 ## Box.grown
 
 ```vyrn
-fn Box.grown<T, N: UInt32>(self: Box<T, N>, by: T) -> Box<T, N>
+fn Box.grown<T: Real, N: UInt32>(self: Box<T, N>, by: T) -> Box<T, N>
 ```
 
 The box with each side moved out by `by`.
@@ -215,13 +215,13 @@ The box with each side moved out by `by`.
 ## Box.middle
 
 ```vyrn
-fn Box.middle<T, N: UInt32>(self: Box<T, N>) -> Vec<T, N>
+fn Box.middle<T: Real, N: UInt32>(self: Box<T, N>) -> Vec<T, N>
 ```
 
 ## Box.holds
 
 ```vyrn
-fn Box.holds<T, N: UInt32>(self: Box<T, N>, p: Vec<T, N>) -> Bool
+fn Box.holds<T: Real, N: UInt32>(self: Box<T, N>, p: Vec<T, N>) -> Bool
 ```
 
 Whether `p` is inside or on the edge.
@@ -229,7 +229,7 @@ Whether `p` is inside or on the edge.
 ## Box.meets
 
 ```vyrn
-fn Box.meets<T, N: UInt32>(self: Box<T, N>, other: Box<T, N>) -> Bool
+fn Box.meets<T: Real, N: UInt32>(self: Box<T, N>, other: Box<T, N>) -> Bool
 ```
 
 Whether both have a place in common. An edge counts.
