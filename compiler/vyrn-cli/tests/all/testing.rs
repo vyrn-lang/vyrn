@@ -933,3 +933,418 @@ test "a call keeps its meaning beside a schema" {
         norm(&out.stderr)
     );
 }
+
+/// Tests that ask for values, and types for them.
+const VALUES: &str = r#"
+import { assert, assertEq } from "std/assert"
+import { print } from "std/io"
+import { Cases, Fails } from "std/test"
+import { anyBetween, anyOf, anyValue, assume } from "std/test/values"
+
+type Kind = "soft" | "solid"
+
+type Order = { id: Int64 where value > 0, kind: Option<Kind>, tags: Array<String> }
+
+type Span = { from: Int64, to: Int64 } where from <= to
+
+type Word = String where value =~ "[a-z]{2,4}-\\d+"
+
+type Leaf = {}
+
+type Node = { left: Tree, right: Tree, n: UInt8 }
+
+type Tree = Leaf | Node
+
+let mut seen = 0
+
+fn depth(t: Tree) -> Int64 {
+    return match t {
+        Leaf => 0,
+        Node(l, r, _) => 1 + depth(l) + depth(r),
+    }
+}
+
+test "holds" {
+    let order = anyValue<Order>()
+    let span = anyValue<Span>()
+    let word = anyValue<Word>()
+    assert(order.id > 0 && span.from <= span.to && word.byteLength >= 4)
+}
+
+test "a field" {
+    let order = anyValue<Order>()
+    print("ran")
+    assertEq(order.tags.length, 0)
+}
+
+test "a rule of two fields" {
+    let span = anyValue<Span>()
+    assert(span.to - span.from < 10)
+}
+
+test "a pattern" {
+    let word = anyValue<Word>()
+    assert(word.byteLength < 6)
+}
+
+test "a type in itself" {
+    let t = anyValue<Tree>()
+    assert(depth(t) < 2)
+}
+
+test "two equal elements" {
+    let xs = anyValue<Array<UInt8>>()
+    for i in 0..xs.length {
+        for j in 0..i {
+            assert(xs[i] != xs[j])
+        }
+    }
+}
+
+test "a number of the source" {
+    let n = anyValue<Int64>()
+    assert(n != 123456789)
+}
+
+test "a character" {
+    let s = anyValue<String>()
+    assertEq(s.byteLength, s.chars().length)
+}
+
+test "an element past the end" {
+    let xs = anyValue<Map<String, (Bool, Float64)>>()
+    let i = anyBetween(0, 5)
+    assertEq(xs.keys()[i], xs.keys()[i])
+}
+
+test "each run starts alike" {
+    let n = anyValue<Int64>()
+    seen = seen + 1
+    assert(seen == 1 && n == n)
+}
+
+@Cases { count: 7 }
+test "some runs" {
+    let n = anyOf([3, 4])
+    assert(n > 2)
+}
+
+test "never met" {
+    let n = anyValue<Int64>()
+    assume(n == 77)
+}
+
+@Fails
+test "fails for one" {
+    let n = anyValue<Int64>()
+    assert(n < 10)
+}
+
+test "asks for none" {
+    print("once")
+}
+"#;
+
+#[test]
+fn a_test_that_asks_for_values_fails_with_the_smallest_ones() {
+    let (code, said) = tested("values", VALUES, &[]);
+    assert_eq!(code, Some(1), "{said}");
+    let head = said.split("test \"never met\"").next().unwrap_or_default();
+    assert_eq!(
+        head,
+        r#"test "holds" ... ok (100 runs)
+ran
+test "a field" ... FAILED: assertion failed at line 40: 1 != 0
+    line 38: order = Order { id: 1, kind: None, tags: [""] }
+test "a rule of two fields" ... FAILED: assertion failed at line 45
+    line 44: span = Span { from: -10, to: 0 }
+test "a pattern" ... FAILED: assertion failed at line 50
+    line 49: word = "aaaa-0"
+test "a type in itself" ... FAILED: assertion failed at line 55
+    line 54: t = Node { left: Leaf, right: Node { left: Leaf, right: Leaf, n: 0 }, n: 0 }
+test "two equal elements" ... FAILED: assertion failed at line 62
+    line 59: xs = [0, 0]
+test "a number of the source" ... FAILED: assertion failed at line 69
+    line 68: n = 123456789
+test "a character" ... FAILED: assertion failed at line 74: 2 != 1
+    line 73: s = "\u{80}"
+test "an element past the end" ... FAILED: array index 0 out of bounds
+    line 78: xs = [:]
+    line 79: i = 0
+test "each run starts alike" ... ok (100 runs)
+test "some runs" ... ok (7 runs)
+"#
+    );
+    assert!(
+        said.contains("write a function that builds such values"),
+        "{said}"
+    );
+    assert!(said.contains("test \"fails for one\" ... ok"), "{said}");
+    assert!(
+        said.contains("once\ntest \"asks for none\" ... ok\n"),
+        "{said}"
+    );
+    assert!(said.ends_with("\n5 passed, 9 failed\n"), "{said}");
+}
+
+#[test]
+fn a_seed_chooses_the_values_and_no_seed_always_the_same() {
+    const ONE: &str = "test \"t\" {\n    let n = anyValue<Int64>()\n    print(\"\\{n}\")\n    assert(n == 1)\n}\n\
+        import { print } from \"std/io\"\nimport { assert } from \"std/assert\"\nimport { anyBetween, anyValue } from \"std/test/values\"\n\
+        test \"u\" {\n    let n = anyBetween(5, 1000000)\n    print(\"\\{n}\")\n}\n";
+    let run = |args: &[&str]| tested(&format!("seeded{}", args.len()), ONE, args).1;
+    assert_eq!(run(&[]), run(&[]));
+    assert_ne!(run(&[]), run(&["--seed", "5"]));
+}
+
+/// Each test hides a fault behind a value that code often forgets, and the values find each.
+#[test]
+fn a_fault_behind_a_forgotten_value_is_found() {
+    const CODE: &str = r#"export fn code(n: Int64) -> Int64 {
+    return if n == 70123 { 1 } else { 0 }
+}
+
+export fn weight(x: Float64) -> Int64 {
+    return if x == 2.718 { 1 } else { 0 }
+}
+"#;
+    const FAULTS: &str = r#"import { assert } from "std/assert"
+import { Cases } from "std/test"
+import { anyValue } from "std/test/values"
+import { code, weight } from "./code"
+
+type Percent = Int64 where value >= 3 && value <= 997
+
+type Name = String where value.byteLength >= 2 && value.byteLength <= 40
+
+@Cases { count: 1000 }
+test "the least Int64" {
+    assert(anyValue<Int64>() != -9223372036854775808)
+}
+
+@Cases { count: 1000 }
+test "the greatest Int64" {
+    assert(anyValue<Int64>() != 9223372036854775807)
+}
+
+@Cases { count: 1000 }
+test "the greatest Int32" {
+    assert(anyValue<Int32>() != 2147483647)
+}
+
+@Cases { count: 1000 }
+test "the greatest UInt64" {
+    assert(anyValue<UInt64>() + 1 != 0)
+}
+
+@Cases { count: 1000 }
+test "minus one" {
+    assert(anyValue<Int64>() != -1)
+}
+
+@Cases { count: 1000 }
+test "past 32 bits" {
+    assert(anyValue<Int64>() != 4294967296)
+}
+
+@Cases { count: 1000 }
+test "a sum one too large" {
+    let a = anyValue<Int64>()
+    let b = anyValue<Int64>()
+    assert(a <= 1 || b <= 1 || a + b != -9223372036854775808)
+}
+
+@Cases { count: 1000 }
+test "a difference past Int64" {
+    let a = anyValue<Int64>()
+    let b = anyValue<Int64>()
+    assert((a < b) == (a - b < 0))
+}
+
+@Cases { count: 1000 }
+test "two equal numbers" {
+    let a = anyValue<Int64>()
+    let b = anyValue<Int64>()
+    assert(a != b || a < 1000)
+}
+
+@Cases { count: 1000 }
+test "NaN" {
+    let x = anyValue<Float64>()
+    assert(x == x)
+}
+
+@Cases { count: 1000 }
+test "an infinity" {
+    let x = anyValue<Float64>()
+    assert(x != 1.0 / 0.0)
+}
+
+@Cases { count: 1000 }
+test "minus zero" {
+    let x = anyValue<Float64>()
+    assert(x != 0.0 || 1.0 / x > 0.0)
+}
+
+@Cases { count: 1000 }
+test "the largest Float64" {
+    let x = anyValue<Float64>()
+    assert(!(x > 1.0e308) || x == 1.0 / 0.0)
+}
+
+@Cases { count: 1000 }
+test "a subnormal" {
+    let x = anyValue<Float64>()
+    assert(x <= 0.0 || x > 1.0e-310)
+}
+
+@Cases { count: 1000 }
+test "the largest Float32" {
+    let x = Float64(anyValue<Float32>())
+    assert(!(x > 3.4e38) || x == 1.0 / 0.0)
+}
+
+@Cases { count: 1000 }
+test "an empty text" {
+    assert(anyValue<String>() != "")
+}
+
+@Cases { count: 1000 }
+test "a zero byte" {
+    assert(!anyValue<String>().contains("\u{0}"))
+}
+
+@Cases { count: 1000 }
+test "four bytes" {
+    for c in anyValue<String>().chars() {
+        assert(Int64(c) < 65536)
+    }
+}
+
+@Cases { count: 1000 }
+test "a long text" {
+    assert(anyValue<String>().byteLength < 200)
+}
+
+@Cases { count: 1000 }
+test "a long array" {
+    assert(anyValue<Array<UInt8>>().length < 250)
+}
+
+@Cases { count: 1000 }
+test "two equal texts" {
+    let a = anyValue<String>()
+    assert(a.byteLength < 2 || anyValue<String>() != a)
+}
+
+@Cases { count: 1000 }
+test "the ends of a range" {
+    let n = anyValue<Percent>()
+    assert(n != 997)
+}
+
+@Cases { count: 1000 }
+test "the longest name" {
+    assert(anyValue<Name>().byteLength != 40)
+}
+
+@Cases { count: 1000 }
+test "a number of another file" {
+    assert(code(anyValue<Int64>()) == 0)
+}
+
+@Cases { count: 1000 }
+test "a float of another file" {
+    assert(weight(anyValue<Float64>()) == 0)
+}
+"#;
+    let dir = scratch("forgotten");
+    std::fs::write(dir.join("code.vyrn"), CODE).unwrap();
+    let file = dir.join("t.vyrn");
+    std::fs::write(&file, FAULTS).unwrap();
+    let out = vyrn().arg("test").arg(&file).output().unwrap();
+    let said = norm(&out.stdout);
+    let missed: Vec<&str> = said.lines().filter(|l| l.contains("... ok")).collect();
+    assert!(missed.is_empty(), "{missed:#?}");
+    assert!(
+        said.ends_with("\n0 passed, 25 failed\n"),
+        "{said}{}",
+        norm(&out.stderr)
+    );
+}
+
+/// A kept case with one value of it chosen anew reaches a line that no 100 runs reach.
+#[test]
+fn fuzzing_puts_a_forgotten_value_in_each_place() {
+    const THREE: &str = r#"import { assert } from "std/assert"
+import { anyValue } from "std/test/values"
+
+type Three = { a: Int64, b: Int64, c: Float64 }
+
+fn read(t: Three) -> Int64 {
+    if t.a != 9223372036854775807 {
+        return 0
+    }
+    if t.b != 4294967296 {
+        return 1
+    }
+    if t.c == t.c {
+        return 2
+    }
+    return 3
+}
+
+test "three" {
+    assert(read(anyValue<Three>()) < 3)
+}
+"#;
+    let (_, said) = tested("three", THREE, &["--fuzz", "30"]);
+    let found = "Three { a: 9223372036854775807, b: 4294967296, c: 0.0 / 0.0 }";
+    assert!(said.contains(found), "{said}");
+}
+
+#[test]
+fn a_case_that_fuzzing_finds_is_kept_and_repeated() {
+    const DEEP: &str = r#"
+import { assert } from "std/assert"
+import { anyValue } from "std/test/values"
+
+fn read(b: Array<UInt8>) -> Int64 {
+    if b.length < 3 {
+        return 0
+    }
+    if b[0] != 'V' {
+        return 1
+    }
+    if b[1] != 'Y' {
+        return 2
+    }
+    return 10 / (Int64(b[2]) - 9)
+}
+
+test "any bytes" {
+    let b = anyValue<Array<UInt8>>()
+    assert(read(b) < 100)
+}
+"#;
+    let dir = scratch("fuzz");
+    let file = dir.join("t.vyrn");
+    std::fs::write(&file, DEEP).unwrap();
+    let run = |args: &[&str]| {
+        let out = vyrn().arg("test").arg(&file).args(args).output().unwrap();
+        norm(&out.stdout)
+    };
+    assert_eq!(
+        run(&[]),
+        "test \"any bytes\" ... ok (100 runs)\n\n1 passed, 0 failed\n"
+    );
+    let found = "test \"any bytes\" ... FAILED: division by zero\n    line 19: b = [86, 89, 9]\n";
+    let fuzzed = run(&["--fuzz", "60"]);
+    assert!(fuzzed.starts_with(found), "{fuzzed}");
+    let kept = std::fs::read_to_string(dir.join("cases/t.txt")).unwrap();
+    assert!(
+        kept.starts_with("test \"any bytes\"\n# b = [86, 89, 9]\n"),
+        "{kept}"
+    );
+    assert!(run(&[]).starts_with(found), "the kept case fails again");
+}

@@ -1,13 +1,41 @@
 /// The main page: the program beside its heading, the groups of key features, the engines
 /// its charts compare, what comes with the language, and where a reader goes next.
 import type {
-    HomePage, Feature, Tried, Charted, Try, Written, Played, Step, Marked, Booked, Typed, Bare,
+    HomePage, Claim, Feature, Tried, Charted, Try, Written, Played, Step, Marked, Booked, Typed,
+    Bare,
     Gate, Columns, Odds, Figures, Figure, Board, Lanes, Lane, Parsed, Bit, Browser, Grid, Rack,
     Door,
 } from "./app/shape"
 
 HomePage {
-    opening: "age.vyrn",
+    opening: "bills.vyrn",
+    claims: [
+        Claim {
+            says: "Types with rules",
+            group: "rules",
+            lines: ["type Percent", "let tax"],
+        },
+        Claim {
+            says: "Proofs at compile time",
+            group: "rules",
+            lines: ["let sorted", "return sorted.length"],
+        },
+        Claim {
+            says: "No garbage collector",
+            group: "memory",
+            lines: ["fn countLarge", "print(\"\\{countLarge"],
+        },
+        Claim {
+            says: "One function for CPU and GPU",
+            group: "targets",
+            lines: ["fn withTax", "let device", "let sums"],
+        },
+        Claim {
+            says: "Your own language in the code",
+            group: "languages",
+            lines: ["import { parsedLedger", "let bills"],
+        },
+    ],
     groups: [
         Feature {
             id: "rules",

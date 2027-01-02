@@ -1,0 +1,5 @@
+import { anyValue } from "std/test/values"
+
+test "a function is no value a test can ask for" {
+    let f = anyValue<fn(Int64) -> Int64>()
+}

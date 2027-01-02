@@ -1,0 +1,62 @@
+// What turns read from outside by another name: the length of an array or a text that they
+// read too, also in a record, and an `Option`, which the program holds in no memory.
+
+import { print } from "std/io"
+import { Cpu, Kernels } from "std/gpu/kernels"
+
+type Row = {
+    name: String,
+    cells: Array<Int64>,
+}
+
+fn lengths(cpu: Cpu, row: Row) -> Int64 {
+    let n = row.cells.length
+    let letters = row.name.byteLength
+    let mut total = 0
+    parallel i in cpu.lanes(n) {
+        total += row.cells[i] * n + letters + row.name.byteLength
+    }
+    return total
+}
+
+fn whole(cpu: Cpu, cells: Array<Int64>) -> Int64 {
+    let n = cells.length
+    let mut total = 0
+    parallel i in cpu.lanes(n) {
+        total += cells[i] * n
+    }
+    return total
+}
+
+fn options(cpu: Cpu, n: Int64) -> Int64 {
+    let some: Option<Int64> = if n > 2 { Some(n) } else { None }
+    let none: Option<Int64> = if n > 99 { Some(n) } else { None }
+    let mut total = 0
+    parallel i in cpu.lanes(n) {
+        total += match some { Some(x) => x, None => 100 }
+        total += match none { Some(x) => x, None => 1000 }
+    }
+    return total
+}
+
+fn words(cpu: Cpu, out: modify Array<String>, row: Row) {
+    let n = out.length
+    let some: Option<Int64> = if n > 2 { Some(n) } else { None }
+    parallel i in cpu.lanes(out.length) {
+        let end = match some { Some(x) => "\{x + n}", None => "!" }
+        out[i] = out[i] + row.name + end
+    }
+}
+
+fn main() -> Int64 {
+    let cpu = Cpu.threads()
+    let row = Row { name: "four", cells: [4, 5, 6] }
+    print(lengths(cpu, row)) // 69
+    print(whole(cpu, row.cells)) // 45
+    print(options(cpu, 2)) // 2200
+    print(options(cpu, 3)) // 3009
+    let mut out = ["a", "b", "c", "d"]
+    words(cpu, out, row)
+    print(out) // [afour8, bfour8, cfour8, dfour8]
+    return 0
+}

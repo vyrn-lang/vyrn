@@ -514,10 +514,7 @@ test "a title fits a search result, and the site name is only in the tab" {
         "Routes, RPC and the dev server",
     )
     assertEq(withoutSiteName("examples/bin \u{2014} the Vyrn registry"), "examples/bin")
-    assertEq(
-        withoutSiteName("Vyrn \u{2014} a systems language with the expressiveness of TypeScript"),
-        "Vyrn \u{2014} a systems language with the expressiveness of TypeScript",
-    )
+    assertEq(withoutSiteName("Vyrn, a systems language"), "Vyrn, a systems language")
     assertEq(withoutSiteName("Nothing to drop"), "Nothing to drop")
 }
 

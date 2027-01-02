@@ -1073,3 +1073,41 @@ fn any_value_may_stand_as_a_statement() {
         assert_eq!(runs("statement", &src), "ran\n", "{value}");
     }
 }
+
+/// A call that lends two fields of `xs[1]` states the same bounds check twice, and the
+/// first proves the second. So the place evaluated first runs the first of them.
+#[test]
+fn two_fields_of_one_element_are_lent_to_one_call() {
+    let src = |count: &str| {
+        format!(
+            r#"import {{ print }} from "std/io"
+type Bus = {{ left: Array<Int64>, right: Array<Int64> }}
+type Hall = {{ at: Int64 }}
+impl Hall {{
+    fn ring(modify self, left: modify Array<Int64>, right: modify Array<Int64>) {{
+        self.at = self.at + left[0]
+        left[0] = right[0]
+        right[0] = self.at
+    }}
+}}
+type Live = {{ halls: Array<Hall>, buses: Array<Bus> }}
+fn step(live: modify Live) {{
+    for h in 0..live.halls.length {{
+        live.halls[h].ring(live.buses[1].left, live.buses[1].right)
+    }}
+}}
+fn main() -> Int64 {{
+    let mut buses: Array<Bus> = []
+    for i in 0..{count} {{ buses.push(Bus {{ left: [i * 2], right: [i * 2 + 1] }}) }}
+    let mut live = Live {{ halls: [Hall {{ at: 7 }}], buses: buses }}
+    step(live)
+    print("\{{live.halls[0].at}} \{{live.buses[1].left[0]}} \{{live.buses[1].right[0]}}")
+    return 0
+}}
+"#
+        )
+    };
+    assert_eq!(runs("lent-twice", &src("2")), "9 3 9\n");
+    let err = runs("lent-past-the-end", &src("1"));
+    assert!(err.contains("array index 1 out of bounds"), "{err}");
+}

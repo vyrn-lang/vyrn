@@ -5,12 +5,14 @@
 //! one child `vyrn test` per file, so files run at the same time and share no
 //! state; each child hands its results back as the `json` reporter's document.
 
+use super::cases::{self, Case as Drawn, Given};
 use super::coverage::Coverage;
 use super::*;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 use vyrn_frontend::ast::NamedBlock;
 use vyrn_frontend::bodies::{door, plan_door, Doors, FLUSH_DOOR};
+use vyrn_frontend::loader::{CASE_BEGIN, CASE_TEXT};
 use vyrn_frontend::mock::UNMOCK;
 use vyrn_frontend::schema::{parse_json, Json};
 
@@ -416,6 +418,8 @@ struct Asked {
     seed: Option<u64>,
     /// The limit of a run with no `@Timeout`.
     timeout: Option<u64>,
+    /// How long to go on with each test that asks for values.
+    fuzz: Option<Duration>,
     /// Keeps each snapshot that differs, and removes those no test reads.
     update: bool,
     /// Whether to print what the tests ran.
@@ -465,6 +469,7 @@ impl Asked {
             bail: positive("--bail")?.map_or(usize::MAX, |n| n as usize),
             seed,
             timeout: positive("--timeout")?,
+            fuzz: positive("--fuzz")?.map(Duration::from_secs),
             update: call.has("--update"),
             coverage: call.has("--coverage") || least.is_some(),
             least,
@@ -473,19 +478,11 @@ impl Asked {
     }
 }
 
-/// Puts `xs` in an order that `seed` alone decides (Fisher and Yates' shuffle over
-/// the splitmix64 generator).
+/// Puts `xs` in an order that `seed` alone decides (Fisher and Yates' shuffle).
 fn shuffle<T>(xs: &mut [T], seed: u64) {
-    let mut state = seed;
-    let mut next = || {
-        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    };
+    let mut random = cases::Random(seed);
     for i in (1..xs.len()).rev() {
-        xs.swap(i, (next() % (i as u64 + 1)) as usize);
+        xs.swap(i, random.below(i + 1));
     }
 }
 
@@ -565,6 +562,7 @@ pub(super) fn check_benches(p: &Project, path: &str, loaded: Loaded, doors: &Doo
         bail: usize::MAX,
         seed: None,
         timeout: None,
+        fuzz: None,
         update: false,
         coverage: false,
         least: None,
@@ -673,9 +671,14 @@ struct Plan {
     only: bool,
     attempts: u32,
     runs: u32,
+    /// How many runs with other values a test that asks for values gets.
+    cases: u32,
     /// In milliseconds; 0 where the block sets none.
     timeout: u64,
 }
+
+/// The milliseconds a run under `--fuzz` may take that nothing else limits.
+const FUZZ_LIMIT: u64 = 5000;
 
 /// The phases of `std/test`'s hooks, by the names its plan gives.
 const BEFORE_ALL: &str = "before all";
@@ -694,6 +697,7 @@ impl Plan {
             only: false,
             attempts: 1,
             runs: 1,
+            cases: cases::CASES,
             timeout: 0,
         }
     }
@@ -713,6 +717,7 @@ impl Plan {
             only: flag("only"),
             attempts: num("attempts")?.max(1.0) as u32,
             runs: num("runs")?.max(1.0) as u32,
+            cases: num("cases")?.max(1.0) as u32,
             timeout: num("timeout")?.max(0.0) as u64,
         })
     }
@@ -769,7 +774,7 @@ fn run_bodies(
     asked: &Asked,
 ) -> Result<FileRun, ExitCode> {
     let bodies: Vec<NamedBlock> = doors.of(&prog).into_iter().cloned().collect();
-    prog.host.cover = asked.covers();
+    prog.host.cover = asked.covers() || asked.fuzz.is_some();
     let (main, world) = vyrn_lower::without_main(&mut prog, world);
     keep_to_exit(world.clone());
     // A body that reaches a `gen fn` compiles the module as a generator host;
@@ -833,12 +838,16 @@ fn run_bodies(
             )?;
         }
     }
-    let limit = |k: usize| match (plans[k].timeout, asked.timeout) {
+    let all = asked.timeout.or(asked.fuzz.map(|_| FUZZ_LIMIT));
+    let limit = |k: usize| match (plans[k].timeout, all) {
         _ if profile.is_some() => None,
         (0, all) => all.map(Duration::from_millis),
         (own, _) => Some(Duration::from_millis(own)),
     };
     how.limited = (0..bodies.len()).any(|k| limit(k).is_some());
+    // A test that asks for values prints only in the run its report shows.
+    let draws = prog.functions.iter().any(|f| f.name == CASE_BEGIN);
+    how.capture_stdout = draws;
 
     let (mut res, _) = failed(wasmrun::start(&bytes, &how, gen()))?;
     say(&res.drain_err());
@@ -875,6 +884,15 @@ fn run_bodies(
 
     let mocks = prog.functions.iter().any(|f| f.name == UNMOCK);
 
+    // What the bodies wrote to standard error, where `draws` holds it back.
+    let said = std::cell::RefCell::new(String::new());
+    let hear = |res: &mut wasmrun::Resident| {
+        let text = std::mem::take(&mut *said.borrow_mut());
+        if draws {
+            print_bytes(&res.drain_out());
+            say(&text);
+        }
+    };
     // The failure of each body, or `None`. A hook's names the hook.
     let enter = |res: &mut wasmrun::Resident, k: usize| {
         res.limit(limit(k));
@@ -884,7 +902,10 @@ fn run_bodies(
         if message.is_none() {
             res.call_body(FLUSH_DOOR);
         }
-        say(&rest);
+        if !draws {
+            say(&rest);
+        }
+        *said.borrow_mut() += &rest;
         message.map(|m| match plans[k].hook() {
             true => format!("{} {:?}: {m}", plans[k].phase, bodies[k].name),
             false => m,
@@ -930,11 +951,28 @@ fn run_bodies(
     for &k in hooks[0].iter().filter(|_| any) {
         let from = Instant::now();
         fresh(&mut res);
-        if let (None, Some(m)) = (&stopped, enter(&mut res, k)) {
+        let failure = enter(&mut res, k);
+        hear(&mut res);
+        if let (None, Some(m)) = (&stopped, failure) {
             stopped = Some(m.clone());
             ends(&mut run, k, Status::Failed, m, 1, millis(from));
         }
     }
+    let source = match draws {
+        true => std::fs::read_to_string(path).unwrap_or_default(),
+        false => String::new(),
+    };
+    if draws {
+        let sources = super::coverage::own_sources(&prog, path);
+        failed(cases::words(&sources, &mut res))?;
+    }
+    let steers = match (&covered, asked.fuzz) {
+        (Some(rows), Some(_)) => super::coverage::own_lines(&prog, path, rows),
+        _ => Vec::new(),
+    };
+    let kept = cases::Kept::of_file(path);
+    // What the line counters held after the last case, and what to say of each fuzzed test.
+    let (mut counted, mut fuzzed) = (Vec::new(), Vec::new());
     for &k in &tests {
         if run.count(Status::Failed) >= asked.bail {
             break;
@@ -947,22 +985,78 @@ fn run_bodies(
             continue;
         }
         let from = Instant::now();
-        let mut once = || {
-            fresh(&mut res);
-            let mut failure = hooks[1].iter().find_map(|&h| enter(&mut res, h));
-            if failure.is_none() {
-                failure = match (enter(&mut res, k), plan.fails) {
-                    (Some(_), true) => None,
-                    (None, true) => Some("it passed, and @Fails says it must not".to_string()),
-                    (m, false) => m,
-                };
-            }
+        // What failed of the test, and what of the hooks around it.
+        let bare = |res: &mut wasmrun::Resident| {
+            fresh(res);
+            let mut around = hooks[1].iter().find_map(|&h| enter(res, h));
+            let own = match around {
+                None => enter(res, k),
+                Some(_) => None,
+            };
             // Each hook after runs, whatever failed before it.
             for &h in &hooks[2] {
-                let after = enter(&mut res, h);
-                failure = failure.or(after);
+                let after = enter(res, h);
+                around = around.or(after);
             }
-            failure
+            (own, around)
+        };
+        let meant = |own: Option<String>| match (own, plan.fails) {
+            (Some(_), true) => None,
+            (None, true) => Some(cases::NEVER_FAILED.to_string()),
+            (m, false) => m,
+        };
+        // The one run of a test that asked for no value.
+        let mut first = None;
+        if draws {
+            // Each case starts from the state the test before left, so it fails alike again.
+            let mark = res.mark();
+            let mut one = |given: &Given| -> Result<Drawn, String> {
+                if let Some(mark) = &mark {
+                    res.back_to(mark);
+                }
+                given.tell(&mut res)?;
+                let (own, around) = bare(&mut res);
+                let told = res.ask_text(CASE_TEXT, &[])?;
+                let printed = res.drain_out();
+                let text = std::mem::take(&mut *said.borrow_mut());
+                let lines = match asked.fuzz {
+                    Some(_) => cases::ran(&mut counted, res.line_counters(), &steers),
+                    None => Vec::new(),
+                };
+                Drawn::read(&told, own, around, (printed, text), lines)
+            };
+            let hunt = cases::Hunt {
+                name: &bodies[k].name,
+                cases: plan.cases,
+                fails: plan.fails,
+                seed: asked.seed.unwrap_or(0),
+                source: &source,
+                fuzz: asked.fuzz,
+                kept: &kept,
+            };
+            match failed(hunt.test(&mut one))? {
+                cases::Found::Plain(case) => {
+                    print_bytes(&case.printed.0);
+                    say(&case.printed.1);
+                    first = Some((case.own, case.around));
+                }
+                cases::Found::Hunted(found) => {
+                    print_bytes(&found.printed.0);
+                    say(&found.printed.1);
+                    fuzzed.extend(found.note);
+                    let (status, message, ran) = match found.failure {
+                        None => (Status::Passed, String::new(), found.runs),
+                        Some(why) => (Status::Failed, why, 1),
+                    };
+                    ends(&mut run, k, status, message, ran, millis(from));
+                    continue;
+                }
+            }
+        }
+        let mut once = || {
+            let (own, around) = first.take().unwrap_or_else(|| bare(&mut res));
+            hear(&mut res);
+            around.or_else(|| meant(own))
         };
         let (mut ran, mut failure) = (0, None);
         for _ in 0..plan.runs {
@@ -987,7 +1081,9 @@ fn run_bodies(
     for &k in hooks[3].iter().filter(|_| any) {
         let from = Instant::now();
         fresh(&mut res);
-        if let Some(m) = enter(&mut res, k) {
+        let failure = enter(&mut res, k);
+        hear(&mut res);
+        if let Some(m) = failure {
             ends(&mut run, k, Status::Failed, m, 1, millis(from));
         }
     }
@@ -996,10 +1092,11 @@ fn run_bodies(
         && run.left_out == 0
         && run.cases.len() == tests.len()
         && run.cases.iter().all(|c| c.status == Status::Passed);
-    if let Some(rows) = &covered {
+    if let Some(rows) = covered.as_ref().filter(|_| asked.covers()) {
         run.coverage = Coverage::read(&prog, main.as_ref(), path, res.line_counts(rows));
     }
     run.notes = snapshots.notes(res.opened(), whole);
+    run.notes.extend(fuzzed);
 
     if let Some(((_, stamp), measured)) = profile.zip(res.profile()) {
         let spelled = |name: &str| {
@@ -1012,6 +1109,14 @@ fn run_bodies(
     }
     keep_to_exit((prog, main, res));
     Ok(run)
+}
+
+/// Passes what a guest wrote to standard output through.
+fn print_bytes(bytes: &[u8]) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(bytes);
+    let _ = out.flush();
 }
 
 /// Passes what a guest wrote to standard error through.

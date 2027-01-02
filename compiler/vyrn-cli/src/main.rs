@@ -19,6 +19,7 @@ use vyrn_lower::provenance;
 
 use vyrn_codegen::toolchain::find_clang;
 
+mod cases;
 mod coverage;
 mod nativec;
 mod profile;
@@ -513,7 +514,8 @@ const COMMANDS: &[Cmd] = &[
         Flag("--bail", Some("N"), "stops after N failures"),
         Flag("--timeout", Some("ms"), "fails a test that runs longer, where its `@Timeout` sets no other limit"),
         Flag("--shuffle", None, "runs each file's tests in another order every time, and prints the seed"),
-        Flag("--seed", Some("N"), "the order --shuffle printed, again"),
+        Flag("--seed", Some("N"), "the order --shuffle printed, again; also chooses the values of tests that ask for some (std/test/values)"),
+        Flag("--fuzz", Some("seconds"), "goes on for this long with each test that asks for values, steered towards code no run has reached; keeps what fails in `cases/`"),
         Flag("--jobs", Some("N"), "how many files run at a time (default: the machine's cores)"),
         Flag("--shard", Some("i/n"), "runs the i-th of n equal parts of the files, for CI jobs side by side"),
         Flag("--reporter", Some("name[=file]"), "list, dots or failures print as the tests run; json, junit and github write a document, to the file or standard output. May be given again"),

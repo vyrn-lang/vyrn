@@ -1,0 +1,1 @@
+a_result_clause_of_a_body_without_a_return.vyrn:1:4: function `half` must return Int64 on all paths

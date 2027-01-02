@@ -138,20 +138,11 @@ impl Coverage {
         root: &str,
         counts: Vec<(String, Vec<(u32, u64)>)>,
     ) -> Coverage {
-        let std = std_root();
-        let in_std = |f: &str| std.as_deref().is_some_and(|s| f.starts_with(s));
-        let own = |f: &str| {
-            let skipped = f
-                .split('/')
-                .any(|part| vyrn_frontend::manifest::NO_SOURCE.contains(&part));
-            let of_std = in_std(f) && !in_std(&absolute(root));
-            !skipped && !of_std && vyrn_frontend::loader::generated_importer(f).is_none()
-        };
+        let own = owned(root);
         let mut rows: HashMap<&str, Vec<&[(u32, u64)]>> = HashMap::new();
         let mut inner: HashMap<&str, Vec<&[(u32, u64)]>> = HashMap::new();
         for (name, lines) in &counts {
-            let of = name.trim_start_matches(LAMBDA);
-            let of = vyrn_frontend::ast::full_name(of).unwrap_or(of);
+            let of = counted(name);
             let to = match name.starts_with(LAMBDA) {
                 true => &mut inner,
                 false => &mut rows,
@@ -303,6 +294,60 @@ impl Coverage {
         }
         out
     }
+}
+
+/// Whether a file is of the project whose file `root` is tested: no dependency, and of std only
+/// where `root` is.
+fn owned(root: &str) -> impl Fn(&str) -> bool {
+    let std = std_root();
+    let in_std = move |f: &str| std.as_deref().is_some_and(|s| f.starts_with(s));
+    let std_too = in_std(&absolute(root));
+    move |f| {
+        let skipped = f
+            .split('/')
+            .any(|part| vyrn_frontend::manifest::NO_SOURCE.contains(&part));
+        !skipped
+            && (std_too || !in_std(f))
+            && vyrn_frontend::loader::generated_importer(f).is_none()
+    }
+}
+
+/// The name in the program of the function that the counters call `name`.
+fn counted(name: &str) -> &str {
+    let of = name.trim_start_matches(LAMBDA);
+    vyrn_frontend::ast::full_name(of).unwrap_or(of)
+}
+
+/// The text of each file of the project ([`owned`]) that `program` has a function of, and of
+/// `root`.
+pub(super) fn own_sources(program: &Program, root: &str) -> Vec<String> {
+    let own = owned(root);
+    let modules = program.functions.iter().filter_map(|f| f.module.as_ref());
+    let files: std::collections::BTreeSet<&str> = (modules.map(|m| m.as_str()))
+        .filter(|f| own(f))
+        .chain([root])
+        .collect();
+    let text = |f: &str| std::fs::read_to_string(f).unwrap_or_default();
+    files.into_iter().map(text).collect()
+}
+
+/// For each counter that `rows` names, whether it counts a line of the project's own code
+/// ([`owned`]).
+pub(super) fn own_lines(program: &Program, root: &str, rows: &str) -> Vec<bool> {
+    let own = owned(root);
+    let mut of: HashMap<&str, bool> = HashMap::new();
+    for f in &program.functions {
+        let file = f.module.as_ref().map_or(root, |m| m.as_str());
+        of.insert(f.name.as_str(), own(file));
+    }
+    let mut out = Vec::new();
+    for row in rows.lines() {
+        let mut fields = row.split('\t');
+        let name = counted(fields.next().unwrap_or_default());
+        let is = of.get(name).copied().unwrap_or(false);
+        out.extend(fields.map(|_| is));
+    }
+    out
 }
 
 /// How the emitter names a lambda's body, before the function that holds it.

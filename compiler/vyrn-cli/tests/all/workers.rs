@@ -122,6 +122,7 @@ fn turns_at_once_give_what_they_give_in_order() {
     // run that failed on its worker would run again in the program, and count for less.
     for (name, jobs) in [
         ("lanes.vyrn", None),
+        ("lane_reads.vyrn", None),
         ("lane_shapes.vyrn", Some(417)),
         ("lane_totals.vyrn", Some(138)),
         ("lane_nested.vyrn", None),
@@ -179,6 +180,7 @@ fn turns_at_once_stop_where_the_loop_in_order_does() {
 fn turns_in_place_give_what_they_give_in_order() {
     for (name, code, loops) in [
         ("lanes.vyrn", 0, 4),
+        ("lane_reads.vyrn", 0, 1),
         ("lane_shapes.vyrn", 0, 44),
         ("lane_totals.vyrn", 0, 36),
         ("lane_claims.vyrn", 1, 1),

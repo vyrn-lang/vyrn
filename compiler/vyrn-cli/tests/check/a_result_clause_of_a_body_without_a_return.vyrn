@@ -1,0 +1,6 @@
+fn half(n: Int64) -> Int64 where value <= n {
+}
+
+fn main() -> Int64 {
+    return half(4)
+}

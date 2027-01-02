@@ -881,7 +881,7 @@ pub fn predicate_equal_lengths(pred: &Expr) -> Vec<(String, String)> {
 }
 
 /// The first `value =~ "..."` pattern in a predicate conjunction, unanchored.
-fn predicate_pattern(pred: &Expr) -> Option<String> {
+pub(crate) fn predicate_pattern(pred: &Expr) -> Option<String> {
     if let Expr::Binary { op, lhs, rhs, .. } = pred {
         match op {
             BinOp::And => return predicate_pattern(lhs).or_else(|| predicate_pattern(rhs)),

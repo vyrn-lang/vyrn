@@ -9208,3 +9208,28 @@ fn main() -> Int64 {
         assert_eq!(err, "error: array index -1 out of bounds\n", "{src}");
     }
 }
+
+/// The kernel checks a proof about a large constant by a recursion in unary. It gives up before
+/// the end of its stack, so the check stays and the program builds.
+#[test]
+fn a_proof_about_a_large_constant_ends_and_keeps_its_check() {
+    let dir = scratch("elide");
+    let file = dir.join("p.vyrn");
+    let src = r#"fn main() -> Int64 {
+    let n: Int64 = if 5 <= -1 { 0 } else { "four".byteLength + 4611686018427387904 }
+    let c: String = if n > 2 { "x" } else { "y" }
+    let xs: Array<Bool> = [n < n]
+    let ys: Array<Array<String>> = [[c.copy()]]
+    if xs[n] {
+        print(ys[n])
+    }
+    return 0
+}
+"#;
+    std::fs::write(&file, common::with_imports(src)).unwrap();
+    let (err, _) = run_oracle(&dir, &file, "main");
+    assert_eq!(
+        err,
+        "error: array index 4611686018427387908 out of bounds\n"
+    );
+}

@@ -101,9 +101,8 @@ pub fn state(body: &mut Body, tys: &Types<'_>) {
         body, tys, &mut stmts, &mut lines, &none, &exits, &mut moves, &mut fresh,
     );
     body.names.append(&mut fresh);
-    if let Some(e) = (body.ensures.as_ref()).filter(|e| e.checks() && !crate::core::returns(&stmts))
-    {
-        let guard = clause_check(body, None);
+    let ends = (body.ensures.as_ref()).filter(|e| e.checks() && !crate::core::returns(&stmts));
+    if let Some((e, guard)) = ends.and_then(|e| Some((e, clause_check(body, None)?))) {
         stmts.push(St::Check(row(
             &mut lines,
             e.line,
@@ -569,10 +568,8 @@ fn ensured(body: &Body, value: Option<&Val>) -> [Option<(Raises, Guard)>; 2] {
             .position(|(m, p, _)| *m == k && p.as_deref() == part)?;
         Some(Val::Name(body.olds[at]))
     };
-    let payload: Vec<Atom> = (e.payload_over(value, &param, &old))
-        .map(|a| a.expect("a payload comparison's operands are on hand"))
-        .collect();
-    let proof = (e.clause.clone()).map(|says| {
+    let payload: Option<Vec<Atom>> = e.payload_over(value, &param, &old).collect();
+    let proof = (e.clause.clone()).zip(payload).map(|(says, payload)| {
         let guard = Guard::Clause {
             atoms: payload,
             or: Vec::new(),
@@ -581,15 +578,16 @@ fn ensured(body: &Body, value: Option<&Val>) -> [Option<(Raises, Guard)>; 2] {
         };
         (Raises::Payload, guard)
     });
-    let check = e
-        .checks()
-        .then(|| (Raises::Result, clause_check(body, value)));
+    let check = (e.checks().then(|| clause_check(body, value)).flatten())
+        .map(|guard| (Raises::Result, guard));
     [check, proof]
 }
 
 /// The check of `body`'s result clause before a return of `value`, `None`
-/// for a return of nothing. The body has a clause.
-fn clause_check(body: &Body, value: Option<&Val>) -> Guard {
+/// for a return of nothing. The body has a clause. There is no check where the clause reads a
+/// result and the return hands none back: that is the end of a body that forgot to return,
+/// which is refused.
+fn clause_check(body: &Body, value: Option<&Val>) -> Option<Guard> {
     let e = body.ensures.as_ref().expect("a body with a result clause");
     let param = |k: usize| body.params.get(k).map(|n| Val::Name(*n));
     let olds = e.olds();
@@ -599,26 +597,19 @@ fn clause_check(body: &Body, value: Option<&Val>) -> Guard {
             .position(|(m, p, _)| *m == k && p.as_deref() == part)?;
         Some(Val::Name(body.olds[at]))
     };
-    // `value` is a comparison's side only for a result type the clause
-    // compares, so every return hands one back.
-    let mut cases = (0..e.cases()).map(|c| {
-        (e.over(c, value, &param, &old))
-            .map(|a| a.expect("a result clause's operands are on hand"))
-            .collect()
-    });
-    let (atoms, or) = match e.cases() {
-        1 => (cases.next().expect("one case"), Vec::new()),
-        _ => (Vec::new(), cases.collect()),
+    let cases = (0..e.cases()).map(|c| e.over(c, value, &param, &old).collect());
+    let mut cases = cases.collect::<Option<Vec<Vec<Atom>>>>()?;
+    let (atoms, or) = match cases.len() {
+        1 => (cases.pop()?, Vec::new()),
+        _ => (Vec::new(), cases),
     };
-    let products = (e.products_over(value, &param, &old))
-        .map(|p| p.expect("a result clause's operands are on hand"))
-        .collect();
-    Guard::Clause {
+    let products = (e.products_over(value, &param, &old)).collect::<Option<_>>()?;
+    Some(Guard::Clause {
         atoms,
         or,
         products,
         says: e.says.clone(),
-    }
+    })
 }
 
 fn rhs_guards(body: &Body, tys: &Types<'_>, rhs: &Rhs, out: &mut Vec<(Rule, Guard)>) {
@@ -712,9 +703,12 @@ fn clause_guards(
                     rows.push(St::Let(n, Rhs::Read(place)));
                     Some(Operand::of(Val::Name(n)))
                 })
-                .expect("a call has an argument for each parameter")
             })
-            .collect();
+            .collect::<Option<_>>();
+        // The editor judges a refused program too, whose call may lack the argument.
+        let Some(atoms) = atoms else {
+            continue;
+        };
         guards.push(Guard::Clause {
             atoms,
             or: Vec::new(),

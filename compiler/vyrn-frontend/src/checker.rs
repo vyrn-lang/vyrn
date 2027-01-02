@@ -9754,7 +9754,9 @@ impl<'a> Checker<'a> {
                     .sig(&mangled)
                     .ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
                 let mcaps = self.caps(&mangled);
-                let modifies = mcaps.as_ref().is_some_and(|c| c[0] == Capability::Modify);
+                let modifies = mcaps
+                    .as_ref()
+                    .is_some_and(|c| c.first() == Some(&Capability::Modify));
                 if let Some(given) = given.filter(|_| modifies) {
                     self.check_refined_handoff((&mangled, name), 0, &given, &recv, line)?;
                     // The write would reach a copy of the case, not the case.
@@ -10319,8 +10321,11 @@ impl<'a> Checker<'a> {
         // emitters need the target type written on the node; an expected type
         // would reach only the checker.
         let validates = crate::loader::VALIDATORS.iter().any(|(n, _)| *n == name);
+        let writer = crate::loader::written_by(name);
         if written.is_empty()
-            && (validates || matches!(name, "schemaOf" | "jsonSchema" | "fromJson"))
+            && (validates
+                || writer.is_some()
+                || matches!(name, "schemaOf" | "jsonSchema" | "fromJson"))
         {
             // Name the spelling; the row's arity refusal would not.
             let was = match args.first() {
@@ -10329,7 +10334,19 @@ impl<'a> Checker<'a> {
             };
             let takes = crate::prelude::builtin(name).and_then(|b| b.sig.as_ref()?.params.first());
             let suffix = takes.map_or("", |p| &p.name);
+            let name = DeclName(name);
             return Err(cerr!(line, TargetAsTypeArg, name, was, suffix));
+        }
+        if let (Some(g), [Arg::Type(t)], []) = (writer, written, args) {
+            self.ensure_type_exists(t, line)?;
+            if let Err(off) = crate::codec::makeable(t, self) {
+                return Err(cerr!(line, NotMakeable, name = DeclName(name), off));
+            }
+            self.acc.borrow_mut().derive.push(crate::gen::Site {
+                g: g.to_string(),
+                ty: t.clone(),
+            });
+            return Ok(t.clone());
         }
         // The answer is computed from the declaration where the check reads
         // the call, and a type parameter names none there.

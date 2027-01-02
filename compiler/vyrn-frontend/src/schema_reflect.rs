@@ -10,7 +10,7 @@
 //! ParamInfo{ name: String, spelling: String, schema: Schema, uncodable: String }
 //! TypeInfo { name: String, source: String, module: String, schema: Schema, origin: Origin, shape: Array<TypeNode>, annotations: Array<AnnotationInfo> }
 //! TypeNode { kind: String, name: String, spelling: String, args: Array<Int64>, members: Array<TypeMember>, predicate: String, rules: Array<TypeRule> }
-//! TypeRule { rule: String, named: Bool, values: Array<RuleValue>, call: String, reads: Array<Int64>, traps: Bool }
+//! TypeRule { rule: String, named: Bool, values: Array<RuleValue>, call: String, reads: Array<Int64>, traps: Bool, pattern: String }
 //! Origin   { file: String, line: Int64, col: Int64, name: String }
 //! AnnotationInfo { name: String, module: String, member: String, value: String, origin: Origin }
 //! ```
@@ -720,16 +720,21 @@ fn push_node(
 /// The map gives each placeholder the generated code may write for a name it
 /// cannot spell the name it stands for: a `where` type's predicate, by the name
 /// of the type's node ([`RULE`]), and a variant's linked name ([`CTOR`]).
+///
+/// With `whole`, a tuple is a node of kind `tuple` with a member for each part, and each
+/// member of a `union` node has the node of its type. A tuple has no wire form, so without
+/// it a type that holds one gets no node.
 pub fn type_arg_lit(
     roots: &[Type],
     types: &HashMap<String, TypeDecl>,
+    whole: bool,
 ) -> (Expr, Vec<Option<i64>>, HashMap<String, String>) {
     let mut w = ArgWalk {
         types,
         folds: HashMap::new(),
         nodes: Vec::new(),
         at: HashMap::new(),
-        tuples: false,
+        whole,
     };
     let mut placed = Vec::new();
     for ty in roots {
@@ -766,7 +771,7 @@ pub fn type_nodes_lit(ty: &Type, types: &HashMap<String, TypeDecl>) -> Option<Ex
         folds: HashMap::new(),
         nodes: Vec::new(),
         at: HashMap::new(),
-        tuples: true,
+        whole: true,
     };
     w.node(ty)?;
     let shape = |n| match n {
@@ -784,11 +789,12 @@ const PH: &str = "VyrnRt_";
 
 /// Each placeholder prefix generated source writes for a reserved name it
 /// cannot spell, and the prefix [`crate::gen::derive`] folds it onto:
-/// `std/json`'s names and `std/json/decoder`'s. [`RULE`] is a `where` type's.
+/// the names of `std/json`, `std/json/decoder`, `std/validation` and `std/test/values`. [`RULE`] is a `where` type's.
 pub(crate) const PLACEHOLDERS: &[(&str, &str)] = &[
     (PH, crate::loader::RT_PREFIX),
     ("VyrnRd_", crate::loader::JSONDEC_PREFIX),
     ("VyrnVd_", crate::loader::VALIDATION_PREFIX),
+    ("VyrnTv_", crate::loader::VALUES_PREFIX),
 ];
 
 /// The placeholder prefix of a `where` type's predicate
@@ -847,8 +853,9 @@ struct ArgWalk<'a> {
     at: HashMap<String, (usize, Type)>,
     /// What each placeholder of [`type_arg_lit`]'s map stands for.
     folds: HashMap<String, String>,
-    /// Whether a tuple is a node, of kind `tuple`: it has no wire form.
-    tuples: bool,
+    /// Whether the walk takes what has no wire form of its own: a tuple is a node, of kind
+    /// `tuple`, and a member of a union of validated types has its type's node.
+    whole: bool,
 }
 
 impl ArgWalk<'_> {
@@ -872,7 +879,11 @@ impl ArgWalk<'_> {
                 for m in &decl.members {
                     let n = node_name(&crate::types::struct_key(m));
                     self.rule(&n, &m.to_string());
-                    ms.push(member(n, Vec::new()));
+                    let args = match self.whole {
+                        true => vec![self.node(m)?],
+                        false => Vec::new(),
+                    };
+                    ms.push(member(n, args));
                 }
                 self.nodes[i] = self.ruled("union", &key, ty, base, ms, &decl, Vec::new());
                 return Some(i);
@@ -907,7 +918,7 @@ impl ArgWalk<'_> {
         let mut tagged = String::new();
         let resolved = crate::types::resolved(ty, self.types);
         let tuple = matches!(&*resolved, Type::Record(fs) if crate::ast::positional(fs));
-        let wire = match (&*resolved, tuple && self.tuples) {
+        let wire = match (&*resolved, tuple && self.whole) {
             (Type::Record(fs), true) => Wire::Record(fs.clone()),
             _ => crate::codec::wire(ty, self.types, false).ok()?,
         };
@@ -1002,6 +1013,7 @@ impl ArgWalk<'_> {
                 String::new(),
                 Vec::new(),
                 false,
+                String::new(),
             )],
             false => rule_lits(decl, |k| calls[k].clone()),
         };
@@ -1066,7 +1078,16 @@ fn rule_lits(decl: &TypeDecl, call: impl Fn(usize) -> String) -> Vec<Expr> {
         };
         let values = crate::types::rule_values(r.holds);
         let traps = crate::ctor::rule_traps(r.holds);
-        rule_lit(name, r.name.is_some(), values, call(k), reads, traps)
+        let pattern = crate::types::predicate_pattern(r.holds).unwrap_or_default();
+        rule_lit(
+            name,
+            r.name.is_some(),
+            values,
+            call(k),
+            reads,
+            traps,
+            pattern,
+        )
     };
     rules.map(lit).collect()
 }
@@ -1078,6 +1099,7 @@ fn rule_lit(
     call: String,
     reads: Vec<usize>,
     traps: bool,
+    pattern: String,
 ) -> Expr {
     let value = |(name, n): (&str, i64)| {
         let fields = vec![("name", Expr::str(name)), ("value", Expr::int(n))];
@@ -1092,6 +1114,7 @@ fn rule_lit(
             ("call", Expr::str(call)),
             ("reads", ints(reads)),
             ("traps", Expr::Bool(traps, Id::NEW)),
+            ("pattern", Expr::str(pattern)),
         ],
     )
 }
@@ -1440,6 +1463,7 @@ mod tests {
                 node,
             ],
             &t,
+            false,
         );
         assert_eq!(placed, [Some(0), Some(3), None, Some(0)]);
         let ints: Vec<String> = elems(field(&lit, "roots"))
