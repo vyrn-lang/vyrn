@@ -65,7 +65,7 @@ zones were agreed on, is rounded down to its minute.
 ## Zone.aheadAt
 
 ```vyrn
-fn Zone.aheadAt(self: Zone, i: Instant) -> Int64
+fn Zone.aheadAt(self: Zone, i: Int64) -> Int64
 ```
 
 The milliseconds the clocks are ahead of UTC at `i`.
