@@ -9,10 +9,10 @@
 /// that the locales agree, compiles each message to a Vyrn function body
 /// and returns the module as `Code` (`vyrn emit-gen <file>` shows it). The
 /// module holds `Locale` (one variant per file), `setLocale`/`locale`,
-/// `TransKey` (the finite type of every dotted key), one function per key with
-/// arguments taken from the message and the base-locale message as its doc,
-/// `t(key)`, and `transKey(s)`, which checks a runtime `String` against the
-/// key set.
+/// `TransKey` (the finite type of the dotted keys whose messages take no value), one
+/// function per key with arguments taken from the message and the base-locale message as
+/// its doc, `t(key)`, and `transKey(s)`, which checks a runtime `String` against that
+/// key set. If every message takes a value, the module has none of these three.
 ///
 /// Each function takes the language as its last argument, `locale: Locale = locale()`.
 /// `setLocale` changes the default, which the whole program shares, so it is for a
@@ -32,6 +32,10 @@
 /// key and locale, `tCartItems__En`. It holds no `Locale` and no module state, so a
 /// generator can call it at generation, naming its locale, and two catalogues link in
 /// one program, where two `En` variants would clash.
+///
+/// A key is the names of its groups and its own, joined by dots, and each is letters,
+/// digits and `_`. `cart.items` makes `tCartItems` and `cartItems`. A key that is a word
+/// of Vyrn or starts with a digit has the first name alone: `tContinue`, `t404`.
 ///
 /// A message is Unicode MessageFormat 2, read by `std/i18n.syntax`:
 ///
@@ -96,9 +100,12 @@
 /// An argument name may not start with `__`, and `locale` names no argument or tag of a
 /// message, except in a `catalogue`.
 
-import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
-import { parseJson } from "std/json/reader"
-import { report, reportHere, Severity, Error } from "std/generator/diagnostics"
+import { JsonReader } from "std/json"
+import {
+    admitJsonKey, enterJsonObject, finishJson, jsonKeySet, jsonKindAt, jsonReader, jsonRefused,
+    nextJsonMember, readJsonColon, readJsonKey, readJsonString,
+} from "std/json/reader"
+import { report, reportHere, Severity, Warning, Error } from "std/generator/diagnostics"
 import { arm, ifChainOr, join } from "std/generator/code"
 import {
     categories, categoryFn, currencyFn, dateFn, exactFn, Language, language, languageOf, listFn,
@@ -162,112 +169,120 @@ gen fn regexEscapeKey(key: String) -> String {
     return String.fromBytesOr(out, key)
 }
 
-// The locale reader: `std/json/reader` parses each `<locale>.json`, and this
-// adapter flattens it to `home.title` -> value entries. Leaves must be strings;
-// anything else fails with a reason.
+// The locale reader: one walk over each `<locale>.json` with the cursor of
+// `std/json/reader` gives `home.title` -> value entries with their places. Leaves must be
+// strings; anything else fails with a reason.
 
-type LocaleEntry = { key: String, value: String }
+/// A message of a locale file, and the 1-based line and column of its value.
+type LocaleEntry = { key: String, value: String, line: Int64, col: Int64 }
 
-/// A flattened locale in source order, or `ok = false` with a reason. `slots`
-/// maps each key to its first index in `entries`; a linear scan per lookup was
-/// quadratic in the key count.
-type LocaleData = {
-    ok: Bool,
-    error: String,
-    entries: Array<LocaleEntry>,
-    slots: Map<String, Int64>,
-}
+/// A flattened locale in source order. `slots` maps each key to its first index in
+/// `entries`; a linear scan per lookup was quadratic in the key count.
+type LocaleData = { entries: Array<LocaleEntry>, slots: Map<String, Int64> }
 
-fn dataError(msg: String) -> LocaleData {
-    return LocaleData { ok: false, error: msg.copy(), entries: [], slots: [:] }
-}
+/// What is wrong at a 1-based line and column of a locale file.
+type Fault = { line: Int64, col: Int64, why: String }
 
-/// The leaf-kind error for a value that is neither a string nor a nested object.
-fn i18nUnsupported() -> String {
-    return "unsupported value (only strings and nested objects are allowed)"
-}
+/// The place of a byte of a text read from its start: the byte's offset, its line, and
+/// the offset of that line.
+type Place = { at: Int64, line: Int64, from: Int64 }
 
-/// Appends one entry; returns `""`, the flatten walk's no-error value.
-fn addEntry(entries: modify Array<LocaleEntry>, key: String, value: String) -> String {
-    entries.push(LocaleEntry { key: key.copy(), value: value.copy() })
-    return ""
-}
-
-/// Flatten an object's fields at `prefix`, dot-joining keys. Returns "" or
-/// the first leaf error.
-fn flattenObj(
-    prefix: String,
-    fields: Array<JsonField>,
-    entries: modify Array<LocaleEntry>,
-) -> String {
-    for f in fields {
-        let key = if prefix == "" { f.key.copy() } else { prefix + "." + f.key }
-        let e = flattenValue(key, f.value, entries)
-        if e != "" {
-            return e
+/// Moves `place` forward to the byte `at` of `src`.
+fn moveTo(place: modify Place, src: String, at: Int64) {
+    while place.at < at {
+        if src[place.at] == '\n' {
+            place.line = place.line + 1
+            place.from = place.at + 1
         }
-    }
-    return ""
-}
-
-/// Flatten one JSON value at `prefix` into `entries`; returns "" or an error.
-/// Only strings and nested objects are allowed.
-fn flattenValue(prefix: String, j: Json, entries: modify Array<LocaleEntry>) -> String {
-    return match j {
-        JObj(fields) => flattenObj(prefix, fields, entries),
-        JStr(s) => addEntry(entries, prefix, s),
-        JNull => i18nUnsupported(),
-        JBool(b) => i18nUnsupported(),
-        JNum(n) => i18nUnsupported(),
-        JArr(a) => i18nUnsupported(),
+        place.at = place.at + 1
     }
 }
 
-/// The top-level document must be a JSON object.
-fn localeFromObj(fields: Array<JsonField>) -> LocaleData {
+/// Appends the messages of the object at the cursor, each under `prefix` and its keys,
+/// or says which value is no message. What is no JSON is left in `p`.
+fn readMessages(
+    p: modify JsonReader,
+    prefix: String,
+    place: modify Place,
+    entries: modify Array<LocaleEntry>,
+) -> Option<Fault> {
+    let mut seen = jsonKeySet()
+    let mut more = enterJsonObject(p)
+    while more {
+        let name = readJsonKey(p)
+        let fresh = admitJsonKey(p, seen, name)
+        readJsonColon(p)
+        if jsonRefused(p) {
+            return None
+        }
+        let key = prefix + name
+        moveTo(place, p.src, p.pos)
+        match jsonKindAt(p) {
+            '{' => {
+                if let Some(fault) = readMessages(p, key + ".", place, entries) {
+                    return Some(fault)
+                }
+            }
+            '"' => {
+                let line = place.line
+                let col = place.at - place.from + 1
+                entries.push(LocaleEntry {
+                    key: key,
+                    value: readJsonString(p),
+                    line: line,
+                    col: col,
+                })
+            }
+            _ => {
+                return Some(Fault {
+                    line: place.line,
+                    col: place.at - place.from + 1,
+                    why: "`\{key}` is no message: unsupported value (only strings and nested objects are allowed)",
+                })
+            }
+        }
+        more = nextJsonMember(p)
+    }
+    return None
+}
+
+/// `line N, col M: why`, as `std/json/reader` says a refusal, as a fault.
+fn faultOf(said: String) -> Fault {
+    let cut = said.indexOf(": ") ?? 0
+    let words = said.substring(0, cut).replace(",", "").split(" ")
+    if words.length != 4 {
+        return Fault { line: 1, col: 1, why: said.copy() }
+    }
+    return Fault {
+        line: Int64.parse(words[1]) ?? 1,
+        col: Int64.parse(words[3]) ?? 1,
+        why: said.substring(cut + 2),
+    }
+}
+
+/// The flattened entries of one locale document, or its first fault.
+fn parseLocaleJson(src: String) -> Result<LocaleData, Fault> {
+    let mut p = jsonReader(src)
+    if jsonKindAt(p) != '{' {
+        return Err(Fault { line: 1, col: 1, why: "expected a JSON object at the top level" })
+    }
     let mut entries: Array<LocaleEntry> = []
-    let e = flattenObj("", fields, entries)
-    if e != "" {
-        return dataError(e)
+    let mut place = Place { at: 0, line: 1, from: 0 }
+    if let Some(fault) = readMessages(p, "", place, entries) {
+        return Err(fault)
+    }
+    finishJson(p)
+    if jsonRefused(p) {
+        return Err(faultOf(p.err))
     }
     // First occurrence wins; the collision check reports duplicates.
     let mut slots: Map<String, Int64> = [:]
     let mut i = 0
     while i < entries.length {
-        if let Some(_) = slots[entries[i].key] {} else {
-            slots[entries[i].key.copy()] = i
-        }
+        let _ = slots.getOrInsert(entries[i].key.copy(), i)
         i = i + 1
     }
-    return LocaleData { ok: true, error: "", entries: entries, slots: slots }
-}
-
-fn localeFromJson(j: Json) -> LocaleData {
-    return match j {
-        JObj(fields) => localeFromObj(fields),
-        JNull => dataError("expected a JSON object at the top level"),
-        JBool(b) => dataError("expected a JSON object at the top level"),
-        JNum(n) => dataError("expected a JSON object at the top level"),
-        JStr(s) => dataError("expected a JSON object at the top level"),
-        JArr(a) => dataError("expected a JSON object at the top level"),
-    }
-}
-
-/// Parse one locale document into flattened entries.
-fn parseLocaleJson(src: String) -> LocaleData {
-    return match parseJson(src) {
-        Ok(j) => localeFromJson(j),
-        Err(e) => dataError(e),
-    }
-}
-
-/// The flattened keys of a locale in source order.
-gen fn localeKeys(d: LocaleData) -> Array<String> {
-    let mut out: Array<String> = []
-    for e in d.entries {
-        out.push(e.key.copy())
-    }
-    return out
+    return Ok(LocaleData { entries: entries, slots: slots })
 }
 
 /// The index of `key` in locale `d`, or -1.
@@ -322,6 +337,7 @@ gen fn mfSay(row: mf.Row) -> String {
             "`:\{func}` takes `\{name}` as \{wants}, not `\{value}`",
         mf.DuplicateDeclaration(name) =>
             "`$\{name}` is declared twice, or declared after a declaration reads it",
+        mf.DuplicateOption(name) => "the option `\{name}` is written twice",
         mf.DuplicateVariant => "two variants have the same keys",
         mf.Escape => "a backslash escapes only `\\`, `{`, `|` or `}`",
         mf.ExpressionForm => "a placeholder holds a variable, `{$name}` or `{$name :function}`",
@@ -390,6 +406,15 @@ gen fn mfUnescape(s: String) -> String {
         i = i + 1
     }
     return String.fromBytesOr(out, s)
+}
+
+/// Whether `k` is the `*` of the variant that takes the rest. `|*|` is the text `*`.
+gen fn isRest(k: mf.I18nKey) -> Bool {
+    return match k {
+        mf.I18nKeyI18nStar(_) => true,
+        mf.I18nKeyI18nLiteral(_) => false,
+        mf.I18nKeyI18nUnquoted(_) => false,
+    }
 }
 
 /// The value of a variant key: `*`, a quoted literal's text, or the name as written.
@@ -481,14 +506,19 @@ gen fn argNameOk(name: String) -> Bool {
 
 /// The refusal of an option of `use`, if it has one.
 gen fn mfOptions(use: Decl) -> Option<mf.Row> {
+    let mut names: Array<String> = []
     for o in use.opts {
+        if names.includes(o.name) {
+            return Some(mf.DuplicateOption(o.name.copy()))
+        }
+        names.push(o.name.copy())
         let values = optionValues(use.func, o.name)
         if values == "" {
-            let mut names: Array<String> = []
-            for known in optionsOf(use.func) {
-                names.push("`\{known.name}`")
+            let mut known: Array<String> = []
+            for has in optionsOf(use.func) {
+                known.push("`\{has.name}`")
             }
-            return Some(mf.UnknownOption(use.func.copy(), o.name.copy(), String.join(names, ", ")))
+            return Some(mf.UnknownOption(use.func.copy(), o.name.copy(), String.join(known, ", ")))
         }
         if !optionTakes(values, o.value) {
             let wants = if values == "digits" {
@@ -676,8 +706,7 @@ gen fn mfDeclare(
 
 /// Whether `k` can be a key of a `:number` selector.
 gen fn mfNumberKey(k: String) -> Bool {
-    if k == "*"
-            || k == "zero"
+    if k == "zero"
             || k == "one"
             || k == "two"
             || k == "few"
@@ -710,35 +739,39 @@ gen fn mfMatcher(m: mf.I18nMatcher, decls: Array<Decl>, args: modify Array<Arg>)
         return Some(Miss { row: mf.SelectorFunction(func), at: m.sels[0].start })
     }
     let mut keys: Array<String> = []
+    let mut rest = false
     for v in m.variants {
         if v.keys.length != 1 {
             return Some(Miss { row: mf.KeyCount, at: v.start })
         }
-        let k = mfKey(v.keys[0])
-        if counts && !mfNumberKey(k) {
+        let star = isRest(v.keys[0])
+        let mut k = mfKey(v.keys[0])
+        if counts && !star && !mfNumberKey(k) {
             return Some(Miss { row: mf.BadNumberKey(k), at: v.start })
         }
-        if keys.includes(k) {
+        // `01` and `1` are two texts of one number.
+        if let (true, Some(n)) = (counts, Int64.parse(k)) {
+            k = n.toString()
+        }
+        if if star { rest } else { keys.includes(k) } {
             return Some(Miss { row: mf.DuplicateVariant, at: v.start })
         }
         if let Some(miss) = mfPatternUses(v.pattern.pattern, decls, args) {
             return Some(miss)
         }
-        keys.push(k)
+        if star {
+            rest = true
+        } else {
+            keys.push(k)
+        }
     }
-    if !keys.includes("*") {
+    if !rest {
         return Some(Miss { row: mf.MissingFallback, at: m.start })
     }
     if func == "string" {
-        let mut picked: Array<String> = []
-        for k in keys {
-            if k != "*" {
-                picked.push(k.copy())
-            }
-        }
         let i = argIndex(args, decls[d].arg)
         args[i].kind = "select"
-        args[i].keys = picked
+        args[i].keys = keys
     }
     return None
 }
@@ -988,7 +1021,7 @@ gen fn mfPattern(
 
 /// A `.match` as an `if` chain. A number tries its integer keys first, then the
 /// language's plural category, then `*`: a category with no variant falls to `*`, not
-/// `other`. A `:string` selector compares its keys.
+/// `other`. Under `select=exact` no category holds. A `:string` selector compares its keys.
 gen fn mfMatch(
     t: mf.I18nMatcher,
     m: Message,
@@ -1005,13 +1038,13 @@ gen fn mfMatch(
     for variant in t.variants {
         let k = mfKey(variant.keys[0])
         let body = mfPattern(variant.pattern.pattern, m, l, content, keys, shared)
-        if k == "*" {
+        if isRest(variant.keys[0]) {
             star = body
         } else if d.func == "string" {
             named.push(arm(vyrn"\{v} == \{k}", body))
         } else if let Some(n) = Int64.parse(k) {
             exact.push(arm(vyrn"__exact == \{n.toString()}", body))
-        } else {
+        } else if option(d.opts, "select", "plural") != "exact" {
             named.push(arm(vyrn"__category == \{k}", body))
         }
     }
@@ -1060,10 +1093,25 @@ gen fn argSignature(args: Array<Arg>) -> String {
 
 // Drift errors: one `std/generator/diagnostics` report per issue, anchored in the locale file.
 
-/// A report anchored at line 1, column 1 of a locale file: a flattened entry
-/// keeps no offset into its JSON.
+/// A report on a whole locale file, at its start.
 gen fn localeErr(dir: String, tag: String, message: String) -> Code {
     return report(Error, dir + "/" + tag + ".json", 1, 1, message)
+}
+
+/// A report on the message `e` of a locale file.
+gen fn entryErr(dir: String, tag: String, e: LocaleEntry, message: String) -> Code {
+    return report(Error, dir + "/" + tag + ".json", e.line, e.col, message)
+}
+
+/// `why` said of the message `e`.
+gen fn faultAt(e: LocaleEntry, why: String) -> Fault {
+    return Fault { line: e.line, col: e.col, why: why.copy() }
+}
+
+/// Whether `s` is a name a declaration can have: one identifier, and no reserved word.
+gen fn isIdentifier(s: String) -> Bool {
+    let tokens = lex(s)
+    return tokens.length == 1 && tokens[0].kind == "ident" && tokens[0].text == s
 }
 
 /// Key-collision messages for the base locale, each naming the colliding keys
@@ -1076,102 +1124,144 @@ gen fn localeErr(dir: String, tag: String, message: String) -> Code {
 ///     aliases to `tCartItems`, the function of `cart.items`);
 ///   - a key's names land on the module's own exports (`Locale` emits the
 ///     alias `locale`).
-gen fn keyCollisionErrors(base: LocaleData) -> Array<String> {
-    let keys = localeKeys(base)
+gen fn keyCollisionErrors(base: LocaleData) -> Array<Fault> {
     let reserved: Array<String> = ["locale", "setLocale", "t", "transKey"]
-    // Derive each key's names once and ask three maps whether any pair
-    // collides; re-deriving per pair exhausted the generator's step budget at
-    // 400 keys. Only on a hit does the pair loop run, to word the messages.
-    let mut anyPair = false
-    let mut seenKeys: Map<String, Bool> = [:]
-    let mut fnNames: Map<String, Bool> = [:]
-    let mut plainNames: Map<String, Bool> = [:]
-    for k in keys {
-        if let Some(_) = seenKeys[k] {
-            anyPair = true
-        }
-        seenKeys[k.copy()] = true
+    let mut out: Array<Fault> = []
+    // The first key that gives each name: a pass over every pair of keys ends the
+    // generator's step budget at 400 keys.
+    let mut fns: Map<String, String> = [:]
+    let mut plains: Map<String, String> = [:]
+    let mut i = 0
+    for e in base.entries {
+        let k = e.key
         let f = keyFnName(k)
         let p = keyPlainName(k)
-        if let Some(_) = fnNames[f] {
-            anyPair = true
+        if base.slots[k] != Some(i) {
+            out.push(faultAt(
+                e,
+                "key `\{k}` is defined twice \u{2014} a dotted key and a nested object flatten to one key, so keep only one of them",
+            ))
+        } else if let Some(other) = fns[f] {
+            out.push(faultAt(
+                e,
+                "keys `\{other}` and `\{k}` both name the function `\{f}` \u{2014} a key and a Vyrn identifier are different alphabets, and these two keys convert to one name; rename one key",
+            ))
+        } else if let Some(other) = plains[f] {
+            out.push(faultAt(e, throughDoors(other, k, f)))
+        } else if let Some(other) = fns[p] {
+            out.push(faultAt(e, throughDoors(other, k, p)))
         }
-        if let Some(_) = plainNames[f] {
-            anyPair = true
-        }
-        if let Some(_) = fnNames[p] {
-            anyPair = true
-        }
-        fnNames[f] = true
-        plainNames[p] = true
-    }
-    let mut out: Array<String> = []
-    if anyPair {
-        let mut i = 0
-        while i < keys.length {
-            let mut j = i + 1
-            while j < keys.length {
-                if keys[i] == keys[j] {
-                    out.push(
-                        "key `\{keys[i]}` is defined twice \u{2014} a dotted key and a nested object flatten to one key, so keep only one of them",
-                    )
-                } else if keyFnName(keys[i]) == keyFnName(keys[j]) {
-                    out.push(
-                        "keys `\{keys[i]}` and `\{keys[j]}` both name the function `\{keyFnName(keys[i])}` \u{2014} a key and a Vyrn identifier are different alphabets, and these two keys convert to one name; rename one key",
-                    )
-                } else if keyPlainName(keys[i]) == keyFnName(keys[j])
-                        || keyFnName(keys[i]) == keyPlainName(keys[j]) {
-                    let shared = if keyPlainName(keys[i]) == keyFnName(keys[j]) {
-                        keyFnName(keys[j])
-                    } else {
-                        keyFnName(keys[i])
-                    }
-                    out.push(
-                        "keys `\{keys[i]}` and `\{keys[j]}` collide through different doors \u{2014} one key's un-prefixed alias is the other's function `\{shared}`; rename one key",
-                    )
-                }
-                j = j + 1
-            }
-            i = i + 1
-        }
-    }
-    // A key whose derived names land on the module's own exports.
-    for k in keys {
         for r in reserved {
-            if keyPlainName(k) == r || keyFnName(k) == r {
-                out.push(
+            if p == r || f == r {
+                out.push(faultAt(
+                    e,
                     "key `\{k}` derives the name `\{r}`, which is the module's own export \u{2014} rename the key",
-                )
+                ))
+            }
+        }
+        let _ = fns.getOrInsert(f, k.copy())
+        let _ = plains.getOrInsert(p, k.copy())
+        i = i + 1
+    }
+    return out
+}
+
+gen fn throughDoors(a: String, b: String, shared: String) -> String {
+    return "keys `\{a}` and `\{b}` collide through different doors \u{2014} one key's un-prefixed alias is the other's function `\{shared}`; rename one key"
+}
+
+/// The refusals of what the written module cannot name: a key, an argument or a tag that
+/// is no Vyrn name, and two parts of the module that take one name. `read` holds the
+/// messages of `base`, and `locales` the files' tags by the names of their types.
+gen fn nameErrors(
+    base: LocaleData,
+    read: Array<Message>,
+    locales: Map<String, String>,
+) -> Array<Fault> {
+    let mut fns: Map<String, String> = [:]
+    for e in base.entries {
+        fns[keyFnName(e.key)] = e.key.copy()
+        fns[keyPlainName(e.key)] = e.key.copy()
+    }
+    let mut out: Array<Fault> = []
+    let mut types: Map<String, String> = [:]
+    let mut i = 0
+    while i < read.length {
+        let e = base.entries[i]
+        let key = e.key
+        let f = keyFnName(key)
+        i = i + 1
+        if !isIdentifier(f) {
+            out.push(faultAt(
+                e,
+                "key `\{key}` makes no name of a function: each part of a key is letters, digits and `_`, as `cart.items` or `cart_items`",
+            ))
+            continue
+        }
+        // `tA__En` is the text of `a` in the locale `en`.
+        if let Some(at) = f.lastIndexOf("__") {
+            let other = fns[f.substring(0, at)]
+            let tag = locales[f.substring(at + 2)]
+            if let (Some(other), Some(tag)) = (other, tag) {
+                out.push(faultAt(
+                    e,
+                    "key `\{key}` takes the name of the text of key `\{other}` in the locale `\{tag}`: rename one key",
+                ))
+            }
+        }
+        for a in read[i - 1].args {
+            let own = a.name.startsWith(f)
+                && (["", "Text"].includes(a.name.substring(f.byteLength)) || a.name.contains("__"))
+            // `None` is a value wherever it stands.
+            if !isIdentifier(a.name) || a.name == "None" {
+                out.push(faultAt(
+                    e,
+                    "key `\{key}` has \{argsSaid([a.copy()])}, and `\{a.name}` is a word of Vyrn: give it another name",
+                ))
+            } else if own {
+                out.push(faultAt(
+                    e,
+                    "key `\{key}` has \{argsSaid([a.copy()])}, and `\{a.name}` is a function of the key: give it another name",
+                ))
+            }
+            if a.kind == "select" {
+                let t = selectTypeName(key, a.name)
+                let holder = locales[t]
+                if let Some(other) = if isSome(holder) { holder } else { types[t] } {
+                    out.push(faultAt(
+                        e,
+                        "`{$\{a.name}}` of key `\{key}` has the type `\{t}`, and so has `\{other}`: rename one",
+                    ))
+                }
+                types[t] = key.copy()
+            }
+        }
+        // A message with tags at `home.terms` also writes `tHomeTermsText`.
+        if tagged(read[i - 1].args) {
+            for text in [f + "Text", keyPlainName(key) + "Text"] {
+                if let Some(other) = fns[text] {
+                    out.push(faultAt(
+                        e,
+                        "key `\{key}` has tags, so its plain text is the function `\{text}`, and that is the name of key `\{other}`: rename one key",
+                    ))
+                }
             }
         }
     }
     return out
 }
 
-/// The refusals of keys that take the name of another key's text function: a message
-/// with tags at `home.terms` also writes `tHomeTermsText`.
-gen fn textCollisionErrors(base: LocaleData, read: Array<Message>) -> Array<String> {
-    let mut names: Map<String, String> = [:]
-    for e in base.entries {
-        names[keyFnName(e.key)] = e.key.copy()
-        names[keyPlainName(e.key)] = e.key.copy()
+/// Why the locale file `tag` has no name of its own, where `locales` holds the files
+/// before it by the names of their types, or "".
+gen fn tagFault(tag: String, locales: Map<String, String>) -> String {
+    let t = localeName(tag)
+    if !isIdentifier(t) {
+        return "`\{tag}.json` makes no name of a type: name the file after its language, such as `en.json` or `pt-BR.json`"
     }
-    let mut out: Array<String> = []
-    let mut i = 0
-    while i < read.length {
-        let key = base.entries[i].key
-        if tagged(read[i].args) {
-            for f in [keyFnName(key) + "Text", keyPlainName(key) + "Text"] {
-                if let Some(other) = names[f] {
-                    out.push(
-                        "key `\{key}` has tags, so its plain text is the function `\{f}`, and that is the name of key `\{other}`: rename one key",
-                    )
-                }
-            }
-        }
-        i = i + 1
+    if let Some(other) = locales[t] {
+        return "`\{other}.json` and `\{tag}.json` both make the type `\{t}`: keep one of them"
     }
-    return out
+    return ""
 }
 
 /// Read every `<locale>.json` under `dir`, check the locales, and return the
@@ -1191,25 +1281,80 @@ export gen fn catalogue(dir: String) -> Code {
 gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
     return match readLocales(dir) {
         Ok(set) => if functionsOnly {
-            buildCatalogue(set)
+            unreached(dir, set) + buildCatalogue(set)
         } else {
-            localeTaken(dir, set) ?? buildModule(set)
+            localeTaken(dir, set) ?? (unreached(dir, set) + buildModule(set))
         },
         Err(why) => why,
     }
 }
 
-/// The refusals of messages with an argument or a tag `locale`, the name of the argument
-/// that says the language, or `None`. A `catalogue` writes no such argument.
+/// A warning for each variant of a plural category that no number has in its language.
+gen fn unreached(dir: String, set: Locales) -> Code {
+    let mut out: Array<Code> = []
+    let mut li = 0
+    while li < set.tags.length {
+        let mut ki = 0
+        for m in set.msgs[li] {
+            let e = set.datas[li].entries[ki]
+            ki = ki + 1
+            let Some(c) = m.tree.complex else { continue }
+            let Some(x) = c.matcher else { continue }
+            let d = m.decls[declIndex(m.decls, x.sels[0].name.text)]
+            if d.func == "string" {
+                continue
+            }
+            let has = categories(set.langs[li], option(d.opts, "select", "plural"))
+            for v in x.variants {
+                let k = mfKey(v.keys[0])
+                if isRest(v.keys[0]) || isSome(Int64.parse(k)) || has.includes(k) {
+                    continue
+                }
+                let why = if has.length == 0 {
+                    "under `select=exact` only an integer and `*` are keys"
+                } else {
+                    "a number of `\{set.tags[li]}` is `\{String.join(has, "`, `")}`"
+                }
+                out.push(report(
+                    Warning,
+                    dir + "/" + set.tags[li] + ".json",
+                    e.line,
+                    e.col,
+                    "the variant `\{k}` of key `\{e.key}` never shows: \{why}",
+                ))
+            }
+        }
+        li = li + 1
+    }
+    return join(out, vyrn"")
+}
+
+/// The refusals of files named after a type of the language or of the module, and of
+/// messages with an argument or a tag `locale`, the name of the argument that says the
+/// language, or `None`. A `catalogue` writes no type of a file and no such argument.
 gen fn localeTaken(dir: String, set: Locales) -> Option<Code> {
+    let taken = "Locale TransKey Array Bool Err Float32 Float64 Int8 Int16 Int32 Int64 Invalid Map None Ok Option Result Some String UInt8 UInt16 UInt32 UInt64 Unit Valid BoundedArray Merge Omit Partial Pick Prop Readonly Simd SimdMask Stream Task".split(
+        " ",
+    )
     let mut errs: Array<Code> = []
+    for tag in set.tags {
+        let t = localeName(tag)
+        if taken.includes(t) {
+            errs.push(localeErr(
+                dir,
+                tag,
+                "`\{tag}.json` makes the type `\{t}`, which is another type's name: name the file after its language, such as `en.json` or `pt-BR.json`",
+            ))
+        }
+    }
     let mut ki = 0
     for m in set.msgs[0] {
         for a in m.args {
             if a.name == "locale" {
-                errs.push(localeErr(
+                errs.push(entryErr(
                     dir,
                     set.tags[0],
+                    set.datas[0].entries[ki],
                     "key `\{set.datas[0].entries[ki].key}` has \{argsSaid([a.copy()])}, and `locale` is the argument that says the language of a message: give it another name",
                 ))
             }
@@ -1219,28 +1364,42 @@ gen fn localeTaken(dir: String, set: Locales) -> Option<Code> {
     return if errs.length == 0 { None } else { Some(join(errs, vyrn"")) }
 }
 
+/// The entries of the locale file at `path`, or its first fault.
+gen fn readLocale(path: String) -> Result<LocaleData, Fault> {
+    return match readFile(path) {
+        Ok(src) => parseLocaleJson(src),
+        Err(why) => Err(Fault { line: 1, col: 1, why: why.toString() }),
+    }
+}
+
 /// The locales under `dir`, or why they do not agree.
 gen fn readLocales(dir: String) -> Result<Locales, Code> {
     let mut tags: Array<String> = []
     let mut datas: Array<LocaleData> = []
+    let mut names: Map<String, String> = [:]
+    let mut errs: Array<Code> = []
     for entry in listDir(dir) ?? [] {
         let name = entry.name
         if name.endsWith(".json") {
             let tag = name.substring(0, name.byteLength - 5)
-            let src = match readFile(dir + "/" + name) {
-                Ok(v) => v,
-                Err(err) => "",
+            match readLocale(dir + "/" + name) {
+                Ok(data) => datas.push(data),
+                Err(bad) => {
+                    return Err(report(
+                        Error,
+                        dir + "/" + name,
+                        bad.line,
+                        bad.col,
+                        "locale `\{tag}` is not a usable locale file \u{2014} \{bad.why}",
+                    ))
+                }
             }
-            let data = parseLocaleJson(src)
-            if data.ok == false {
-                return Err(localeErr(
-                    dir,
-                    tag,
-                    "locale `\{tag}` is not a usable locale file \u{2014} \{data.error}",
-                ))
+            let bad = tagFault(tag, names)
+            if bad != "" {
+                errs.push(localeErr(dir, tag, bad))
             }
+            let _ = names.getOrInsert(localeName(tag), tag.copy())
             tags.push(tag)
-            datas.push(data)
         }
     }
     if tags.length == 0 {
@@ -1251,9 +1410,8 @@ gen fn readLocales(dir: String) -> Result<Locales, Code> {
     }
 
     // Two keys that produce one function name fail with a report naming both.
-    let mut errs: Array<Code> = []
-    for m in keyCollisionErrors(datas[0]) {
-        errs.push(localeErr(dir, tags[0], m))
+    for bad in keyCollisionErrors(datas[0]) {
+        errs.push(report(Error, dir + "/" + tags[0] + ".json", bad.line, bad.col, bad.why))
     }
     if errs.length > 0 {
         return Err(join(errs, vyrn""))
@@ -1275,9 +1433,10 @@ gen fn readLocales(dir: String) -> Result<Locales, Code> {
                 Ok(m) => {
                     if let Some(a) = formatted(m.args) {
                         if isNone(found) {
-                            errs.push(localeErr(
+                            errs.push(entryErr(
                                 dir,
                                 tag,
+                                e,
                                 "key `\{e.key}` formats `{$\{a}}`, and Unicode CLDR has no formats for the locale `\{tag}`: name the file after a language CLDR has, such as `en.json` or `pt-BR.json`, or pass the finished text",
                             ))
                         }
@@ -1285,9 +1444,10 @@ gen fn readLocales(dir: String) -> Result<Locales, Code> {
                     read.push(m)
                 }
                 Err(why) => {
-                    errs.push(localeErr(
+                    errs.push(entryErr(
                         dir,
                         tag,
+                        e,
                         "key `\{e.key}` is not a message std/i18n reads: \{why}",
                     ))
                 }
@@ -1324,9 +1484,10 @@ gen fn readLocales(dir: String) -> Result<Locales, Code> {
         ki = 0
         while ki < d.entries.length {
             if hasKey(base, d.entries[ki].key) == false {
-                errs.push(localeErr(
+                errs.push(entryErr(
                     dir,
                     tag,
+                    d.entries[ki],
                     "locale `\{tag}` defines key `\{d.entries[ki].key}`, which `\{baseTag}` does not \u{2014} every locale carries the same key set, so add it to `\{baseTag}` or drop it here",
                 ))
             }
@@ -1344,9 +1505,10 @@ gen fn readLocales(dir: String) -> Result<Locales, Code> {
             if vi >= 0 {
                 let sig = argSignature(msgs[lj][vi].args)
                 if sig != baseSig {
-                    errs.push(localeErr(
+                    errs.push(entryErr(
                         dir,
                         tags[lj],
+                        datas[lj].entries[vi],
                         "key `\{key}` takes \{argsSaid(msgs[lj][vi].args)} here and \{argsSaid(msgs[0][ki].args)} in `\{baseTag}`: every locale reads the same arguments and has the same tags",
                     ))
                 }
@@ -1358,8 +1520,8 @@ gen fn readLocales(dir: String) -> Result<Locales, Code> {
     if errs.length > 0 {
         return Err(join(errs, vyrn""))
     }
-    for m in textCollisionErrors(base, msgs[0]) {
-        errs.push(localeErr(dir, baseTag, m))
+    for bad in nameErrors(base, msgs[0], names) {
+        errs.push(report(Error, dir + "/" + baseTag + ".json", bad.line, bad.col, bad.why))
     }
     if errs.length > 0 {
         return Err(join(errs, vyrn""))
@@ -1510,16 +1672,11 @@ gen fn buildModule(set: Locales) -> Code {
         decls.push(vyrn"export type \{locale} = {}")
     }
     let first = name(localeName(set.tags[0]))
-    let mut keySet: Array<String> = []
-    for e in base.entries {
-        keySet.push(regexEscapeKey(e.key))
-    }
     decls.push(vyrn"""
         export type Locale = \{join(locales, vyrn" | ")}
         let mut currentLocale: Locale = \{first}
         export fn setLocale(l: Locale) { currentLocale = l }
         export fn locale() -> Locale { return currentLocale }
-        export type TransKey = String where value =~ \{"(" + String.join(keySet, "|") + ")"}
         """)
     decls.push(buildSelectTypes(base, set.msgs[0]))
     let mut keys: Array<String> = []
@@ -1531,7 +1688,6 @@ gen fn buildModule(set: Locales) -> Code {
     }
     decls.append(shared)
     decls.push(buildT(set))
-    decls.push(buildTransKey(base))
     return join(decls, vyrn"\n") + vyrn"\n"
 }
 
@@ -1557,29 +1713,13 @@ gen fn buildSelectTypes(base: LocaleData, read: Array<Message>) -> Code {
     return join(decls, vyrn"\n")
 }
 
-/// Emits `transKey(s)`: `Some(s)` when `s` is a key, else `None`, as an if
-/// chain over the finite key set.
-gen fn buildTransKey(base: LocaleData) -> Code {
-    let mut tests: Array<Code> = []
-    for e in base.entries {
-        tests.push(vyrn"""
-            if s == \{e.key} {
-                return Some(\{e.key})
-            }
-            """)
-    }
-    let body = join(tests, vyrn"\n")
-    return vyrn"""
-        export fn transKey(s: String) -> Option<TransKey> {
-            \{body}
-            return None
-        }
-        """
-}
-
 /// The type of select argument `arg` of `key`: `TStatusState`.
 gen fn selectType(key: String, arg: String) -> Name {
-    return name("T" + keyTypeBase(key) + arg.toAsciiUpperFirst())
+    return name(selectTypeName(key, arg))
+}
+
+gen fn selectTypeName(key: String, arg: String) -> String {
+    return "T" + keyTypeBase(key) + arg.toAsciiUpperFirst()
 }
 
 /// The protocol a program's value implements to be an argument of `kind`, or "" if the
@@ -1744,6 +1884,12 @@ gen fn buildDispatch(
         params,
         vyrn"match locale { \{join(arms, vyrn", ")} }",
     ))
+    // A word such as `continue`, or `404`, is no name without the `t` before it, and a name
+    // that starts with `__` is the module's own.
+    let plain = keyPlainName(entry.key)
+    if !isIdentifier(plain) || plain.startsWith("__") {
+        return join(fns, vyrn"\n")
+    }
     // The unprefixed alias calls the prefixed name, so both share one body.
     let mut given: Array<Code> = []
     for a in args {
@@ -1751,7 +1897,7 @@ gen fn buildDispatch(
     }
     given.push(vyrn"locale")
     fns.push(buildOuterFn(
-        keyPlainName(entry.key) + suffix,
+        plain + suffix,
         entry.value,
         args,
         params,
@@ -1818,42 +1964,51 @@ gen fn docComment(msg: String) -> String {
     return String.fromBytesOr(out, msg)
 }
 
-/// Emits `t(key)`: the text in `locale` of a key that takes no argument but tags,
-/// and the raw pattern of a key that takes one.
+/// Emits `TransKey`, the keys whose messages take no argument but tags, with `t(key)`,
+/// the text of such a key in `locale`, and `transKey(s)`, which reads one. A module with
+/// no such key has none of them.
 gen fn buildT(set: Locales) -> Code {
     let base = set.datas[0]
-    let mut tests: Array<Code> = []
+    let mut keySet: Array<String> = []
+    let mut texts: Array<Code> = []
+    let mut found: Array<Code> = []
     let mut ki = 0
     while ki < base.entries.length {
-        let e = base.entries[ki]
+        let key = base.entries[ki].key
         if untagged(set.msgs[0][ki].args).length == 0 {
             let mut arms: Array<Code> = []
             let mut li = 0
             while li < set.tags.length {
-                let text = set.msgs[li][entryIndex(set.datas[li], e.key)].text
+                let text = set.msgs[li][entryIndex(set.datas[li], key)].text
                 arms.push(vyrn"\{name(localeName(set.tags[li]))} => \{text}")
                 li = li + 1
             }
-            let texts = join(arms, vyrn", ")
-            tests.push(vyrn"""
-                if key == \{e.key} {
-                    return match locale { \{texts} }
+            keySet.push(regexEscapeKey(key))
+            texts.push(vyrn"""
+                if key == \{key} {
+                    return match locale { \{join(arms, vyrn", ")} }
                 }
                 """)
-        } else {
-            tests.push(vyrn"""
-                if key == \{e.key} {
-                    return \{e.value}
+            found.push(vyrn"""
+                if s == \{key} {
+                    return Some(\{key})
                 }
                 """)
         }
         ki = ki + 1
     }
-    let body = join(tests, vyrn"\n")
+    if keySet.length == 0 {
+        return vyrn""
+    }
     return vyrn"""
+        export type TransKey = String where value =~ \{"(" + String.join(keySet, "|") + ")"}
         export fn t(key: TransKey, locale: Locale = locale()) -> String {
-            \{body}
+            \{join(texts, vyrn"\n")}
             return key.copy()
+        }
+        export fn transKey(s: String) -> Option<TransKey> {
+            \{join(found, vyrn"\n")}
+            return None
         }
         """
 }
@@ -1919,6 +2074,15 @@ test "a number tries its integer keys, then the plural category" {
     assert(code.contains("else if __category == \"few\""))
 }
 
+test "select=exact reads no plural category" {
+    let code = bodyText(
+        ".input {$n :number select=exact}\n.match $n\none {{x}}\nother {{z}}\n2 {{y}}\n* {{w}}",
+        false,
+    )
+    assert(code.contains("if __exact == \"2\""))
+    assert(!code.contains("__category"))
+}
+
 test "tags nest, and each fills its own array" {
     let code = bodyText("{#a}x{#b}y{/b}{/a}{#br/}", true)
     assert(code.contains("__kids1.push(b(__kids2))"))
@@ -1930,6 +2094,24 @@ test "a quoted key may hold any text" {
     assertEq(
         argsText(".input {$state :string}\n.match $state\n|on, off| {{X}}\n* {{Y}}"),
         "state:select:on, off",
+    )
+}
+
+test "a quoted star is a text, and no variant for the rest" {
+    assertEq(
+        argsText(".input {$s :string}\n.match $s\n|*| {{A}}\n* {{B}}"),
+        "s:select:*",
+    )
+    assert(argsText(".input {$s :string}\n.match $s\n|*| {{A}}").contains("all `*`"))
+    assert(argsText(".input {$n :number}\n.match $n\n|*| {{A}}\n* {{B}}").contains("no key of"))
+    assert(argsText(".input {$n :number}\n.match $n\n* {{A}}\n* {{B}}").contains("same keys"))
+}
+
+test "two texts of one number are one key" {
+    assert(
+        argsText(".input {$n :number}\n.match $n\n1 {{x}}\n01 {{y}}\n* {{z}}").contains(
+            "line 4, column 1: two variants have the same keys",
+        ),
     )
 }
 
@@ -1969,6 +2151,13 @@ test "readMessage refuses what MessageFormat 2 has and std/i18n does not" {
         ).contains("at most the maximum, 2, not `5`"),
     )
     assertEq(argsText("{$n :number minimumFractionDigits=2 maximumFractionDigits=2}"), "n:number:")
+    assert(
+        argsText("{$n :number select=plural select=exact}").contains("`select` is written twice"),
+    )
+    assertEq(
+        argsText(".input {$n :number select=plural}\n{{{$n :number select=exact}}}"),
+        "n:number:",
+    )
     assert(
         argsText("{$n :currency currencyDisplay=name}").contains("one of `narrowSymbol`, `symbol`"),
     )
@@ -2015,25 +2204,38 @@ test "a list takes an array of text" {
     assertEq(argsText("{$xs :list}"), "xs:list:")
 }
 
-test "parseLocaleJson flattens nested keys with dots" {
-    let src = "{ \"home\": { \"title\": \"Hi\" }, \"greeting\": \"Yo\" }"
-    let d = parseLocaleJson(src)
-    assert(d.ok)
-    assertEq(d.entries.length, 2)
-    assertEq(d.entries[0].key, "home.title")
-    assertEq(d.entries[0].value, "Hi")
-    assertEq(d.entries[1].key, "greeting")
+/// The entries of `src` as `line:column key=value`, or the place and the sentence of its
+/// fault.
+fn entriesText(src: String) -> String {
+    return match parseLocaleJson(src) {
+        Ok(d) =>
+            String.join(d.entries.map(e -> "\{e.line}:\{e.col} \{e.key}=\{e.value}"), "; "),
+        Err(bad) => "\{bad.line}:\{bad.col} \{bad.why}",
+    }
 }
 
-test "parseLocaleJson rejects a non-string value" {
-    let d = parseLocaleJson("{ \"n\": 5 }")
-    assertEq(d.ok, false)
+test "a locale file's nested keys are joined with dots, each with its place" {
+    assertEq(
+        entriesText("{ \"home\": {\r\n  \"title\": \"Hi\" },\n\"greeting\":\n\"Yo\" }"),
+        "2:12 home.title=Hi; 4:1 greeting=Yo",
+    )
+    assertEq(entriesText("{}"), "")
 }
 
-test "parseLocaleJson decodes escapes" {
-    let d = parseLocaleJson("{ \"k\": \"a\\nb\" }")
-    assert(d.ok)
-    assertEq(d.entries[0].value.byteLength, 3)
+test "a locale file's fault has its place" {
+    assertEq(
+        entriesText("{\n  \"a\": { \"n\": 5 }\n}"),
+        "2:15 `a.n` is no message: unsupported value (only strings and nested objects are allowed)",
+    )
+    assertEq(entriesText("{\n \"k\": \"a\",\n \"k\": \"b\" }"), "3:5 duplicate object key: k")
+    assertEq(entriesText("{\n \"k\": \"a\" \"l\": \"b\" }").substring(0, 5), "2:11 ")
+    assertEq(entriesText(""), "1:1 expected a JSON object at the top level")
+    assertEq(entriesText("[]"), "1:1 expected a JSON object at the top level")
+    assert(entriesText("{} x").startsWith("1:4 trailing"))
+}
+
+test "a locale file's escapes are read" {
+    assertEq(entriesText("{ \"k\": \"a\\nb\" }"), "1:8 k=a\nb")
 }
 
 test "a locale's type name has no dash" {
@@ -2051,65 +2253,35 @@ test "regexEscapeKey escapes a dot" {
     assertEq(regexEscapeKey("a.b"), "a\\.b")
 }
 
+/// What `keyCollisionErrors` says of a file with `keys`.
+gen fn collisions(keys: Array<String>) -> String {
+    let mut d = LocaleData { entries: [], slots: [:] }
+    for k in keys {
+        let _ = d.slots.getOrInsert(k.copy(), d.entries.length)
+        d.entries.push(LocaleEntry { key: k.copy(), value: "", line: d.entries.length + 1, col: 1 })
+    }
+    return String.join(keyCollisionErrors(d).map(bad -> "\{bad.line}: \{bad.why}"), "\n")
+}
+
 test "keyCollisionErrors names every collision class" {
     // Dotted vs nested flatten to the same `a.b`.
-    let dup = LocaleData {
-        ok: true,
-        error: "",
-        slots: [:],
-        entries: [LocaleEntry { key: "a.b", value: "x" }, LocaleEntry { key: "a.b", value: "y" }],
-    }
-    assert(String.join(keyCollisionErrors(dup), "\n").contains("key `a.b` is defined twice"))
-    // home.title and homeTitle both make tHomeTitle.
-    let clash = LocaleData {
-        ok: true,
-        error: "",
-        slots: [:],
-        entries: [
-            LocaleEntry { key: "home.title", value: "A" },
-            LocaleEntry { key: "homeTitle", value: "B" },
-        ],
-    }
+    assert(collisions(["a.b", "a.b"]).startsWith("2: key `a.b` is defined twice"))
     assert(
-        String.join(keyCollisionErrors(clash), "\n").contains(
-            "keys `home.title` and `homeTitle` both name the function `tHomeTitle`",
+        collisions(["home.title", "homeTitle"]).startsWith(
+            "2: keys `home.title` and `homeTitle` both name the function `tHomeTitle`",
         ),
     )
     // The first key's unprefixed alias (`tCartItems`) is the second's
     // function.
-    let cross = LocaleData {
-        ok: true,
-        error: "",
-        slots: [:],
-        entries: [
-            LocaleEntry { key: "tCart.items", value: "A" },
-            LocaleEntry { key: "cart.items", value: "B" },
-        ],
-    }
-    assert(String.join(keyCollisionErrors(cross), "\n").contains("collide through different doors"))
+    assert(collisions(["tCart.items", "cart.items"]).contains("collide through different doors"))
+    assert(collisions(["cart.items", "tCart.items"]).contains("collide through different doors"))
     // A key `Locale` derives the alias `locale`, the module's own export.
-    let reserved = LocaleData {
-        ok: true,
-        error: "",
-        slots: [:],
-        entries: [LocaleEntry { key: "Locale", value: "A" }],
-    }
     assert(
-        String.join(keyCollisionErrors(reserved), "\n").contains(
+        collisions(["Locale"]).contains(
             "derives the name `locale`, which is the module's own export",
         ),
     )
-    // A clean key set collides with nothing.
-    let ok = LocaleData {
-        ok: true,
-        error: "",
-        slots: [:],
-        entries: [
-            LocaleEntry { key: "home.title", value: "A" },
-            LocaleEntry { key: "cart.items", value: "B" },
-        ],
-    }
-    assertEq(keyCollisionErrors(ok).length, 0)
+    assertEq(collisions(["home.title", "cart.items"]), "")
 }
 
 // The messages of a module's rules. An issue names the rule that failed and holds its
@@ -2205,6 +2377,7 @@ gen fn messagesOf(dir: String, set: Locales, rules: Array<RuleOf>) -> Code {
     }
     let mut names: Array<Code> = [vyrn"Locale", vyrn"locale"]
     let mut arms: Array<Code> = []
+    let mut other = vyrn""
     for e in base.entries {
         if e.key.startsWith("rules.") == false {
             continue
@@ -2219,9 +2392,10 @@ gen fn messagesOf(dir: String, set: Locales, rules: Array<RuleOf>) -> Code {
             None => [],
         }
         if known == false && ofTheirTypes(rules, id) {
-            errs.push(localeErr(
+            errs.push(entryErr(
                 dir,
                 set.tags[0],
+                e,
                 "`\{e.key}` is the message of no rule: no `where` has the name `\{id}`",
             ))
             continue
@@ -2229,11 +2403,11 @@ gen fn messagesOf(dir: String, set: Locales, rules: Array<RuleOf>) -> Code {
         let mut words = true
         let mut li = 0
         while li < set.tags.length {
-            let m = set.msgs[li][entryIndex(set.datas[li], e.key)]
-            if let Some(why) = unworded(id, values, m) {
+            let at = entryIndex(set.datas[li], e.key)
+            if let Some(why) = unworded(id, values, set.msgs[li][at]) {
                 words = false
                 if known || id == "invalid" {
-                    errs.push(localeErr(dir, set.tags[li], why))
+                    errs.push(entryErr(dir, set.tags[li], set.datas[li].entries[at], why))
                 }
             }
             li = li + 1
@@ -2244,7 +2418,9 @@ gen fn messagesOf(dir: String, set: Locales, rules: Array<RuleOf>) -> Code {
         let args = set.msgs[0][entryIndex(base, e.key)].args
         let f = keyFnName(e.key) + if tagged(args) { "Text" } else { "" }
         names.push(vyrn"\{name(f)}")
-        if id != "invalid" {
+        if id == "invalid" {
+            other = vyrn"\{name(f)}(locale)"
+        } else {
             arms.push(vyrn"""
                 if issue.rule == \{id} {
                     return \{name(f)}(\{ruleArgs(untagged(args))})
@@ -2265,7 +2441,7 @@ gen fn messagesOf(dir: String, set: Locales, rules: Array<RuleOf>) -> Code {
             if let Some(own) = issue.text {
                 return own.copy()
             }
-            return \{name(keyFnName("rules.invalid"))}(locale)
+            return \{other}
         }
 
         /// The message of the first issue at `path`, or no text if there is none.
