@@ -271,6 +271,7 @@ Site {
                         "gpu/kernel-tests",
                         "gpu/kernels",
                         "gpu/matrix-tiles",
+                        "gpu/rearrange",
                         "gpu/spirv",
                         "gpu/wgsl",
                         "graphics/scene",

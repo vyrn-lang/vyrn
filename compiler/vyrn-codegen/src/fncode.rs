@@ -132,7 +132,7 @@ pub enum Step {
     SetNth(usize, usize, usize),
     Call(usize, Vec<usize>, Vec<usize>),
     /// Calls `.0` with `.2` and then each number below the value `.1`, in any order.
-    Turns(usize, usize, Vec<usize>),
+    ParallelCall(usize, usize, Vec<usize>),
     If(usize, Vec<Row>, Vec<Row>),
     Loop(Vec<Row>),
     Break,
@@ -173,7 +173,7 @@ pub struct Func {
     pub file: Option<String>,
     pub results: Vec<Kind>,
     pub params: Vec<Param>,
-    /// The arrays of its own, which its [`Step::Turns`] share, and how many elements each has.
+    /// The arrays of its own, which its [`Step::ParallelCall`] share, and how many elements each has.
     shared: Vec<(Element, u32)>,
     pub values: Vec<(Kind, bool)>,
     pub rows: Vec<Row>,
@@ -1059,7 +1059,7 @@ impl<'p> Writer<'p> {
 
     /// The function of `body` whose array parameters are `arrays`, in order. Each parameter
     /// `modified` marks is the caller's value. A `host` gives its arguments and takes its result
-    /// as memory holds them. Its `parallel` loops are [`Step::Turns`] where it `splits`.
+    /// as memory holds them. Its `parallel` loops are [`Step::ParallelCall`] where it `splits`.
     fn function(
         &mut self,
         body: &Body,
@@ -2965,7 +2965,7 @@ impl<'p, 'b> Frame<'_, 'p, 'b> {
         let made = f.f;
         self.w.out[at] = made;
         let args = arrays.iter().map(|(a, _)| *a).chain(values.iter().copied());
-        self.row(Step::Turns(at, count, args.collect()));
+        self.row(Step::ParallelCall(at, count, args.collect()));
         Ok(())
     }
 
@@ -3198,8 +3198,8 @@ impl Step {
                     ("args", all(args)),
                 ],
             ),
-            Step::Turns(callee, count, args) => record(
-                "Turns",
+            Step::ParallelCall(callee, count, args) => record(
+                "ParallelCall",
                 vec![
                     ("callee", at(*callee)),
                     ("count", at(*count)),
@@ -3253,7 +3253,7 @@ impl Func {
         };
         let shared = |(element, n): &(Element, u32)| {
             record(
-                "Shared",
+                "OwnArray",
                 vec![("element", element.lit()), ("length", at(*n as usize))],
             )
         };
@@ -3364,7 +3364,9 @@ impl Code {
         fn calls(rows: &[Row], out: &mut Vec<(usize, usize)>) {
             for r in rows {
                 match &r.does {
-                    Step::Call(callee, ..) | Step::Turns(callee, ..) => out.push((r.line, *callee)),
+                    Step::Call(callee, ..) | Step::ParallelCall(callee, ..) => {
+                        out.push((r.line, *callee))
+                    }
                     Step::If(_, a, b) => {
                         calls(a, out);
                         calls(b, out);

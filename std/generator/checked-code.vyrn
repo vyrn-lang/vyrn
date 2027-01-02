@@ -54,7 +54,7 @@ export type ByArray = { export element: Layout, export written: Bool }
 export type Param = ByValue | ByPlace | ByArray
 
 /// An array of a function's own, of `length` elements. They hold nothing until a row stores them.
-export type Shared = { export element: Layout, export length: Int64 }
+export type OwnArray = { export element: Layout, export length: Int64 }
 
 export type Plus = {}
 export type Minus = {}
@@ -170,8 +170,8 @@ export type Call = { export callee: Int64, export to: Array<Int64>, export args:
 /// Calls function `callee` once for each number below `count`, an `Int64`, with `args` and then the
 /// number. The calls may run at once or in any order, and all end before the next row. None reads or
 /// stores an element that another stores. A call of a `Join` is one that others may make of the same
-/// element. No `Turns` is in `callee` or in what it calls.
-export type Turns = { export callee: Int64, export count: Int64, export args: Array<Int64> }
+/// element. No `ParallelCall` is in `callee` or in what it calls.
+export type ParallelCall = { export callee: Int64, export count: Int64, export args: Array<Int64> }
 
 export type If = { export holds: Int64, export then: Array<Row>, export other: Array<Row> }
 
@@ -200,7 +200,7 @@ export type Action = Const
     | Nth
     | SetNth
     | Call
-    | Turns
+    | ParallelCall
     | If
     | Cycle
     | Leave
@@ -223,7 +223,7 @@ export type Func = {
     export file: String,
     export results: Array<Answer>,
     export params: Array<Param>,
-    export shared: Array<Shared>,
+    export shared: Array<OwnArray>,
     export values: Array<Value>,
     export rows: Array<Row>,
 }
