@@ -1183,37 +1183,42 @@ fn isFloatText(raw: String) -> Bool {
 }
 
 /// A JSON number, written `raw`, as the VON value of the same text.
-fn vonNumber(raw: String, path: String) -> Result<Von, String> {
+fn vonNumber(raw: String) -> Result<Von, String> {
     if isFloatText(raw) {
         return Ok(VFloat(raw.copy()))
     }
     if !fitsInteger(raw) {
-        return Err("\{path}: `\{raw}` \{noIntegerHolds()}")
+        return Err(": `\{raw}` \{noIntegerHolds()}")
     }
     return Ok(VInt(raw.copy()))
 }
 
-/// One JSON value as VON; `path` is a dotted trail for errors.
-fn jsonValueToVon(j: Json, path: String) -> Result<Von, String> {
+/// One JSON value as VON, or the trail to what has no VON and why: `.a[2]: VON has ..`.
+/// Each level puts its step in front on the way out, so a value without an error pays
+/// for no trail.
+fn jsonValueToVon(j: Json) -> Result<Von, String> {
     return match j {
         JNull => Err(
-            path
-                + ": VON has no null \u{2014} a value that may be absent is an `Option` field, and an absent field is `None`",
+            ": VON has no null \u{2014} a value that may be absent is an `Option` field, and an absent field is `None`",
         ),
         JBool(b) => Ok(VBool(b)),
-        JNum(n) => vonNumber(n.toString(), path),
+        JNum(n) => vonNumber(n.toString()),
         JStr(s) => Ok(VStr(s.copy())),
-        JArr(items) => jsonArrayToVon(items, path),
-        JObj(fields) => jsonObjectToVon(fields, path),
+        JArr(items) => jsonArrayToVon(items),
+        JObj(fields) => jsonObjectToVon(fields),
     }
 }
 
-fn jsonArrayToVon(items: Array<Json>, path: String) -> Result<Von, String> {
+fn jsonArrayToVon(items: Array<Json>) -> Result<Von, String> {
     let mut xs: Array<Von> = []
     let mut i = 0
     for it in items {
-        let v = jsonValueToVon(it, path + "[" + i.toString() + "]")?
-        xs.push(v)
+        match jsonValueToVon(it) {
+            Ok(v) => xs.push(v),
+            Err(why) => {
+                return Err("[\{i}]\{why}")
+            }
+        }
         i = i + 1
     }
     return Ok(VArray(xs))
@@ -1222,11 +1227,15 @@ fn jsonArrayToVon(items: Array<Json>, path: String) -> Result<Von, String> {
 /// A nested JSON object becomes a map: JSON names no types, and
 /// `Map<String, V>` is always a correct reading. The author promotes a map to
 /// a record.
-fn jsonObjectToVon(fields: Array<JsonField>, path: String) -> Result<Von, String> {
+fn jsonObjectToVon(fields: Array<JsonField>) -> Result<Von, String> {
     let mut es: Array<VonEntry> = []
     for f in fields {
-        let v = jsonValueToVon(f.value, path + "." + f.key)?
-        es.push(VonEntry { key: f.key.copy(), value: v, line: 0 })
+        match jsonValueToVon(f.value) {
+            Ok(v) => es.push(VonEntry { key: f.key.copy(), value: v, line: 0 }),
+            Err(why) => {
+                return Err(".\{f.key}\{why}")
+            }
+        }
     }
     return Ok(VMap(es))
 }
@@ -1241,8 +1250,12 @@ fn jsonTopToVon(fields: Array<JsonField>, typeName: String) -> Result<Von, Strin
                     + "` \u{2014} hold those members in a `Map<String, V>` field instead",
             )
         }
-        let v = jsonValueToVon(f.value, f.key)?
-        fs.push(VonField { name: f.key.copy(), value: v, line: 0 })
+        match jsonValueToVon(f.value) {
+            Ok(v) => fs.push(VonField { name: f.key.copy(), value: v, line: 0 }),
+            Err(why) => {
+                return Err("\{f.key}\{why}")
+            }
+        }
     }
     return Ok(VRecord(typeName.copy(), fs))
 }
@@ -1597,6 +1610,15 @@ test "the conversion refuses what VON has no spelling for" {
     assertEq(
         converted(JObj([JsonField { key: "main", value: JNull }])),
         "ERR: main: VON has no null \u{2014} a value that may be absent is an `Option` field, and an absent field is `None`",
+    )
+    assertEq(
+        converted(JObj([
+            JsonField {
+                key: "a",
+                value: JArr([JBool(true), JObj([JsonField { key: "b c", value: JNull }])]),
+            },
+        ])),
+        "ERR: a[1].b c: VON has no null \u{2014} a value that may be absent is an `Option` field, and an absent field is `None`",
     )
     assertEq(
         converted(JObj([JsonField { key: "a-b", value: JNum(JsonNumber.of(1)) }])),

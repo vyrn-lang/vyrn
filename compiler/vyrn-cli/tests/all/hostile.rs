@@ -107,3 +107,27 @@ import { patchFiles } from "std/text/diff""#,
         "patchTree(patchFiles(text)).length",
     );
 }
+
+#[test]
+fn json_of_long_keys_as_von() {
+    grows_with_its_text(
+        "hostile-von",
+        r#"import { jsonToVon } from "std/von"
+import { parseJson } from "std/json/reader"
+fn size(text: String) -> Int64 {
+    let Ok(json) = parseJson(text) else { return 0 }
+    return match jsonToVon(json, "T", "./t") { Ok(von) => von.byteLength, Err(_) => 0 }
+}"#,
+        &[
+            (
+                "items under a long key",
+                r#""{\"a\": {\"" + "k".repeat(n / 2) + "\": [" + "1,".repeat(n / 4) + "1]}}""#,
+            ),
+            (
+                "deep",
+                r#""{\"a\": " + "[".repeat(100) + "1,".repeat(n / 2) + "1" + "]".repeat(100) + "}""#,
+            ),
+        ],
+        "size(text)",
+    );
+}
