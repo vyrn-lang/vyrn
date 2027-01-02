@@ -27,7 +27,7 @@ import { fieldsOf } from "std/json/decoder"
 import { fnv1a } from "std/hash"
 import { importBlock, procImports } from "std/generator/imports"
 import { CloseCode, parseHead } from "std/web/http-messages"
-import { isNone } from "std/option"
+import { isNone, isSome } from "std/option"
 import { acceptOf } from "std/web/websocket-accept"
 import { HeaderValue, Request, Response } from "std/http"
 import { isFloatKind, isIntegerKind, join } from "std/generator/code"
@@ -622,9 +622,13 @@ fn httpEtag(contentType: String, body: Array<UInt8>) -> String {
     return "\"" + String.toHex(fnv1a(all)) + "\""
 }
 
-/// Whether the request already holds this answer. When `If-None-Match` is
+/// Whether the request already holds this answer. A write is done by the time it is
+/// answered, and a 304 would say that nothing came of it (section 13.1.2). When `If-None-Match` is
 /// present, `If-Modified-Since` is ignored (RFC 9110 section 13.1.3).
 fn httpFresh(req: Request, tag: String, stamp: String) -> Bool {
+    if !httpReads(req) {
+        return false
+    }
     let inm = httpHeader(req, "if-none-match")
     if inm != "" {
         return tag != "" && httpAnyMatch(inm, tag)
@@ -780,7 +784,8 @@ fn httpStamp(body: String, field: String) -> String {
 }
 
 fn httpMatch(r: Route, req: Request) -> Option<Map<String, String>> {
-    if r.method != "*" && r.method != req.method {
+    let asked = r.method == req.method || r.method == "GET" && httpReads(req)
+    if r.method != "*" && !asked {
         return None
     }
     if r.prefix {
@@ -837,9 +842,9 @@ fn httpPlaceholderName(seg: String) -> String {
     return seg.substring(1, seg.byteLength - 1)
 }
 
-/// The bindings if `req` is a GET at this stream's pattern.
+/// The bindings if `req` reads this stream's pattern.
 fn httpLiveMatch(l: Live, req: Request) -> Option<Map<String, String>> {
-    if req.method != "GET" {
+    if !httpReads(req) {
         return None
     }
     return httpMatch(httpWithMethod(httpLiveRoute(l), "GET"), req)
@@ -1000,22 +1005,26 @@ fn httpSubsumes(a: Route, b: Route) -> Bool {
 /// The JSON a generated adapter hands `fromJson`: the bindings, then the body's
 /// fields. A bound name wins over a body field; a duplicate key would be a 422.
 /// A body that is no JSON object stays as it is, for the decoder to refuse.
-/// Fields named in `numeric` bind as integers, so `/users/{id}` over an `Int64`
-/// gives `{"id":7}`; a value that does not parse stays a string, for the decoder
-/// to report. A `Float64` path field stays text: `parse` reads integers only.
+/// Fields named in `bare` bind as numbers and booleans, so `/users/{id}` over an `Int64`
+/// gives `{"id":7}`; a value that is neither stays a string, for the decoder
+/// to report.
+///
+/// The body of a GET is no part of what it asks for (RFC 9110, section 9.3.1). A cache
+/// keeps the answer for the address alone, so the body may not change it.
 export to "./routes" fn httpInput(
     ps: Map<String, String>,
-    sent: Array<UInt8>,
-    numeric: Array<String>,
+    req: Request,
+    bare: Array<String>,
 ) -> String {
+    let reads = httpReads(req)
     // `""` is no JSON, so the decoder refuses a body that is not text.
-    let body = String.fromBytesOr(sent, "")
-    if ps.length == 0 || body == "" && sent.length > 0 {
+    let body = if reads { "" } else { String.fromBytesOr(req.body, "") }
+    if !reads && (ps.length == 0 || body == "" && req.body.length > 0) {
         return body
     }
     let mut fs: Array<JsonField> = []
     for k in ps.keys() {
-        let v = httpValue(httpAt(ps, k), numeric.includes(k))
+        let v = httpValue(httpAt(ps, k), bare.includes(k))
         fs.push(JsonField { key: k, value: v })
     }
     if body != "" {
@@ -1031,14 +1040,25 @@ export to "./routes" fn httpInput(
     return emit(JObj(fs))
 }
 
-fn httpValue(raw: String, isNumber: Bool) -> Json {
-    if isNumber {
-        return match Int64.parse(raw) {
-            Some(n) => JNum(JsonNumber.of(n)),
-            None => JStr(raw.copy()),
-        }
+/// The JSON of the segment `raw`. A `bare` field is one that JSON writes without quotes.
+fn httpValue(raw: String, bare: Bool) -> Json {
+    if !bare {
+        return JStr(raw.copy())
     }
-    return JStr(raw.copy())
+    if let Some(n) = Int64.parse(raw) {
+        return JNum(JsonNumber.of(n))
+    }
+    return match parseJson(raw) {
+        Ok(JNum(n)) => JNum(n),
+        Ok(JBool(b)) => JBool(b),
+        Ok(JNull) | Ok(JStr(_)) | Ok(JArr(_)) | Ok(JObj(_)) | Err(_) => JStr(raw.copy()),
+    }
+}
+
+/// Whether `req` asks for a representation and changes nothing. A HEAD is answered as its
+/// GET (RFC 9110, section 9.3.2), and the server leaves the body out.
+fn httpReads(req: Request) -> Bool {
+    return req.method == "GET" || req.method == "HEAD"
 }
 
 fn httpAt(ps: Map<String, String>, k: String) -> String {
@@ -1062,8 +1082,8 @@ fn httpBasePath(module: String) -> String {
     return "/" + segs[segs.length - 1]
 }
 
-/// One field of a procedure's input type, and whether it is a number on the wire.
-type HttpField = { name: String, numeric: Bool }
+/// One field of a procedure's input type, and whether JSON writes it without quotes.
+type HttpField = { name: String, bare: Bool }
 
 /// The fields of the record type `name`, in declaration order.
 gen fn httpFields(name: String, iface: ModuleInterface) -> Array<HttpField> {
@@ -1073,7 +1093,7 @@ gen fn httpFields(name: String, iface: ModuleInterface) -> Array<HttpField> {
             for f in t.shape[0].members {
                 out.push(HttpField {
                     name: f.name.copy(),
-                    numeric: httpIsNumeric(t.shape[f.args[0]], iface),
+                    bare: httpIsBare(t.shape[f.args[0]], iface),
                 })
             }
         }
@@ -1081,18 +1101,22 @@ gen fn httpFields(name: String, iface: ModuleInterface) -> Array<HttpField> {
     return out
 }
 
-/// Whether a field of this type is a JSON number. One alias hop (`Age` =>
+/// Whether a field of this type is a JSON number or a boolean. One alias hop (`Age` =>
 /// `Int64`); a longer chain reads as text and decodes as a 422.
-gen fn httpIsNumeric(n: TypeNode, iface: ModuleInterface) -> Bool {
+gen fn httpIsBare(n: TypeNode, iface: ModuleInterface) -> Bool {
     if n.kind != "named" {
-        return isIntegerKind(n.kind) || isFloatKind(n.kind)
+        return httpIsBareKind(n.kind)
     }
     for t in iface.types {
         if t.name == n.name {
-            return isIntegerKind(t.schema.base) || isFloatKind(t.schema.base)
+            return httpIsBareKind(t.schema.base)
         }
     }
     return false
+}
+
+fn httpIsBareKind(kind: String) -> Bool {
+    return isIntegerKind(kind) || isFloatKind(kind) || kind == "Bool"
 }
 
 fn httpNamesOf(fields: Array<HttpField>) -> Array<String> {
@@ -1103,11 +1127,11 @@ fn httpNamesOf(fields: Array<HttpField>) -> Array<String> {
     return out
 }
 
-/// The numeric field names as a Vyrn array literal.
-gen fn httpNumericLit(fields: Array<HttpField>) -> Code {
+/// The names of the bare fields as a Vyrn array literal.
+gen fn httpBareLit(fields: Array<HttpField>) -> Code {
     let mut names: Array<Code> = []
     for f in fields {
-        if f.numeric {
+        if f.bare {
             names.push(vyrn"\{f.name}")
         }
     }
@@ -1136,7 +1160,7 @@ gen fn httpAdapter(f: FnCode, fields: Array<HttpField>, cap: String) -> Code {
         return match f.ret {
             Some(_) => vyrn"""
                 fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
-                    return match fromJson<\{req}>(httpInput(ps, req.body, \{httpNumericLit(fields)})) {
+                    return match fromJson<\{req}>(httpInput(ps, req, \{httpBareLit(fields)})) {
                         Valid(input) => Some(Response.text(200, "application/json", toJson(\{call}(input)))),
                         Invalid(issues) => \{unprocessable},
                     }
@@ -1145,7 +1169,7 @@ gen fn httpAdapter(f: FnCode, fields: Array<HttpField>, cap: String) -> Code {
                 """,
             None => vyrn"""
                 fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
-                    return match fromJson<\{req}>(httpInput(ps, req.body, \{httpNumericLit(fields)})) {
+                    return match fromJson<\{req}>(httpInput(ps, req, \{httpBareLit(fields)})) {
                         Valid(input) => \{unit}(input),
                         Invalid(issues) => \{unprocessable},
                     }
@@ -1298,16 +1322,67 @@ test "a guard on the path and the router see one path" {
     }
 }
 
+/// A request of `method` with `body`.
+fn httpSent(method: String, body: consume Array<UInt8>) -> Request {
+    return Request { method: method.copy(), path: "/", query: "", headers: [:], body: body }
+}
+
 test "httpInput lets a placeholder win over a body field of the same name" {
     // A duplicate key would be a 422, so the body's `id` is dropped.
     let ps: Map<String, String> = ["id": "7"]
     let numeric: Array<String> = ["id"]
     assertEq(
-        httpInput(ps, bytes("{\"id\":9,\"name\":\"x\"}"), numeric),
+        httpInput(ps, httpSent("POST", bytes("{\"id\":9,\"name\":\"x\"}")), numeric),
         "{\"id\":7,\"name\":\"x\"}",
     )
-    assertEq(httpInput(ps, bytes("{\"name\":\"x\"}"), numeric), "{\"id\":7,\"name\":\"x\"}")
-    assertEq(httpInput([:], bytes("{\"a\":1}"), []), "{\"a\":1}")
+    assertEq(
+        httpInput(ps, httpSent("POST", bytes("{\"name\":\"x\"}")), numeric),
+        "{\"id\":7,\"name\":\"x\"}",
+    )
+    assertEq(httpInput([:], httpSent("POST", bytes("{\"a\":1}")), []), "{\"a\":1}")
+}
+
+test "the body of a GET changes nothing" {
+    for method in ["GET", "HEAD"] {
+        let sent = httpSent(method, bytes("{\"lang\":\"evil\"}"))
+        assertEq(httpInput(["id": "7"], sent, ["id"]), "{\"id\":7}")
+        assertEq(httpInput([:], sent, []), "{}")
+    }
+}
+
+test "a path field is the number or the boolean that its text spells" {
+    let rows = [
+        ("7", "7"),
+        ("-1.5e3", "-1.5e3"),
+        ("18446744073709551615", "18446744073709551615"),
+        ("true", "true"),
+        ("false", "false"),
+        ("null", "\"null\""),
+        ("[1]", "\"[1]\""),
+        ("1.", "\"1.\""),
+        ("", "\"\""),
+    ]
+    for (raw, want) in rows {
+        assertEq(emit(httpValue(raw, true)), want)
+        assertEq(emit(httpValue(raw, false)), "\"\{raw}\"")
+    }
+}
+
+test "a 304 answers a read, not a write" {
+    for (method, fresh) in [("GET", true), ("HEAD", true), ("POST", false), ("DELETE", false)] {
+        let mut req = httpSent(method, [])
+        req.headers["if-none-match"] = "*"
+        assertEq(httpFresh(req, "\"1\"", ""), fresh)
+    }
+}
+
+test "a HEAD is answered by the route of its GET" {
+    let get = httpWithMethod(httpRoute("/", httpNoRun, "r"), "GET")
+    let post = httpWithMethod(httpRoute("/", httpNoRun, "r"), "POST")
+    assert(isSome(httpMatch(get, httpSent("HEAD", []))))
+    assert(isSome(httpMatch(get, httpSent("GET", []))))
+    assert(isNone(httpMatch(post, httpSent("HEAD", []))))
+    assert(isNone(httpMatch(get, httpSent("POST", []))))
 }
 
 test "a body that is no object reaches the decoder as it came, placeholder or not" {
@@ -1321,11 +1396,11 @@ test "a body that is no object reaches the decoder as it came, placeholder or no
         "{\"id\":1,\"id\":2}",
         "x",
     ] {
-        assertEq(httpInput(ps, bytes(sent), ["id"]), sent)
+        assertEq(httpInput(ps, httpSent("POST", bytes(sent)), ["id"]), sent)
     }
-    assertEq(httpInput(ps, [255], ["id"]), "")
-    assertEq(httpInput(ps, [], ["id"]), "{\"id\":7}")
-    assertEq(httpInput(ps, bytes("{}"), ["id"]), "{\"id\":7}")
+    assertEq(httpInput(ps, httpSent("POST", [255]), ["id"]), "")
+    assertEq(httpInput(ps, httpSent("POST", []), ["id"]), "{\"id\":7}")
+    assertEq(httpInput(ps, httpSent("POST", bytes("{}")), ["id"]), "{\"id\":7}")
 }
 
 test "a placeholder adds time in proportion to the body" {
@@ -1335,7 +1410,7 @@ test "a placeholder adds time in proportion to the body" {
     }
     let fields = String.join(each, ",")
     let from = monotonic()
-    let out = httpInput(["id": "7"], bytes("{\{fields}}"), ["id"])
+    let out = httpInput(["id": "7"], httpSent("POST", bytes("{\{fields}}")), ["id"])
     // One pass takes about 0.02 s, and a search of the fields for each field 3.5 s.
     assert(monotonic() - from < Duration.seconds(1))
     assertEq(out, "{\"id\":7,\{fields}}")
