@@ -1096,7 +1096,8 @@ export fn gzip(data: Array<UInt8>) -> Array<UInt8> {
 }
 
 /// Decompresses a gzip file to at most `most` bytes, its parts joined if it
-/// has several. See `inflate` for `most`.
+/// has several. Zero bytes may follow the last one, as on a tape. See `inflate`
+/// for `most`.
 export fn gunzip(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError> {
     let mut s: BitReader<Lowest> = BitReader { place: 0, end: data.length * 8 }
     let mut out = Output.of(min(most, data.length * 2))
@@ -1117,7 +1118,11 @@ export fn gunzip(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, Inflat
                 || size != (out.at - start & 0xffff_ffff) {
             return Err(Damaged)
         }
-        more = s.left() > 0
+        let mut at = s.nextByte()
+        while at < data.length && data[at] == 0 {
+            at += 1
+        }
+        more = at < data.length
     }
     return Ok(out.done())
 }
@@ -1228,6 +1233,14 @@ test "damaged and oversized data is refused" {
         Ok(_) => assert(false),
         Err(e) => assertEq(e.reason(), "the data is larger than allowed"),
     }
+}
+
+test "zero bytes may follow a gzip file, and nothing else" {
+    let mut file = gzip(bytes("text"))
+    file.append(Array.filled(512, UInt8(0)))
+    assertEq(back(file), Some(bytes("text")))
+    file.append(gzip(bytes("text")))
+    assertEq(back(file), None)
 }
 
 test "bytes after the compressed data are refused" {
