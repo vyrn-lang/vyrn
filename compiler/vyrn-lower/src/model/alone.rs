@@ -110,11 +110,11 @@ fn only(ss: &[Stmt], row: &[Site]) -> Vec<Stmt> {
 }
 
 /// A local, and what it was last set to.
-type Met = Option<(usize, Ex)>;
+type Met<'s> = Option<(usize, &'s Ex)>;
 
 /// [`only`] of `ss` onto `out`, where `met` holds as it starts.
-fn only_into(ss: &[Stmt], row: &[Site], met: &mut Met, out: &mut Vec<Stmt>) {
-    let of = |ss: &[Stmt], mut met: Met| {
+fn only_into<'s>(ss: &'s [Stmt], row: &[Site], met: &mut Met<'s>, out: &mut Vec<Stmt>) {
+    let of = |ss: &'s [Stmt], mut met: Met<'s>| {
         let mut out = Vec::new();
         only_into(ss, row, &mut met, &mut out);
         out
@@ -126,7 +126,7 @@ fn only_into(ss: &[Stmt], row: &[Site], met: &mut Met, out: &mut Vec<Stmt>) {
                 out.push(s.clone());
                 let mut of = BTreeSet::new();
                 ex_units(e, &mut of);
-                *met = (!of.contains(&Unit::Name(*x))).then(|| (*x, e.clone()));
+                *met = (!of.contains(&Unit::Name(*x))).then_some((*x, e));
             }
             Stmt::Check(_, _, at) if at != row => *met = known,
             Stmt::Assume(..) => *met = known,
@@ -137,10 +137,10 @@ fn only_into(ss: &[Stmt], row: &[Site], met: &mut Met, out: &mut Vec<Stmt>) {
             }
             Stmt::Ite(c, a, b) => {
                 let c = match (c, &known) {
-                    (Ex::Var(x), Some((y, e))) if x == y => e.clone(),
+                    (Ex::Var(x), Some((y, e))) if x == y => (*e).clone(),
                     _ => c.clone(),
                 };
-                let (a, b) = (of(a, known.clone()), of(b, known));
+                let (a, b) = (of(a, known), of(b, known));
                 let gone = |ss: &[Stmt]| returns(ss) && !asks(ss);
                 match (gone(&a), gone(&b)) {
                     (true, true) => out.push(Stmt::Ret(Ex::Lit(0))),
