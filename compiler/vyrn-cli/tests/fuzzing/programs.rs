@@ -110,6 +110,8 @@ pub struct Writer<'r> {
     loops: usize,
     indent: usize,
     names: usize,
+    /// Functions that the ones above call, each called from one statement ([`Writer::read`]).
+    helpers: String,
 }
 
 /// What a program prints when it finds a wrong result itself.
@@ -131,6 +133,7 @@ pub fn program(random: &mut Random) -> String {
         loops: 0,
         indent: 0,
         names: 0,
+        helpers: String::new(),
     };
     for i in 0..2 + w.random.below(3) {
         let mut fields: Vec<Ty> = vec![w.ty(2)];
@@ -163,6 +166,7 @@ pub fn program(random: &mut Random) -> String {
         w.function(i);
     }
     w.main();
+    w.out += &w.helpers;
     w.out
 }
 
@@ -497,7 +501,7 @@ impl Writer<'_> {
     }
 
     fn statement(&mut self, depth: usize) {
-        match self.random.below(if depth == 0 { 9 } else { 18 }) {
+        match self.random.below(if depth == 0 { 9 } else { 21 }) {
             0 | 1 => self.binding(),
             2..=5 => self.store(),
             6 | 7 => {
@@ -539,6 +543,8 @@ impl Writer<'_> {
             14 => self.guarded(depth),
             15 => self.parallel(),
             16 => self.vectors(),
+            17 | 18 => self.read(),
+            19 if self.loops > 0 => self.arms(),
             _ => self.turned(depth),
         }
     }
@@ -668,6 +674,105 @@ impl Writer<'_> {
         self.line("}");
         let k = self.random.below(lanes);
         self.line(&format!("print({c}.lane({k}))"));
+    }
+
+    /// Calls of a function that only reads, with writes between some of them. It may end the
+    /// program, and nobody uses what some of the calls give.
+    fn read(&mut self) {
+        let all = self.of(|t| !matches!(t, Ty::Int(_) | Ty::Float | Ty::Bool));
+        let (Some(v), ints) = (self.one(&all), self.of(|t| *t == INT)) else {
+            return self.binding();
+        };
+        let k = self.one(&ints).map_or("1".to_string(), |k| k.name);
+        let h = self.name("h");
+        // Its body knows its parameters alone, and calls nothing that prints.
+        let (scope, out) = (
+            std::mem::take(&mut self.scope),
+            std::mem::take(&mut self.out),
+        );
+        let (functions, indent) = (std::mem::take(&mut self.functions), self.indent);
+        self.indent = 1;
+        self.declare("r", v.ty.clone(), false, false);
+        self.declare("k", INT, false, false);
+        let ty = match self.random.below(3) {
+            0 => Ty::Float,
+            1 => Ty::Bool,
+            _ => INT,
+        };
+        if self.random.below(2) == 0 {
+            let c = self.value(&Ty::Bool, 2);
+            let value = self.value(&ty, 2);
+            self.line(&format!("if {c} {{"));
+            self.line(&format!("    return {value}"));
+            self.line("}");
+        }
+        let value = self.value(&ty, 3);
+        self.line(&format!("return {value}"));
+        let body = std::mem::replace(&mut self.out, out);
+        (self.scope, self.functions, self.indent) = (scope, functions, indent);
+        self.helpers += &format!(
+            "\nfn {h}(r: {}, k: Int64) -> {} {{\n{body}}}\n",
+            v.ty.said(),
+            ty.said()
+        );
+        for _ in 0..1 + self.random.below(4) {
+            let x = self.name("x");
+            self.line(&format!("let {x} = {h}({}, {k})", v.name));
+            if self.random.below(3) > 0 {
+                self.line(&format!("print({x})"));
+            }
+            if self.random.below(2) == 0 {
+                self.store();
+            }
+            if self.gone.contains(&v.name) {
+                break;
+            }
+        }
+    }
+
+    /// Nested arms of a loop that write and then end the turn, the loop or the function.
+    fn arms(&mut self) {
+        let ends = |w: &mut Self| {
+            w.indent += 1;
+            w.store();
+            match w.random.below(5) {
+                0 | 1 => w.line("continue"),
+                2 | 3 => w.line("break"),
+                _ if w.in_main => w.line("return 0"),
+                _ => {
+                    let ty = w.ret.clone();
+                    let value = w.owned(&ty, 1);
+                    w.line(&format!("return {value}"));
+                }
+            }
+            w.indent -= 1;
+        };
+        let (c, d) = (self.value(&Ty::Bool, 2), self.value(&Ty::Bool, 1));
+        let kept = self.scope.len();
+        self.line(&format!("if {c} {{"));
+        self.indent += 1;
+        self.store();
+        self.line(&format!("if {d} {{"));
+        ends(self);
+        if self.random.below(2) == 0 {
+            self.line("} else {");
+            ends(self);
+        } else {
+            self.line("}");
+            self.store();
+            self.indent -= 1;
+            self.line("} else {");
+            self.indent += 1;
+            self.store();
+            self.indent -= 1;
+            self.line("}");
+            self.scope.truncate(kept);
+            return;
+        }
+        self.line("}");
+        self.indent -= 1;
+        self.line("}");
+        self.scope.truncate(kept);
     }
 
     /// A `while` with a counter, which its body reads before or after the step.
