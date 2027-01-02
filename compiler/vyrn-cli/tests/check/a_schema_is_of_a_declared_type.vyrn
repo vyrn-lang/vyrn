@@ -1,0 +1,11 @@
+// `schemaOf` reads a declaration, so a type with none is refused where the check reads the call.
+type Box<T> = { at: T }
+type Id = Int64 where value > 0
+
+fn main() -> Int64 {
+    let a = schemaOf<Id>().name.byteLength + schemaOf<Box<Int64>>().name.byteLength
+    let b = schemaOf<Int64>()
+    let c = schemaOf<Array<Id>>()
+    let d = schemaOf<Idd>()
+    return a
+}

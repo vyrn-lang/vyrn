@@ -943,6 +943,9 @@ rules! {
         "`{name}` names its target as a type argument: write `{name}<{was}>({suffix})`";
     SchemaOfUnion { t }
         "`schemaOf` describes one declaration, and `{t}` is a union of several: ask it of each member";
+    SchemaUndeclared { t }
+        "`schemaOf` reads a declaration, and `{t}` has none"
+        fix "`jsonSchema<{t}>()` writes the schema of any type";
     SchemaOfCall { name, t }
         "`{name}` cannot state the rule of `{t}`: it calls a function, and no schema keyword does";
     ContractOfArity { got } "`contractOf` takes 1 argument (a contract name), got {got}";

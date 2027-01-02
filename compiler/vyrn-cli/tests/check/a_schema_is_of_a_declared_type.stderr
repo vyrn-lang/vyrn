@@ -1,0 +1,5 @@
+a_schema_is_of_a_declared_type.vyrn:7:13: `schemaOf` reads a declaration, and `Int64` has none
+  fix: `jsonSchema<Int64>()` writes the schema of any type
+a_schema_is_of_a_declared_type.vyrn:8:13: `schemaOf` reads a declaration, and `Array<Id>` has none
+  fix: `jsonSchema<Array<Id>>()` writes the schema of any type
+a_schema_is_of_a_declared_type.vyrn:9:13: unknown type `Idd`

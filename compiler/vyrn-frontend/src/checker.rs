@@ -10490,8 +10490,16 @@ impl<'a> Checker<'a> {
         }
         // A `Schema` describes one declaration, and a union is none of its own.
         if let ("schemaOf", [Arg::Type(t)]) = (name, written) {
+            self.ensure_type_exists(t, line)?;
             if crate::types::union_of(t, self).is_some() {
                 return Err(cerr!(line, SchemaOfUnion, t));
+            }
+            let declared = match t {
+                Type::Named(n) | Type::App(Head::Decl(n), _) => self.decl(n).is_some(),
+                _ => false,
+            };
+            if !declared {
+                return Err(cerr!(line, SchemaUndeclared, t));
             }
         }
         // `contractOf(C)`: the argument is a contract name, not a value.
