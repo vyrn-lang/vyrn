@@ -82,7 +82,7 @@ fn fixedLengths() -> Array<Int64> {
 
 /// The code of each symbol, its first bit lowest, for symbols of these code
 /// lengths: codes of one length count up in symbol order (section 3.2.2).
-fn codesOf(lengths: Array<Int64>) -> Array<Int64> {
+export to "std/graphics/webp/lossless" fn codesOf(lengths: Array<Int64>) -> Array<Int64> {
     let mut next = Array.filled(16, 0)
     for l in lengths {
         next[l] = next[l] + 1

@@ -147,6 +147,7 @@ Site {
                         "graphics/image",
                         "graphics/image-files",
                         "graphics/png",
+                        "graphics/webp",
                         "graphics/jpeg",
                         "hash",
                         "highlight",

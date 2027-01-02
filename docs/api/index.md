@@ -61,6 +61,7 @@
 - [std/graphics/png](std/graphics/png.md) — PNG pictures, read into pixels and written from them.
 - [std/graphics/scene](std/graphics/scene.md) — Draws triangles on a GPU into a window, with shaders that are functions of the program.
 - [std/graphics/vector](std/graphics/vector.md) — Points, directions and colors of two to four `Float32`, for the CPU, a kernel or a shader. `v * k` makes each part of `v` `k` times as large.
+- [std/graphics/webp](std/graphics/webp.md) — WebP pictures, lossy and lossless, with and without transparency, read into pixels.
 - [std/graphics/window](std/graphics/window.md) — Windows of the desktop, and what a person does in them.
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
 - [std/highlight](std/highlight.md) — Colours source code by a data file for each language, in the program or while it compiles.
