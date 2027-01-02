@@ -16098,6 +16098,9 @@ fn place_frames(
     refusals: &mut Vec<Refusal>,
     trace: bool,
 ) {
+    // The rows the plan has for the owner and the rows added to it, by exit and
+    // binding.
+    let mut placed_at = None;
     for (body, placed) in top.frames().into_iter().zip(placed) {
         let crate::kernel::Placement {
             missing,
@@ -16250,10 +16253,20 @@ fn place_frames(
             };
             // A row the plan already placed here takes the kernel's hole set,
             // which is per path where the plan's is per binding.
-            if let Some(r) = own.releases.get_mut(&owner).and_then(|rows| {
-                rows.iter_mut()
-                    .find(|r| r.exit == m.exit && r.site == m.site && r.binding == binding)
-            }) {
+            let key = (m.exit, m.site, binding);
+            let planned = own.releases.get_mut(&owner);
+            let (at, new) = placed_at.get_or_insert_with(|| {
+                let index = |rows: &[Release]| {
+                    let mut at = QuickMap::default();
+                    for (i, r) in rows.iter().enumerate() {
+                        at.entry((r.exit, r.site, r.binding)).or_insert(i);
+                    }
+                    at
+                };
+                let new = rows_of(added, owner);
+                (index(planned.as_deref().map_or(&[], |r| r)), index(new))
+            });
+            if let Some(r) = planned.zip(at.get(&key)).map(|(rows, i)| &mut rows[*i]) {
                 if trace {
                     eprintln!(
                         "placer: rewrite {} `{}` {:?} -> {:?}",
@@ -16265,10 +16278,7 @@ fn place_frames(
                 continue;
             }
             let added = rows_of(added, owner);
-            if added
-                .iter()
-                .any(|r| r.exit == m.exit && r.site == m.site && r.binding == binding)
-            {
+            if new.insert(key, added.len()).is_some() {
                 continue;
             }
             added.push(Release {
