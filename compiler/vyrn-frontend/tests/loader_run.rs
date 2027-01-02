@@ -1522,6 +1522,56 @@ mod remote_tests {
     }
 
     #[test]
+    fn a_remote_specifier_that_climbs_out_of_its_base_is_rejected() {
+        let root = "import { a } from \"github:acme/x@abc/../../../etc/a\" \
+                    fn main() -> Int64 { return a() }";
+        let e = load_err_at(root, &[]);
+        assert!(e.contains("malformed remote specifier"), "{e}");
+    }
+
+    /// The file is there under each key the climb could end at.
+    #[test]
+    fn a_generator_call_in_a_remote_module_reads_its_base_only() {
+        let gen = "import { readFile } from \"std/files\" \
+                   export gen fn take(path: String) -> Code { \
+                       return match readFile(path) { \
+                           Ok(t) => vyrn\"export fn n() -> Int64 { return \\{t.byteLength} }\", \
+                           Err(e) => vyrn\"\" } }";
+        let lib = |path: &str| {
+            format!(
+                "import {{ take }} from \"./gen\" import {{ n }} from take(\"{path}\") \
+                 export fn a() -> Int64 {{ return n() }}"
+            )
+        };
+        let root = "import { a } from \"github:acme/x@abc/src/a\" \
+                    fn main() -> Int64 { return a() }";
+        let run = |path: &str| {
+            let files = map(&[
+                ("github:acme/x@abc/src/a.vyrn", &*lib(path)),
+                ("github:acme/x@abc/src/gen.vyrn", gen),
+                ("github:acme/x@abc/data.txt", "four"),
+                ("secret.txt", "secret"),
+                ("../secret.txt", "secret"),
+                ("github:acme/secret.txt", "secret"),
+                ("github:acme/x@abc/../secret.txt", "secret"),
+            ]);
+            let loaded = load(root, "main.vyrn", &shared_opts(), &files, Some(&*engine()));
+            loaded
+                .map(|p| run_compiled(&p).unwrap())
+                .map_err(|ds| ds[0].message.clone())
+        };
+        assert_eq!(run("../data.txt"), Ok(4));
+        for path in [
+            "../../secret.txt",
+            "../../../secret.txt",
+            "../../../../secret.txt",
+        ] {
+            let e = run(path).unwrap_err();
+            assert!(e.contains("leaves the package that asks for it"), "{e}");
+        }
+    }
+
+    #[test]
     fn bare_specifiers_inside_remote_modules_are_rejected() {
         let a = "import { x } from \"money\" export fn a() -> Int64 { return 0 }";
         let root = "import { a } from \"gist:demko/abc123/a\" \

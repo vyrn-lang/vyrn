@@ -313,6 +313,9 @@ impl vyrn_frontend::loader::ModuleResolver for EditorResolver {
     fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {
         self.session.list_kinds(resolved)
     }
+    fn real(&self, resolved: &str) -> Option<String> {
+        self.session.real(resolved)
+    }
     fn gen_cache_get(&self, key: &str) -> Option<String> {
         vyrn_frontend::loader::DiskResolver.gen_cache_get(key)
     }

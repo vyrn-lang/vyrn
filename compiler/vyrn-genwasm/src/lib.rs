@@ -147,13 +147,7 @@ fn serve(
     // `codeAt` copies only bytes this run read: the bytes the host served for
     // the path, answered with the key they were read under.
     if mode == MODE_CODE_AT {
-        let key = vyrn_frontend::gen::gen_scoped_path(
-            &inputs.importer_dir,
-            &inputs.allowed,
-            &inputs.aliased,
-            inputs.opts.std_root.as_deref(),
-            path,
-        )?;
+        let key = (inputs.scope).key(inputs.resolver, inputs.opts.std_root.as_deref(), path)?;
         let read = reads
             .iter()
             .find_map(|(k, b)| (*k == key).then_some(b.as_ref()));
@@ -172,25 +166,17 @@ fn serve(
             inputs.engine,
             inputs.resolver,
             inputs.opts,
-            &inputs.importer_dir,
-            &inputs.allowed,
-            &inputs.aliased,
+            &inputs.scope,
             reads,
             path,
         )
         .map(|lit| Served::Lit(Box::new(lit)));
     }
-    let resolved = vyrn_frontend::gen::gen_scoped_path(
-        &inputs.importer_dir,
-        &inputs.allowed,
-        &inputs.aliased,
-        inputs.opts.std_root.as_deref(),
-        path,
-    )?;
+    let resolved = (inputs.scope).key(inputs.resolver, inputs.opts.std_root.as_deref(), path)?;
     if mode == MODE_APP_PATH {
         let rel = vyrn_frontend::gen::app_path(
             &inputs.project,
-            &inputs.aliased,
+            &inputs.scope.aliased,
             inputs.opts.std_root.as_deref(),
             path,
             &resolved,
@@ -343,10 +329,8 @@ fn argv_of(
 /// [`GenInputs`] gives the run, the files the page holds, and the reads served.
 pub struct PageHost {
     module: String,
-    importer_dir: String,
+    scope: vyrn_frontend::gen::Scope,
     project: String,
-    allowed: Vec<String>,
-    aliased: Vec<(String, String)>,
     opts: vyrn_frontend::loader::LoadOptions,
     files: Arc<dyn vyrn_frontend::loader::ModuleResolver + Send + Sync>,
     reads: Vec<GenRead>,
@@ -395,10 +379,8 @@ pub fn run_pure(
     let mut atoms = Vec::new();
     let page = PageHost {
         module: inputs.module.clone(),
-        importer_dir: inputs.importer_dir.clone(),
+        scope: inputs.scope.clone(),
         project: inputs.project.clone(),
-        allowed: inputs.allowed.clone(),
-        aliased: inputs.aliased.clone(),
         opts: inputs.opts.clone(),
         files,
         reads: Vec::new(),
@@ -1336,10 +1318,8 @@ impl Arena {
             resolver: &*host.files,
             opts: &host.opts,
             module: host.module.clone(),
-            importer_dir: host.importer_dir.clone(),
+            scope: host.scope.clone(),
             project: host.project.clone(),
-            allowed: host.allowed.clone(),
-            aliased: host.aliased.clone(),
             fuel: 0,
             max_output: 0,
             sources_fingerprint: None,

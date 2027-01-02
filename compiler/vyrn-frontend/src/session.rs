@@ -205,6 +205,9 @@ impl ModuleResolver for Session {
             || DiskResolver.list_kinds(resolved),
         )
     }
+    fn real(&self, resolved: &str) -> Option<String> {
+        DiskResolver.real(resolved)
+    }
     fn gen_cache_get(&self, key: &str) -> Option<String> {
         DiskResolver.gen_cache_get(key)
     }

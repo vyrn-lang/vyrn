@@ -648,19 +648,11 @@ pub struct GenInputs<'a> {
     pub opts: &'a crate::loader::LoadOptions,
     /// The key of the module that holds the generator.
     pub module: String,
-    /// The importing module's directory: the base for relative paths.
-    pub importer_dir: String,
+    /// What the generator may read, and how its module spells it.
+    pub scope: Scope,
     /// The directory `appPath` answers relative to: the manifest's, or without
     /// one the entry file's (`loader::project_dir`).
     pub project: String,
-    /// Resolved path prefixes the generator may read under: its constant path
-    /// arguments. A read under std needs none.
-    pub allowed: Vec<String>,
-    /// The constant path arguments that name a manifest dependency, with the
-    /// module key the import map resolves each to, so a read reaches
-    /// the pinned bytes. Each key is also in `allowed`, so an alias is a second
-    /// spelling of a declared root, not a new root.
-    pub aliased: Vec<(String, String)>,
     /// Step budget and output-size cap.
     pub fuel: u64,
     pub max_output: usize,
@@ -755,53 +747,92 @@ fn under_alias<'a>(aliased: &'a [(String, String)], arg: &'a str) -> Option<(&'a
     })
 }
 
-/// Resolves a mediated path argument against the importer's directory and
-/// checks that it stays under one of the generator's declared input roots, or under
-/// `std_root`: std is the toolchain's own text, and a component folder there calls another.
-/// Returns the resolver key, or the scoping trap message.
-///
-/// An argument in `aliased`, or a path under one, resolves by the key the loader gave
-/// that spelling: a lock-pinned remote key, or a path under the manifest's directory,
-/// which path arithmetic cannot reach. The input-root check still decides on
-/// the resolved key. The wasm generation engine mediates its host imports with this
-/// same rule.
-pub fn gen_scoped_path(
-    importer_dir: &str,
-    allowed: &[String],
-    aliased: &[(String, String)],
-    std_root: Option<&str>,
-    arg: &str,
-) -> Result<String, String> {
-    let resolved = match in_std_or_alias(aliased, std_root, arg) {
-        Some(key) => crate::loader::normalize_key(&key),
-        None => {
-            let joined = if importer_dir.is_empty() {
-                arg.to_string()
-            } else {
-                format!("{importer_dir}/{arg}")
-            };
-            crate::loader::normalize(&joined)
-        }
-    };
-    // The working directory's own key is empty: a path lies under it unless it is
-    // absolute or starts with `..`.
-    let inside = |root: &str| match root.is_empty() {
-        true => {
-            !crate::audience::is_absolute(&resolved)
-                && resolved != ".."
-                && !resolved.starts_with("../")
-        }
-        false => resolved == root || resolved.starts_with(&format!("{root}/")),
-    };
-    let std = std_root.map(crate::loader::normalize);
-    if !std.is_some_and(|root| inside(&root)) && !allowed.iter().any(|root| inside(root)) {
-        return Err(format!(
-            "generator read `{arg}` escapes its declared inputs ({}) \u{2014} a generator may only \
-             read under its constant path arguments and `std`",
-            allowed.join(", ")
-        ));
+/// What the generator a module calls may read, and how that module spells it.
+#[derive(Clone, Default)]
+pub struct Scope {
+    /// The importing module's directory: the base for relative paths.
+    pub importer_dir: String,
+    /// Resolved path prefixes the generator may read under: its constant path
+    /// arguments. A read under std needs none.
+    pub allowed: Vec<String>,
+    /// The constant path arguments that name a manifest dependency, with the
+    /// module key the import map resolves each to, so a read reaches
+    /// the pinned bytes. Each key is also in `allowed`, so an alias is a second
+    /// spelling of a declared root, not a new root.
+    pub aliased: Vec<(String, String)>,
+    /// The folders a module that is not the project's own may read in, whatever its
+    /// arguments say. Empty for the project's own module.
+    pub held: Vec<String>,
+}
+
+/// Whether the key `path` is `root` or lies under it. The working directory's own key is
+/// empty: a path lies under it unless it is absolute or starts with `..`. A remote key keeps
+/// the `..` that climb out of its base, and lies under nothing then.
+pub(crate) fn under(root: &str, path: &str) -> bool {
+    let climbs = |p: &str| p == ".." || p.starts_with("../");
+    match root {
+        "" => !crate::audience::is_absolute(path) && !climbs(path),
+        _ => (path.strip_prefix(root.trim_end_matches('/'))).is_some_and(|rest| {
+            rest.is_empty() || rest.strip_prefix('/').is_some_and(|r| !climbs(r))
+        }),
     }
-    Ok(resolved)
+}
+
+impl Scope {
+    /// Resolves a mediated path argument against the importer's directory and checks that it
+    /// stays under one of the generator's declared input roots, or under `std_root`: std is
+    /// the toolchain's own text, and a component folder there calls another. A link counts
+    /// as the file it names. Returns the resolver key, or the scoping trap message.
+    ///
+    /// An argument in `aliased`, or a path under one, resolves by the key the loader gave
+    /// that spelling: a lock-pinned remote key, or a path under the manifest's directory,
+    /// which path arithmetic cannot reach. The input-root check still decides on
+    /// the resolved key. The wasm generation engine mediates its host imports with this
+    /// same rule.
+    pub fn key(
+        &self,
+        resolver: &dyn crate::loader::ModuleResolver,
+        std_root: Option<&str>,
+        arg: &str,
+    ) -> Result<String, String> {
+        let resolved = match in_std_or_alias(&self.aliased, std_root, arg) {
+            Some(key) => crate::loader::normalize_key(&key),
+            None => crate::loader::joined(&self.importer_dir, arg),
+        };
+        let std = std_root.map(crate::loader::normalize);
+        if std.is_some_and(|root| under(&root, &resolved)) {
+            return Ok(resolved);
+        }
+        // What the disk has there, where the resolver serves a disk and it has anything.
+        let at = resolver.real(&resolved);
+        let holds = |root: &String| {
+            under(root, &resolved)
+                && (at.as_ref().zip(resolver.real(root))).is_none_or(|(at, root)| under(&root, at))
+        };
+        if !self.allowed.iter().any(holds) {
+            return Err(format!(
+                "generator read `{arg}` escapes its declared inputs ({}) \u{2014} a generator may \
+                 only read under its constant path arguments and `std`",
+                self.allowed.join(", ")
+            ));
+        }
+        let within = |root: &String| match at.as_ref().zip(resolver.real(root)) {
+            Some((at, root)) => under(&root, at),
+            None => under(root, &resolved),
+        };
+        let pinned = |(_, key): &(String, String)| under(key, &resolved);
+        if !self.held.is_empty()
+            && !self.held.iter().any(within)
+            && !self.aliased.iter().any(pinned)
+        {
+            return Err(format!(
+                "generator read `{arg}` leaves the package that asks for it ({}) \u{2014} only a \
+                 module of the project may name a file anywhere",
+                self.held.join(", ")
+            ));
+        }
+        Ok(resolved)
+    }
 }
 
 /// Serves `moduleInterface(path)` and `moduleCode(path)`, as `kind` picks:
@@ -814,9 +845,7 @@ pub fn gen_module_lit(
     engine: Option<&GenEngine>,
     resolver: &dyn crate::loader::ModuleResolver,
     opts: &crate::loader::LoadOptions,
-    importer_dir: &str,
-    allowed: &[String],
-    aliased: &[(String, String)],
+    scope: &Scope,
     reads: &mut Vec<GenRead>,
     path: &str,
 ) -> Result<Expr, String> {
@@ -825,19 +854,13 @@ pub fn gen_module_lit(
     // carries the extension.
     let spec = if path.ends_with(".vyrn")
         || path.ends_with(".json")
-        || aliased.iter().any(|(spelling, _)| spelling == path)
+        || (scope.aliased.iter()).any(|(spelling, _)| spelling == path)
     {
         path.to_string()
     } else {
         format!("{path}.vyrn")
     };
-    let resolved = gen_scoped_path(
-        importer_dir,
-        allowed,
-        aliased,
-        opts.std_root.as_deref(),
-        &spec,
-    )?;
+    let resolved = scope.key(resolver, opts.std_root.as_deref(), &spec)?;
     if opts.nest.importers.contains(&resolved) {
         return Err(format!(
             "`{}` cannot reflect `{path}`, because `{path}` imports this generator",
@@ -858,7 +881,7 @@ pub fn gen_module_lit(
         engine,
         resolver,
         opts,
-        importer_dir,
+        &scope.importer_dir,
         path,
         &resolved,
         &source,
@@ -1356,10 +1379,8 @@ fn written_by(
         consts: &[],
         arg_repr: format!("{arg:?}"),
         reflected: std::slice::from_ref(arg),
-        importer_dir: String::new(),
+        scope: Scope::default(),
         project: crate::loader::project_dir(opts, root).to_string(),
-        allowed: Vec::new(),
-        aliased: Vec::new(),
     };
     let gen = crate::loader::generation;
     let written = program.seen.with(|read| {
@@ -1540,7 +1561,14 @@ mod tests {
         let std = Some("/opt/vyrn/std");
         let aliased = [("ui".to_string(), "vendor/ui".to_string())];
         let allowed = ["app/ui".to_string(), "vendor/ui".to_string()];
-        let scoped = |arg: &str| gen_scoped_path("app", &allowed, &aliased, std, arg);
+        let scope = Scope {
+            importer_dir: "app".to_string(),
+            allowed: allowed.to_vec(),
+            aliased: aliased.to_vec(),
+            held: Vec::new(),
+        };
+        let none = crate::loader::MapResolver(Default::default());
+        let scoped = |arg: &str| scope.key(&none, std, arg);
         let spelled = |project: &str, std: Option<&str>, arg: &str| {
             app_path(project, &aliased, std, arg, &scoped(arg).unwrap())
         };
@@ -1576,18 +1604,20 @@ mod tests {
     /// root with an empty key.
     #[test]
     fn the_working_directory_is_an_input_root() {
-        let root = [String::new()];
-        assert_eq!(
-            gen_scoped_path("", &root, &[], None, "./theme.json").unwrap(),
-            "theme.json"
-        );
-        assert_eq!(
-            gen_scoped_path("client", &root, &[], None, "../theme.json").unwrap(),
-            "theme.json"
-        );
-        assert!(gen_scoped_path("", &root, &[], None, "../theme.json").is_err());
-        assert!(gen_scoped_path("client", &root, &[], None, "../..").is_err());
-        assert!(gen_scoped_path("", &root, &[], None, "/etc/passwd").is_err());
+        let none = crate::loader::MapResolver(Default::default());
+        let of = |dir: &str, arg: &str| {
+            let scope = Scope {
+                importer_dir: dir.to_string(),
+                allowed: vec![String::new()],
+                ..Scope::default()
+            };
+            scope.key(&none, None, arg)
+        };
+        assert_eq!(of("", "./theme.json").unwrap(), "theme.json");
+        assert_eq!(of("client", "../theme.json").unwrap(), "theme.json");
+        assert!(of("", "../theme.json").is_err());
+        assert!(of("client", "../..").is_err());
+        assert!(of("", "/etc/passwd").is_err());
     }
 
     /// Two builds of one size written inside the slack differ by their bytes.

@@ -537,7 +537,7 @@ pub fn glob_name(p: &[u8], s: &[u8]) -> bool {
 /// Returns the nearest directory at or above `start` that holds `vyrn.json`.
 /// The one walk of the project-root rule: one marker, a stat per level, up to
 /// the filesystem root, no depth limit.
-fn nearest_manifest_dir(start: &Path) -> Option<PathBuf> {
+pub(crate) fn nearest_manifest_dir(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
         .find(|d| d.join("vyrn.json").is_file())

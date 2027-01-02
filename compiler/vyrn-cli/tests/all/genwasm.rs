@@ -336,6 +336,76 @@ fn a_code_quote_outside_a_generator_is_still_the_same_error() {
     let _ = std::fs::remove_file(&f);
 }
 
+/// A dependency on the disk reads its package and the project, and no link leads a read out
+/// of what the import names. The project's own module names any file.
+#[test]
+fn a_dependency_reads_its_own_package_only() {
+    let dir = std::env::temp_dir().join(format!("vyrn_genwasm_package_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for d in ["app/in", "lib/src"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("secret.txt", "shh");
+    write("lib/vyrn.json", "{}");
+    write("lib/data.txt", "fine");
+    write("app/mine.txt", "mine");
+    write(
+        "app/folder.vyrn",
+        "import { readFile } from \"std/files\"\n\
+         export gen fn folder(dir: String) -> Code {\n\
+         \x20   let s = match readFile(dir + \"/link.txt\") { Ok(t) => t, Err(e) => \"none\" }\n\
+         \x20   return vyrn\"export fn embedded() -> String { return \\{s} }\"\n\
+         }\n",
+    );
+    let run = |lib: Option<&str>, call: &str, import: &str| {
+        let text = format!("import {{ {import}\nimport {{ embedded }} from {call}\n");
+        let own = match lib {
+            Some(at) => {
+                write(
+                    at,
+                    &(text + "export fn said() -> String { return embedded() }\n"),
+                );
+                format!(
+                    "import {{ said }} from \"../{}\"\n",
+                    at.trim_end_matches(".vyrn")
+                )
+            }
+            None => text + "fn said() -> String { return embedded() }\n",
+        };
+        let main = "import { print } from \"std/io\"\n\
+                    fn main() -> Int64 { print(said()) return 0 }\n";
+        write("app/main.vyrn", &(own + main));
+        let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+            .current_dir(&dir)
+            .args(["run", "app/main.vyrn"])
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
+        text(&out.stdout) + &text(&out.stderr)
+    };
+    let embed = "embedFile } from \"std/embed\"";
+    let lib = Some("lib/src/l.vyrn");
+    let call = |path: &str| format!("embedFile(\"{path}\")");
+    assert_eq!(run(lib, &call("../data.txt"), embed), "fine");
+    assert_eq!(run(lib, &call("../../app/mine.txt"), embed), "mine");
+    assert_eq!(run(None, &call("../secret.txt"), embed), "shh");
+    let leaves = "leaves the package that asks for it";
+    let said = run(lib, &call("../../secret.txt"), embed);
+    assert!(said.contains(leaves), "{said}");
+    #[cfg(unix)]
+    {
+        let link = |at: &str| std::os::unix::fs::symlink(dir.join("secret.txt"), dir.join(at));
+        link("lib/src/link.txt").unwrap();
+        link("app/in/link.txt").unwrap();
+        let said = run(lib, &call("./link.txt"), embed);
+        assert!(said.contains(leaves), "{said}");
+        let said = run(None, "folder(\"./in\")", "folder } from \"./folder\"");
+        assert!(said.contains("escapes its declared inputs"), "{said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The escape must never reach the generator as an `Err` value it could swallow.
 #[test]
 fn a_read_outside_the_declared_inputs_traps() {

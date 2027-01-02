@@ -40,6 +40,12 @@ pub trait ModuleResolver {
     fn stamp(&self, _resolved: &str) -> Option<crate::manifest::Stamp> {
         None
     }
+    /// The path of the file or folder `resolved` with every link followed
+    /// ([`crate::manifest::real_path`]), which a generator's read is held to. `None`, the
+    /// default, where no disk is behind it or nothing is there.
+    fn real(&self, _resolved: &str) -> Option<String> {
+        None
+    }
     /// This resolver, where several threads may read by it at once. `None`, the
     /// default, for one that is not known to allow it.
     fn shared(&self) -> Option<&(dyn ModuleResolver + Sync)> {
@@ -123,6 +129,9 @@ impl ModuleResolver for WithRoot<'_> {
     fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {
         self.resolver.list_kinds(resolved)
     }
+    fn real(&self, resolved: &str) -> Option<String> {
+        self.resolver.real(resolved)
+    }
     fn stamp(&self, resolved: &str) -> Option<crate::manifest::Stamp> {
         (resolved != self.key).then(|| self.resolver.stamp(resolved))?
     }
@@ -203,6 +212,10 @@ impl ModuleResolver for DiskResolver {
         names.sort();
         Ok(names)
     }
+    fn real(&self, resolved: &str) -> Option<String> {
+        // The working directory's own key is empty.
+        crate::manifest::real_path(if resolved.is_empty() { "." } else { resolved })
+    }
     fn stamp(&self, resolved: &str) -> Option<crate::manifest::Stamp> {
         crate::manifest::settled_stamp(std::path::Path::new(resolved))
     }
@@ -277,6 +290,9 @@ impl ModuleResolver for RecordingResolver<'_> {
     }
     fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {
         self.inner.list_kinds(resolved)
+    }
+    fn real(&self, resolved: &str) -> Option<String> {
+        self.inner.real(resolved)
     }
     fn gen_cache_get(&self, key: &str) -> Option<String> {
         self.inner.gen_cache_get(key)
@@ -618,6 +634,21 @@ pub(crate) fn normalize_key(key: &str) -> String {
     format!("{base}/{}", normalize(rest))
 }
 
+/// The key of `path` written in a module of the directory `dir`, local or remote.
+pub(crate) fn joined(dir: &str, path: &str) -> String {
+    match dir {
+        "" => normalize(path),
+        _ => normalize_key(&format!("{dir}/{path}")),
+    }
+}
+
+/// The base of the remote key `key`, normalized, or `None` where its path climbs out of it.
+fn held_base(key: &str) -> Option<String> {
+    let base = remote_base(key)?;
+    let path = key[base.len()..].strip_prefix('/')?;
+    crate::gen::under("", path).then_some(base)
+}
+
 /// Resolves an import specifier written inside `importer` to a module key.
 ///
 /// The editor reuses it for go-to-definition on an import path. The
@@ -655,7 +686,7 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
     // the lockfile, the cache or the network.
     if is_remote(spec) {
         let key = normalize_key(&with_ext(spec.to_string()));
-        remote_base(&key).ok_or_else(|| format!("malformed remote specifier `{spec}`"))?;
+        held_base(&key).ok_or_else(|| format!("malformed remote specifier `{spec}`"))?;
         return Ok(key);
     }
     if spec.starts_with("./") || spec.starts_with("../") {
@@ -664,9 +695,7 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
         if let Some(base) = remote_base(importer) {
             let dir = dir_of(importer);
             let key = normalize_key(&with_ext(format!("{dir}/{spec}")));
-            let escaped = !key.starts_with(&format!("{base}/"))
-                || key[base.len()..].split('/').any(|seg| seg == "..");
-            if escaped {
+            if held_base(&key).is_none() {
                 return Err(format!(
                     "`{spec}` escapes its remote module's base `{base}`"
                 ));
@@ -5515,12 +5544,7 @@ fn args_repr(consts: &[crate::consteval::ConstVal]) -> String {
 /// generator imported by a generated module resolves its path arguments against
 /// the real importing file, not the banner key, as `resolve_spec` does.
 fn join_importer_dir(importer: &str, s: &str) -> String {
-    let dir = dir_of(generated_importer(importer).unwrap_or(importer));
-    normalize(&if dir.is_empty() {
-        s.to_string()
-    } else {
-        format!("{dir}/{s}")
-    })
+    joined(dir_of(generated_importer(importer).unwrap_or(importer)), s)
 }
 
 /// Runs the exported `gen fn` whose name starts with `prefix` that the editor
@@ -5781,15 +5805,46 @@ fn gen_call<'a>(
             }
         }
     }
+    let project = project_dir(opts, root_key).to_string();
+    let held = held_in(&importer_dir, &project, opts);
     GenCall {
         consts,
         reflected: &[],
         arg_repr: args_repr(consts),
-        importer_dir,
-        project: project_dir(opts, root_key).to_string(),
-        allowed,
-        aliased,
+        project,
+        scope: crate::gen::Scope {
+            importer_dir,
+            allowed,
+            aliased,
+            held,
+        },
     }
+}
+
+/// The folders a module in `dir` may have a generator read in: its pinned tree where it is
+/// remote, and its own folder, its manifest's and the project's where it is a dependency on
+/// the disk. Empty for a module of the project or of std, whose arguments are the limit.
+fn held_in(dir: &str, project: &str, opts: &LoadOptions) -> Vec<String> {
+    if let Some(base) = remote_base(&format!("{dir}/")) {
+        return vec![base];
+    }
+    let own = |root: &str| {
+        let root = normalize(root);
+        let real = |p: &str| DiskResolver.real(p);
+        crate::gen::under(&root, dir)
+            || (real(&root).zip(real(dir)))
+                .is_some_and(|(root, dir)| crate::gen::under(&root, &dir))
+    };
+    if own(project) || opts.std_root.as_deref().is_some_and(own) {
+        return Vec::new();
+    }
+    // Above `..` stands the working directory, so the walk goes up the real path.
+    let at = DiskResolver.real(dir);
+    let package = at.and_then(|d| crate::manifest::nearest_manifest_dir(std::path::Path::new(&d)));
+    (package.map(|d| crate::manifest::dos_to_slash(&d.to_string_lossy())))
+        .into_iter()
+        .chain([dir.to_string(), normalize(project)])
+        .collect()
 }
 
 /// What one generation runs on ([`generation`]): an import line's constants,
@@ -5802,13 +5857,10 @@ pub(crate) struct GenCall<'a> {
     /// The arguments as the cache key spells them: the constants, then the
     /// reflected literals.
     pub(crate) arg_repr: String,
-    /// The directory a relative read resolves against.
-    pub(crate) importer_dir: String,
+    /// [`crate::gen::GenInputs::scope`].
+    pub(crate) scope: crate::gen::Scope,
     /// The directory `appPath` answers relative to ([`project_dir`]).
     pub(crate) project: String,
-    /// The sandbox's input roots, and the alias pairs it cannot resolve.
-    pub(crate) allowed: Vec<String>,
-    pub(crate) aliased: Vec<(String, String)>,
 }
 
 /// Why a generation wrote nothing ([`generation`]).
@@ -5887,10 +5939,8 @@ pub(crate) fn generation(
                 resolver,
                 opts: inner,
                 module: gen_mod_key.to_string(),
-                importer_dir: call.importer_dir.clone(),
+                scope: call.scope.clone(),
                 project: call.project.clone(),
-                allowed: call.allowed.clone(),
-                aliased: call.aliased.clone(),
                 fuel: GEN_FUEL_OVERRIDE.with(|c| c.get()).unwrap_or(GEN_FUEL),
                 max_output: GEN_MAX_OUTPUT_OVERRIDE
                     .with(|c| c.get())
@@ -6336,7 +6386,9 @@ fn generator_cache_keys<'a>(
     let name = crate::ast::full_name(name).unwrap_or(name);
     let mut aliases: Vec<_> = opts.aliases.iter().collect();
     aliases.sort();
-    let mut inputs: Vec<&String> = call.allowed.iter().collect();
+    let mut inputs: Vec<&String> = (call.scope.allowed.iter())
+        .chain(&call.scope.held)
+        .collect();
     inputs.sort();
     inputs.dedup();
     let count = inputs.len().to_string();
