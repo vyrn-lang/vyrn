@@ -5797,16 +5797,12 @@ impl<'a> Checker<'a> {
                             return Ok(());
                         };
                         let vty = self.expr(value, scope, Some(&fty), Some(ret))?;
-                        if ruled {
+                        if !self.coercible(&vty, &fty) {
                             return Ok(());
                         }
-                        // A predicated field takes only a value of its own type.
-                        let validated = crate::types::ruled(&fty, self);
-                        if !(if validated {
-                            self.assignable(&vty, &fty)
-                        } else {
-                            self.coercible(&vty, &fty)
-                        }) {
+                        self.prove_coercion(value, &fty, *line)?;
+                        self.prove_string_interpolation(value, &fty, scope, Some(ret), *line)?;
+                        if ruled {
                             return Ok(());
                         }
                         self.region_store_guard(name, &fty, scope, *line, *id)?;

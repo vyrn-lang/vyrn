@@ -1,0 +1,43 @@
+// A store into a field checks the field's rule, as a `let` and a store into an element do.
+import { assertEq } from "std/assert"
+import { Fails } from "std/test"
+
+type Site = "Strict" | "Lax" | "None"
+type Pos = Int64 where value >= 0
+type Cookie = {
+    site: Site,
+    age: Pos,
+    name: String where value.byteLength > 0,
+    parts: Array<Int64> where value.length < 3,
+}
+type Reply = { cookie: Cookie }
+
+fn lax() -> Reply {
+    return Reply { cookie: Cookie { site: "Lax", age: 1, name: "a", parts: [] } }
+}
+
+fn same(n: Int64) -> Int64 {
+    return n
+}
+
+test "each field takes a value of its base" {
+    let mut r = lax()
+    r.cookie.site = "None"
+    r.cookie.age = same(3)
+    r.cookie.age += 4
+    r.cookie.name = "b\{r.cookie.age}"
+    r.cookie.parts = [1, 2]
+    assertEq(r.cookie.site == "None", true)
+    assertEq(r.cookie.name, "b7")
+    assertEq(r.cookie.parts.length + r.cookie.age, 9)
+}
+
+@Fails
+test "a value that breaks the rule" {
+    let mut r = lax()
+    r.cookie.age = same(-3)
+}
+
+fn main() -> Int64 {
+    return 0
+}

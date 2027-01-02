@@ -6334,18 +6334,10 @@ impl<'a> Builder<'a> {
                     let Some(vty) = node_ty(self.own, value.id()) else {
                         return Ok(());
                     };
-                    let validated = vyrn_frontend::types::ruled(fty, decls);
-                    let fits = match validated {
-                        true => vyrn_frontend::types::assignable(&vty, fty, &self.reads()),
-                        false => vyrn_frontend::types::coercible(&vty, fty, &self.reads()),
-                    };
-                    if fits {
+                    if vyrn_frontend::types::coercible(&vty, fty, &self.reads()) {
                         return Ok(());
                     }
-                    let refusal = match validated {
-                        true => rule!(FieldValidated, field, fty),
-                        false => rule!(FieldMismatch, field, fty, vty),
-                    };
+                    let refusal = rule!(FieldMismatch, field, fty, vty);
                     self.body.mistyped.push(Said::of(line, value, refusal));
                     return Ok(());
                 }

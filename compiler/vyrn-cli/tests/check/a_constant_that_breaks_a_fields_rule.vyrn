@@ -1,0 +1,8 @@
+type Pos = Int64 where value >= 0
+type Range = { low: Pos, high: Pos } where low <= high
+
+fn main() -> Int64 {
+    let mut r = Range { low: 1, high: 2 }
+    r.low = -3
+    return 0
+}

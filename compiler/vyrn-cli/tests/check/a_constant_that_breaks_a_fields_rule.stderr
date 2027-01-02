@@ -1,0 +1,1 @@
+a_constant_that_breaks_a_fields_rule.vyrn:6:0: -3 does not satisfy `Pos` (predicate `where value >= 0` is false)

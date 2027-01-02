@@ -2204,9 +2204,6 @@ rules! {
         "`for` needs an Array, a String, a Map, or a type that declares `impl Iterate` (a `size` \
         method and an `nth` projection, `fn nth(read self, ..) -> read T`), found {t}";
     NotRecordNoField { name, field } "`{name}` is not a record, so it has no field `{field}`";
-    FieldValidated { field, fty }
-        "field `{field}` is {fty} (a refinement type); assign an already-constructed `{fty}` value, \
-        e.g. `{fty}(..)`";
     FieldMismatch { field, fty, vty } "field `{field}` is {fty} but assigned {vty}";
     MapStoreKey { name, key, k } "`{name}` is keyed by {key}, but the key here is {k}";
     MapStoreValue { name, val, v }
