@@ -1629,6 +1629,10 @@ fn check_accum_inner(
     // 2b. Module state, in declaration order. A failed global still binds, as
     //     `Err`, so bodies that read it do not cascade "unknown variable".
     in_bodies += checker.check_globals(program, &mut out, &mut refused);
+    // The check before this one named what its calls derive, and that is written by now.
+    if bodies_from > 0 {
+        checker.acc.borrow_mut().derive.clear();
+    }
 
     // 3. Validate each type decl (base kind, referenced-type existence, predicate).
     for (i, t) in (0..).zip(&program.type_decls) {

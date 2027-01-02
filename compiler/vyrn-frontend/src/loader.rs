@@ -1826,7 +1826,7 @@ pub const HEAP_KEEPERS: [&str; 2] = ["runtime$arenaAlloc", "runtime$envGet"];
 
 /// The module whose backtracking search `=~` calls over a pattern no DFA matches
 /// ([`crate::regex::BACKTRACK_MATCH`]). A module that holds such a `=~` mentions
-/// [`crate::gen::REGEX_ISLAND`] ([`backtracking_refs`]).
+/// [`crate::gen::REGEX_ISLAND`] ([`backtracking`]).
 pub const REGEX_SPEC: &str = "std/regex";
 
 /// The function a program starts at, where the root module declares it.
@@ -3036,9 +3036,8 @@ fn load_modules(
     // The injected imports: a program that mentions a builtin in `RT_MODULES`
     // links that builtin's module although no import names it. Only on a
     // mention, so a program does not carry every runtime module.
-    // `program_ref_names` is the scan `resolve_aliases` uses; module-scope `let`
-    // initializers are outside it, and may not call user code anyway. Only the
-    // modules loaded before this loop mention; an injected one does not.
+    // `program_ref_names` is the scan `resolve_aliases` uses. Only the modules
+    // loaded before this loop mention; an injected one does not.
     let mentioning = w.modules.len();
     // A `gen fn`'s mention counts where one may run or be checked: in a
     // generator's own load, in a load that gives no std body its stored row, and
@@ -11578,21 +11577,6 @@ fn backtracking(e: &Expr) -> bool {
     matches!(e, Expr::Str(p, _) if crate::regex::backtracks(p))
 }
 
-/// Whether the predicate `e` holds a `=~` over a pattern that backtracks: a type
-/// predicate is `&&`, `||` and `!` over its clauses, which no body walk reaches.
-fn backtracking_refs(e: &Expr) -> bool {
-    match e {
-        Expr::Binary {
-            op: BinOp::Match,
-            rhs,
-            ..
-        } => backtracking(rhs),
-        Expr::Binary { lhs, rhs, .. } => backtracking_refs(lhs) || backtracking_refs(rhs),
-        Expr::Unary { expr, .. } => backtracking_refs(expr),
-        _ => false,
-    }
-}
-
 // Alias reference rewriting: every reference to an alias `Y` becomes
 // the decl name it stands for, in each module's copy before flattening, so the
 // passes after the link never see aliases. The LSP indexes the unlinked root,
@@ -12184,6 +12168,10 @@ fn program_ref_names(p: &Program) -> HashSet<String> {
 /// argument-bearing call callee (only with `split_ambiguous`): those may be
 /// method dispatch, and nothing else about them proves otherwise.
 fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, HashSet<String>) {
+    enum Scoped<'a> {
+        Block(&'a Block),
+        Expr(&'a Expr),
+    }
     // Only the first mention of a name allocates.
     fn mention(n: &str, out: &mut HashSet<String>, totals: &mut HashMap<String, usize>) {
         match totals.get_mut(n) {
@@ -12202,22 +12190,24 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
         .filter_map(|i| i.namespace.clone())
         .collect();
     let mut amb: HashMap<String, usize> = HashMap::new();
-    let mut add_scoped_block =
-        |b: &Block,
-         params: &mut dyn Iterator<Item = String>,
-         out: &mut HashSet<String>,
-         totals: &mut HashMap<String, usize>| {
-            let mut locals: HashSet<String> = params.collect();
-            let mut v = RefNames {
-                out: Vec::new(),
-                ns: &ns,
-                amb: split_ambiguous.then_some(&mut amb),
-            };
-            body_block(b, &mut locals, &mut v);
-            for (n, ..) in v.out {
-                mention(&n, out, totals);
-            }
+    let mut add_scoped = |b: Scoped,
+                          params: &mut dyn Iterator<Item = String>,
+                          out: &mut HashSet<String>,
+                          totals: &mut HashMap<String, usize>| {
+        let mut locals: HashSet<String> = params.collect();
+        let mut v = RefNames {
+            out: Vec::new(),
+            ns: &ns,
+            amb: split_ambiguous.then_some(&mut amb),
         };
+        match b {
+            Scoped::Block(b) => body_block(b, &mut locals, &mut v),
+            Scoped::Expr(e) => body_expr(e, &locals, &mut v),
+        }
+        for (n, ..) in v.out {
+            mention(&n, out, totals);
+        }
+    };
     let add_type = |t: &Type, out: &mut HashSet<String>, totals: &mut HashMap<String, usize>| {
         type_heads(t, &mut |n| mention(n, out, totals));
     };
@@ -12230,8 +12220,8 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
             add_type(t, &mut out, &mut totals);
         }
         if let Some(b) = f.body.written() {
-            add_scoped_block(
-                b,
+            add_scoped(
+                Scoped::Block(b),
                 &mut f.params.iter().map(|p| p.name.to_string()),
                 &mut out,
                 &mut totals,
@@ -12247,8 +12237,8 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
                 add_type(&pm.ty, &mut out, &mut totals);
             }
             add_type(&m.ret, &mut out, &mut totals);
-            add_scoped_block(
-                m.body.written().expect("an impl method is written"),
+            add_scoped(
+                Scoped::Block(m.body.written().expect("an impl method is written")),
                 &mut m.params.iter().map(|p| p.name.to_string()),
                 &mut out,
                 &mut totals,
@@ -12261,8 +12251,8 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
                 add_type(&pm.ty, &mut out, &mut totals);
             }
             add_type(&pl.ret, &mut out, &mut totals);
-            add_scoped_block(
-                pl.body.written().expect("a projection is written"),
+            add_scoped(
+                Scoped::Block(pl.body.written().expect("a projection is written")),
                 &mut pl.params.iter().map(|p| p.name.to_string()),
                 &mut out,
                 &mut totals,
@@ -12271,20 +12261,42 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
     }
     for t in &p.type_decls {
         add_type(&t.base, &mut out, &mut totals);
-        if t.predicate.as_deref().is_some_and(backtracking_refs) {
-            out.insert(crate::gen::REGEX_ISLAND.to_string());
+        if let Some(holds) = t.predicate.as_deref() {
+            let binds = crate::types::predicate_binds(t).into_iter();
+            add_scoped(
+                Scoped::Expr(holds),
+                &mut binds.map(|(n, ..)| n),
+                &mut out,
+                &mut totals,
+            );
         }
     }
     for g in &p.globals {
         if let Some(t) = &g.ty {
             add_type(t, &mut out, &mut totals);
         }
+        add_scoped(
+            Scoped::Expr(&g.init),
+            &mut std::iter::empty(),
+            &mut out,
+            &mut totals,
+        );
     }
     for t in &p.tests {
-        add_scoped_block(&t.body, &mut std::iter::empty(), &mut out, &mut totals);
+        add_scoped(
+            Scoped::Block(&t.body),
+            &mut std::iter::empty(),
+            &mut out,
+            &mut totals,
+        );
     }
     for b in &p.benches {
-        add_scoped_block(&b.body, &mut std::iter::empty(), &mut out, &mut totals);
+        add_scoped(
+            Scoped::Block(&b.body),
+            &mut std::iter::empty(),
+            &mut out,
+            &mut totals,
+        );
     }
     // Ambiguity-only names stay in `out`: the hidden-original check
     // must still fire for a name that is not a protocol method. The one caller
