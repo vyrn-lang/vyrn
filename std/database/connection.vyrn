@@ -89,7 +89,11 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     from: Int64,
     to: Int64,
 ) -> String {
-    return String.fromBytesOr(b.slice(from, to), "")
+    let end = if to < b.length { to } else { b.length }
+    if from < 0 || end < from {
+        return ""
+    }
+    return String.fromBytesOr(b.slice(from, end), "")
 }
 
 /// Whether `host` is this machine, or the path of a Unix socket.
@@ -336,6 +340,13 @@ fn shown(address: String) -> String {
         Ok(a) => "\{a.scheme}|\{a.user}|\{a.password}|\{a.host}|\{a.port}|\{a.path}|\{a.asks["x"] ?? ""}",
         Err(why) => why.copy(),
     }
+}
+
+test "a text of a message that is cut short ends with it" {
+    let b = bytes("abc")
+    assertEq(textOf(b, 1, 9), "bc")
+    assertEq(textOf(b, 9, 12), "")
+    assertEq(textOf(b, 2, 1), "")
 }
 
 test "an address is read part by part" {

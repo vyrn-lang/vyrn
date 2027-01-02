@@ -192,3 +192,47 @@ fn main() -> Int64 {
         assert_eq!(said(&mut c), "it wrote more than 256 MiB to one stream\n");
     }
 }
+
+/// A database server whose first message is cut short is an error, not the end of the program.
+#[test]
+fn a_short_message_of_a_database_is_an_error() {
+    let _end = deadline("a_short_message_of_a_database", 120);
+    let dir = scratch("shortmessage");
+    let serve = |asks: bool, answer: &'static [u8]| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let mut c = c.unwrap();
+                if asks {
+                    let _ = c.read(&mut [0; 4096]);
+                }
+                let _ = c.write_all(answer);
+            }
+        });
+        port
+    };
+    let mysql = serve(false, &[2, 0, 0, 0, 255, 1]);
+    let postgres = serve(true, b"R\0\0\0\x04\0\0\0\x0b");
+    let src = format!(
+        r#"import {{ print }} from "std/io"
+import {{ MySql }} from "std/database/mysql"
+import {{ Postgres }} from "std/database/postgres"
+import {{ Database, sql }} from "std/database/sql"
+fn refused<D: Database>(db: D) -> Bool {{
+    return match await db.query(sql"SELECT 1") {{
+        Ok(_) => false,
+        Err(_) => true,
+    }}
+}}
+fn main() -> Int64 {{
+    print("\{{await refused(MySql.at("mysql://app@127.0.0.1:{mysql}/app"))}}")
+    print("\{{await refused(Postgres.at("postgres://app@127.0.0.1:{postgres}/app"))}}")
+    return 0
+}}
+"#
+    );
+    for mut c in both(&dir, &src) {
+        assert_eq!(said(&mut c), "true\ntrue\n");
+    }
+}
