@@ -15,8 +15,8 @@
 //! no row for it, so no other `.map` program carries that state: a program
 //! that has a value of its type has imported it.
 //! An intrinsic is no home function: no program links it.
-//! Each module `<stem>.page.vyrn` is a row `"<stem>"` (`loader::PAGE_MODULES`), a
-//! stem being the path below `std/`.
+//! Each module `<stem>.page.vyrn` or `<stem>.native.vyrn` is a row of its stem and its
+//! suffix (`loader::TWINS`), a stem being the path below `std/`.
 //! Read at build time, because a load that read the index from its std root
 //! would read every std module on each mention of a home.
 //!
@@ -34,7 +34,7 @@ fn main() {
     // The homes' types that `export type` declares (`prelude::TYPE_HOME_NAMED`).
     let mut named = Vec::new();
     let mut sources = Vec::new();
-    let mut pages = Vec::new();
+    let mut twins = Vec::new();
     let prelude = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/prelude.vyrn");
     println!("cargo:rerun-if-changed={}", prelude.display());
     let prelude = std::fs::read_to_string(prelude).expect("the prelude reads");
@@ -46,9 +46,11 @@ fn main() {
     walk(&std_dir, "", &mut modules);
     for (stem, path) in modules {
         let stem = stem.as_str();
-        if let Some(stem) = stem.strip_suffix(".page") {
-            println!("cargo:rerun-if-changed={}", path.display());
-            pages.push(format!("    \"{stem}\",\n"));
+        for suffix in [".page", ".native"] {
+            if let Some(stem) = stem.strip_suffix(suffix) {
+                println!("cargo:rerun-if-changed={}", path.display());
+                twins.push(format!("    (\"{stem}\", \"{suffix}\"),\n"));
+            }
         }
         let text = std::fs::read_to_string(&path).expect("a std module reads");
         let mut homes = Vec::new();
@@ -161,8 +163,8 @@ fn main() {
         let out = Path::new(&dir).join(file);
         std::fs::write(out, format!("&[\n{}]\n", rows.concat())).expect("OUT_DIR is writable");
     };
-    pages.sort();
-    write("page_modules.rs", &pages);
+    twins.sort();
+    write("twins.rs", &twins);
     write("type_homes.rs", &rows);
     write("type_home_fns.rs", &fns);
     named.sort();

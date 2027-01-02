@@ -509,6 +509,12 @@ impl Recognizer<'_> {
             })
             || ({
                 let p0 = me.save();
+                ((matches!(me.peek(), Tok::Ident(w) if w == "extern") && matches!(me.ahead(1), Tok::Str(_)) && matches!(me.ahead(2), Tok::Type) && matches!(me.ahead(3), Tok::Ident(_)) && matches!(me.ahead(4), Tok::Eq))
+                    && (me._foreign()? || (me.committed(p0) && me.expected("\"extern\"")?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
                 (me.look(|me| Ok(me._setting_head()?))
                     && (me._setting()? || (me.committed(p0) && me.expected("\"setting\"")?)))
                 || { me.back(p0); false }
@@ -1349,6 +1355,12 @@ impl Recognizer<'_> {
                     let p0 = me.save();
                     (me.eat(&Tok::Type)
                         && (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                        && ({ let _ = ({
+                        let p0 = me.save();
+                        (me.eat(&Tok::Eq)
+                            && (({ let old = std::mem::replace(&mut me.flags.collect, true); let hit = me._record_type()?; me.flags.collect = old; hit }) || (me.committed(p0) && me.expected("LBrace")?)))
+                        || { me.back(p0); false }
+                    }); true })
                         && ({ let _ = me.eat(&Tok::Semi); true }))
                     || { me.back(p0); false }
                 })

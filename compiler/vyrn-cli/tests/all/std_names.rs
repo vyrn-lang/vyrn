@@ -91,8 +91,11 @@ fn no_two_std_modules_export_the_same_name() {
     let mut homes: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
     let files: Vec<PathBuf> = (common::std_files(&dir).into_iter())
-        // A page twin exports the names of the module it stands for.
-        .filter(|p| !p.to_string_lossy().ends_with(".page.vyrn"))
+        // A twin exports the names of the module it stands for.
+        .filter(|p| {
+            let p = p.to_string_lossy();
+            !p.ends_with(".page.vyrn") && !p.ends_with(".native.vyrn")
+        })
         .collect();
     assert!(files.len() > 20, "only {} std modules found", files.len());
 

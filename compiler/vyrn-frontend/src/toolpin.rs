@@ -304,6 +304,31 @@ fn place_staged_tool(stage: &Path, out: &Path, sha: &str) -> Result<(), String> 
         .map_err(|e| format!("cannot mark {} as verified: {e}", slash(out)))
 }
 
+/// The directory the archive `sha` of `spec` unpacks to, from the vendor directory or the user
+/// cache. `None`: neither holds the archive, and only the driver may fetch it.
+pub fn unpacked(
+    project_dir: Option<&str>,
+    spec: &str,
+    sha: &str,
+) -> Result<Option<PathBuf>, String> {
+    // The sha joins into a path below, so a bad one refuses before any join.
+    if !is_sha256(sha) {
+        return Err(format!(
+            "`{spec}` is pinned with sha `{sha}`, which is not a sha256 digest \u{2014} \
+             vyrn.lock is corrupt or hand-edited."
+        ));
+    }
+    let out = tools_dir().join(sha);
+    // An uncertified directory counts as absent and is re-unpacked from the
+    // pinned bytes.
+    if verified(&out, sha) {
+        return Ok(Some(out));
+    }
+    (pinned_blob_bytes(project_dir, sha))
+        .map(|bytes| unpack_tool(sha, &bytes?))
+        .transpose()
+}
+
 /// Returns the unpacked directory of a pinned tool, resolved through the lock,
 /// then the vendor directory, then the user cache; never the network or
 /// PATH.
@@ -341,22 +366,8 @@ pub fn pinned_tool(
             escape_hatch(name),
         ));
     };
-    // The sha joins into a path below, so a bad one refuses before any join.
-    if !is_sha256(sha) {
-        return Err(format!(
-            "{name} {version} is pinned with sha `{sha}`, which is not a sha256 digest \u{2014} \
-             vyrn.lock is corrupt or hand-edited."
-        ));
-    }
-    let out = tools_dir().join(sha);
-    // An uncertified directory counts as absent and is re-unpacked from the
-    // pinned bytes.
-    if verified(&out, sha) {
-        return Ok(out);
-    }
-    match pinned_blob_bytes(project_dir, sha) {
-        Some(Ok(bytes)) => unpack_tool(sha, &bytes),
-        Some(Err(e)) => Err(e),
+    match unpacked(project_dir, &spec, sha)? {
+        Some(dir) => Ok(dir),
         None => Err(format!(
             "{name} {version} is pinned for {platform} (sha256 {sha}) but not cached \u{2014} \
              run `vyrn update {name}` online, `vyrn vendor`, or drop any copy of the \

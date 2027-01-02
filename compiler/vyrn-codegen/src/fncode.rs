@@ -3041,7 +3041,7 @@ impl<'p, 'b> Frame<'_, 'p, 'b> {
 }
 
 /// The record `name` of `fields`.
-fn record(name: &str, fields: Vec<(&str, Expr)>) -> Expr {
+pub(crate) fn record(name: &str, fields: Vec<(&str, Expr)>) -> Expr {
     Expr::StructLit {
         id: Id::NEW,
         alias: None,
@@ -3053,7 +3053,7 @@ fn record(name: &str, fields: Vec<(&str, Expr)>) -> Expr {
     }
 }
 
-fn list(elems: impl Iterator<Item = Expr>) -> Expr {
+pub(crate) fn list(elems: impl Iterator<Item = Expr>) -> Expr {
     Expr::ArrayLit {
         id: Id::NEW,
         elems: elems.collect(),

@@ -451,6 +451,7 @@ mod tests {
             Type::Record(vec![Field {
                 name: "a".into(),
                 ty: Type::Int,
+                placed: false,
             }]),
             Type::Omit(b(Type::Named("R".into())), vec!["b".into()]),
             Type::Pick(b(Type::Named("R".into())), vec!["a".into()]),
@@ -512,10 +513,12 @@ mod tests {
                     Field {
                         name: "a".into(),
                         ty: Type::Int,
+                        placed: false,
                     },
                     Field {
                         name: "b".into(),
                         ty: Type::string(),
+                        placed: false,
                     },
                 ]),
                 vec![],
@@ -528,6 +531,7 @@ mod tests {
                 Type::Record(vec![Field {
                     name: "value".into(),
                     ty: Type::Param("T".into()),
+                    placed: false,
                 }]),
                 vec!["T".into()],
             ),
@@ -570,6 +574,7 @@ mod tests {
                 Type::Record(vec![Field {
                     name: "f".into(),
                     ty: t.clone(),
+                    placed: false,
                 }]),
                 Type::Enum(vec![EnumVariant {
                     name: "V".into(),
@@ -690,6 +695,7 @@ mod tests {
                 base: Type::Record(vec![Field {
                     name: "next".into(),
                     ty: Type::array(Type::Named("L".into())),
+                    placed: false,
                 }]),
                 predicate: None,
                 members: Vec::new(),

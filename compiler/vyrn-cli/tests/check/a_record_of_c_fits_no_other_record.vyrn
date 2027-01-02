@@ -1,0 +1,19 @@
+extern "z" type color = { r: UInt8, g: UInt8 }
+type pair = { r: UInt8, g: UInt8 }
+type red = { r: UInt8 }
+
+fn plain(p: pair) -> Int64 { return 0 }
+fn one(p: red) -> Int64 { return 0 }
+fn own(c: color) -> Int64 { return 0 }
+
+fn main() -> Int64 {
+    let c = color { r: 1, g: 2 }
+    let p = pair { r: 1, g: 2 }
+    print(plain(c))
+    print(one(c))
+    print(own(p))
+    let many: Array<pair> = [c]
+    return 0
+}
+
+import { print } from "std/io"

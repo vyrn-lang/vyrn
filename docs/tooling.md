@@ -71,7 +71,10 @@ next, says where it ends. `hostJoin` answers -1 for a job that trapped or that
 no worker took, and the program runs that job itself. A program with a
 `parallel` loop also imports `hostTurns(block, n, jobs, room, own) -> done` and `hostHalt() -> 0`,
 and exports `__vyrn_turns(block, from, to)`, which runs those turns of the loop in `block`.
-A host without threads answers 0 to `hostTurns`, and the loop runs in order. `vyrn run`, `serve`,
+A host without threads answers 0 to `hostTurns`, and the loop runs in order.
+A program that calls `beside` also imports `hostBeside(at, end) -> channel`, `hostLine() -> channel`,
+`hostSend(channel, at, end) -> sent`, `hostReceive(channel, wait) -> id` and `hostHangUp(channel) -> 0`.
+A host without threads answers 0 to `hostBeside`. `vyrn run`, `serve`,
 `test` and a native binary start up to `VYRN_WORKERS` threads, by default as
 many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
 starts none, and neither do the shim and a generator, which answer 1 worker.
@@ -360,7 +363,7 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm] [--quick]`
+### `vyrn build [file] [-o out] [--target wasm] [--quick] [--clang]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
@@ -373,30 +376,37 @@ differ from the CPU's where a subnormal takes part. It is a build setting, becau
 whether results must match is the program's property.
 
 With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` on
-Windows). The route is the same module through `wasm2c`, compiled by clang
-with the C WASI host (`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's
-`wasm-rt`. The module stays beside the output as `<out>.wasm`.
+Windows). `vyrn-x64` writes the finished program: its machine code, behind a host that
+`vyrn` carries ready-made. That needs no clang, no `wasm2c` and no linker, also for a
+program that speaks TLS or uses `std/gpu`. It works on Linux, macOS and Windows, each with
+an x86-64 or an ARM processor (AArch64). An address in a native program has 64 bits, and
+one in a wasm module has 32. The module stays beside the output as `<out>.wasm`.
 
-With `--quick`, the build takes a fraction of the time and the program runs slower.
-Every runtime check stays, so no time goes into proving that one can go, and
-`vyrn-x64` writes the finished program: its machine code, behind a host that `vyrn`
-carries ready-made. That needs no clang, no `wasm2c` and no linker, also for a program
-that speaks TLS or uses `std/gpu`. If a project has C libraries of its own, clang compiles
-and links them. On Linux the program's own code comes from `vyrn-x64` even then. The
-program prints what a build without `--quick` prints. This works on Linux, macOS and
-Windows, each with an x86-64 or an ARM processor (AArch64). On any other machine, and for
-a program that uses something `vyrn-x64` does not know yet, clang compiles the program's
-code too, and the build says why. Theorems and contracts are proved or refused as in
-every build.
+Clang compiles the program in these cases:
 
-A repeat build compiles only what changed. The precompiled header, the
+- `--clang` asks for it.
+- The program is for a processor other than the default one (`--native-target`), or has
+  debug symbols (`VYRN_DEBUG_SYMBOLS=1`).
+- The program uses something that `vyrn-x64` does not know yet, or the machine is another
+  one. The build then says why.
+
+If a project has libraries of its own in another language, clang links them. On Linux the
+program's own code comes from `vyrn-x64` even then.
+
+With `--quick`, every runtime check stays, so no time goes into proving that one can go.
+The build takes less time, and the program runs a little slower. Theorems and contracts
+are proved or refused as in every build.
+
+Clang gets the same module through `wasm2c`, with the C WASI host
+(`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's `wasm-rt`. A repeat build compiles
+only what changed. The precompiled header, the
 runtime objects and each program's objects come from `~/.vyrn/cache/native`.
 A module built before only links. A module of 128 KiB or more compiles in
 parts, in parallel, and an edit compiles only the parts whose C it changes. A
 longer string or an added function moves addresses and function numbers, so
 it changes most parts.
 
-Every native build passes `-O2 -ffp-contract=off`: contraction into FMA would
+Every build by clang passes `-O2 -ffp-contract=off`: contraction into FMA would
 change float bits. On macOS it also passes `-mmacosx-version-min` with
 `MACOS_MIN` from `vyrn-cli/build.rs`, the minimum rustls-ffi's library is
 built for too, so the link mixes no newer objects. The microarchitecture comes from a curated set, never a
@@ -874,42 +884,59 @@ policy.
 | `inputs` | globs naming the generator inputs the editor sends the language server, beside the `.vyx` files the VS Code extension sends |
 | `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/generator/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, the path of an svg relative to the manifest, which the playground shows on the files it reads (see The playground). A relative module or an icon that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
 | `proved` | globs naming the modules where every check must be proved (language.md, Proofs); `vyrn check`, `build`, `run`, `why` and the editor read it, and no flag replaces it |
-| `c` | the C libraries an `extern "name"` declaration may name (below) |
+| `libraries` | the libraries of other languages that an `extern "name"` declaration may name (below) |
 
-A C library is an object of string arrays under its name:
+A library is an object under its name. `by` names the module that builds it, and every other
+key is a string or an array of strings that this module reads:
 
 ```json
-"c": {
-  "sqlite3": { "headers": ["sqlite3.h", "bind.h"], "include": ["c"], "sources": ["c/bind.c"], "link": ["sqlite3"] }
+"libraries": {
+  "sqlite3": { "by": "std/foreign/c", "headers": ["sqlite3.h", "bind.h"], "include": ["c"], "sources": ["c/bind.c"], "link": ["sqlite3"] }
 }
 ```
 
-`headers` are included in order and declare what the program calls. `sources`
+These are the keys of `std/foreign/c`, which builds C. `headers` are included in order and declare what the program calls. `sources`
 are C files compiled into the program. `include` and `search` are directories
 for headers and libraries, `link` holds names as `-l` takes them, and `define`
 holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
-Only the root project's `c` counts.
+Only the root project's `libraries` counts.
 
-A dependency that has its own C describes it in the `vyrn.json` of its
+`by` may name a module of the project, such as `"./zig"`, so a project can add a language.
+Such a module exports `gen fn library(lib: ForeignLibrary) -> Translation`, and `std/foreign`
+says what it gets and what it answers: the commands that build the library. They run on your
+machine, so name only a module you trust.
+
+A dependency that has such a library describes it in the `vyrn.json` of its
 directory. The root project allows it by name with `from`, the path of that
-directory:
+directory or its place in a GitHub repository:
 
 ```json
-"c": { "sqlite3": { "from": "libs/sqlite" } }
+"libraries": {
+    "sqlite3": { "from": "libs/sqlite" },
+    "box3d": { "from": "github:someone/vyrn-box3d@v1.2/lib" }
+}
 ```
 
-An array beside `from` replaces the dependency's own. `from` cannot name a
-remote import, and the entry it names has no `from` itself.
+A key beside `from` replaces the dependency's own. The entry `from` names has no
+`from` itself.
+
+`github:owner/repo@ref/directory` names a directory, and without one the whole repository.
+The first command that reads the manifest fetches its files with `git` and pins their commit and
+hash in `vyrn.lock`, so a tag that moves changes nothing until `vyrn update <library>`. The
+sources, the headers and what they include must all be in that directory. Files of a git
+submodule are not fetched. The pin covers the library's files only: a module of the package is an
+import of its own.
+Building a library runs the commands its module answers, so name only a package you trust.
 
 `page` is `true` if a web page gives the library's functions in JavaScript. A module for
 a page may then call them, and `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or
-takes the functions from its option `c`.
+takes the functions from its option `libraries`.
 
-`on` holds what differs by host: an object of these arrays under `linux`,
-`macos` or `windows`. An array there replaces the library's own on that host.
+`on` holds what differs by host: an object of these keys under `linux`,
+`macos` or `windows`. A key there replaces the library's own on that host.
 
 ```json
-"sqlite3": { "headers": ["bind.h"], "link": ["sqlite3"], "on": { "windows": { "link": ["winsqlite3"] } } }
+"sqlite3": { "by": "std/foreign/c", "headers": ["bind.h"], "link": ["sqlite3"], "on": { "windows": { "link": ["winsqlite3"] } } }
 ```
 
 An unknown tool name under `toolchain` is refused and the error lists the known
@@ -932,7 +959,8 @@ the `std/` directory near the executable. A remote import is one of:
 ### `vyrn.lock`, the cache and `vendor`
 
 The first load of a remote fetches it with `curl` and writes a pin to
-`vyrn.lock`: one tab-separated line of specifier, immutable URL and sha256. Every later load verifies the sha256. Only `vyrn update` changes a
+`vyrn.lock`: one tab-separated line of specifier, immutable URL and sha256. A library's `from` is
+pinned the same way, with the hash of the archive that `git archive` writes. Every later load verifies the sha256. Only `vyrn update` changes a
 pin.
 
 - `~/.vyrn/cache/sha256/<hex>`: the per-user module cache, content-addressed.
@@ -951,18 +979,18 @@ pin.
   header, and the objects of the client and of its roots. The programs' objects
   keep to 256 MB, least recently used first, and a directory no build uses for
   seven days is removed. Safe to delete; the next `vyrn build` refills it.
-- `~/.vyrn/cache/c/<key>/`: the objects of a program's C libraries and the
-  shared library `vyrn run` loads, for one clang. A changed header or source
-  compiles its object again. A directory no build uses for seven days is
+- `~/.vyrn/cache/foreign/<key>/`: the objects of a program's libraries of other
+  languages and the shared library `vyrn run` loads, for one tool such as clang. A
+  changed header or source builds its object again. A directory no build uses for seven days is
   removed.
-- `~/.vyrn/tools/<sha>/`: downloaded toolchain archives.
+- `~/.vyrn/tools/<sha>/`: unpacked toolchain archives and packages of libraries.
 
 Commands:
 
 - `vyrn add <specifier> [--name alias]`: fetches the module (so a typo fails
   at once), pins it, and adds it to `dependencies`. The alias defaults to the
   file stem.
-- `vyrn update [alias]`: re-resolves one dependency or tool, or all of them.
+- `vyrn update [alias]`: re-resolves one dependency, library or tool, or all of them.
   `--locked` reads through the existing pins and never writes the lock; CI
   acquires its tools this way.
 - `vyrn vendor`: copies every locked blob into `vyrn_vendor/`. `--check`

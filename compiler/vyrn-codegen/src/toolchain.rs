@@ -160,7 +160,8 @@ pub fn wasm_opt_from(start: &Path) -> Result<Option<(PathBuf, &'static str)>, St
 
 /// The features `wasm-opt` validates the module against: the ones the emitter
 /// uses. Binaryen's default set is the MVP, which refuses every module.
-pub const WASM_OPT_FEATURES: [&str; 7] = [
+pub const WASM_OPT_FEATURES: [&str; 8] = [
+    "--enable-memory64",
     "--enable-bulk-memory",
     "--enable-sign-ext",
     "--enable-mutable-globals",
@@ -282,7 +283,7 @@ pub const WASI_PROCESS_C: &str = concat!(
     include_str!("wasi_process.c")
 );
 
-/// The waits for the work of a C library, which a module that imports `vyrn_wait.foreign` links
+/// The waits for the work of a foreign library, which a module that imports `vyrn_wait.foreign` links
 /// beside the host.
 pub const WASI_FOREIGN_C: &str =
     concat!(include_str!("wasi_ops.h"), include_str!("wasi_foreign.c"));
@@ -321,14 +322,17 @@ const FOREIGN_CALLS_MARKER: &str = "/*@VYRN_FOREIGN_CALLS@*/";
 /// `extern` has no `vyrn` import (`Module::sweep`). `VYRN_WAKE` is defined when
 /// the module exports `__vyrn_wake`, a program that waits.
 ///
-/// `foreign` are the module's C functions ([`crate::cglue`]), in order: each of
+/// `foreign` are the module's C functions ([`crate::foreign`]), in order: each of
 /// their imports calls its function on the instance's memory, and a call that
 /// cannot be made ends the program as a trap does.
-pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
+pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String {
     let mut stubs = String::new();
     let mut instantiate = String::from("(inst)");
     let mut wakes = false;
     let mut calls = String::new();
+    let mut libraries: Vec<&String> = foreign.iter().map(|r| &r.library).collect();
+    libraries.sort_unstable();
+    libraries.dedup();
     for line in w2c_header.lines() {
         let line = line.trim();
         if !line.ends_with(");") {
@@ -347,10 +351,11 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
             continue;
         }
         wakes |= sym == "w2c_prog_0x5F_vyrn_wake";
-        if let Some(mangled) = sym.strip_prefix("w2c_vyrn__c_") {
+        if let Some(mangled) = sym.strip_prefix("w2c_vyrn__foreign_") {
             let name = demangle_w2c(mangled);
             if let Some(k) = foreign.iter().position(|r| r.import == name) {
-                calls.push_str(&foreign_call(ret, sym, inner, k));
+                let library = libraries.iter().position(|l| **l == foreign[k].library);
+                calls.push_str(&foreign_call(ret, sym, inner, k, library.unwrap_or(0)));
             }
             continue;
         }
@@ -419,8 +424,9 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
         block.push_str(&stubs);
     }
     if !calls.is_empty() {
+        block.push_str(&format!("#define VYRN_FOREIGN {}\n", libraries.len()));
         block.push_str(
-            "#define VYRN_C 1\nstruct w2c_vyrn__c {\n    int unused;\n};\nstatic struct w2c_vyrn__c g_vyrn__c;\n",
+            "struct w2c_vyrn__foreign {\n    int unused;\n};\nstatic struct w2c_vyrn__foreign g_vyrn__foreign;\n",
         );
     }
     // The stack pointer is an address.
@@ -438,11 +444,11 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
         )
 }
 
-/// The import `sym` of the C function at `k` of the module's rows, on the memory of the
-/// instance that calls it. One thread at a time is in a library.
-fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
+/// The import `sym` of the foreign function at `k` of the module's rows, on the memory of the
+/// instance that calls it. One thread at a time is in the library, whose number is `library`.
+fn foreign_call(ret: &str, sym: &str, params: &str, k: usize, library: usize) -> String {
     use std::fmt::Write;
-    let f = crate::cglue::symbol(k);
+    let f = crate::foreign::symbol(k);
     let mut c = format!("const char* {f}(unsigned char*, uint64_t*);\n{ret} {sym}(");
     let types: Vec<&str> = params.split(',').map(str::trim).collect();
     for (i, t) in types.iter().enumerate() {
@@ -457,7 +463,7 @@ fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
     }
     let _ = writeln!(
         c,
-        "    const char* e = {f}(enter_c(), s);\n    leave_c();\n    if (e) {{\n        \
+        "    const char* e = {f}(enter_c({library}), s);\n    leave_c({library});\n    if (e) {{\n        \
          fprintf(stderr, \"error: %s\\n\", e);\n        exit(1);\n    }}"
     );
     let _ = match ret {

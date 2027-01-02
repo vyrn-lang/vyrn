@@ -694,7 +694,7 @@ pub struct Host {
     /// Whether the module counts how often each line runs (`vyrn test --coverage`).
     pub cover: bool,
     /// Whether no device runs a kernel, and the CPU computes each result: the module is for a
-    /// page, and a host of its devices calls a C library no page gives
+    /// page, and a host of its devices calls a foreign library no page gives
     /// (`vyrn_lower::sends::place_in_page`).
     pub no_device: bool,
 }
@@ -1254,10 +1254,27 @@ impl TypeDecl {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Field {
     pub name: String,
     pub ty: Type,
+    /// Whether it stands in memory in the order it is written, as each field of a record that
+    /// another language declares ([`crate::foreign`]) does. Every other record is ordered by
+    /// [`crate::layout`].
+    pub placed: bool,
+}
+
+/// The text keys a type's symbols ([`crate::types::struct_key`]), so it says `placed` only of a
+/// field that is.
+impl std::fmt::Debug for Field {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut out = f.debug_struct("Field");
+        out.field("name", &self.name).field("ty", &self.ty);
+        if self.placed {
+            out.field("placed", &true);
+        }
+        out.finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -3505,6 +3522,7 @@ impl Type {
                 .map(|(i, ty)| Field {
                     name: i.to_string(),
                     ty,
+                    placed: false,
                 })
                 .collect(),
         )
@@ -6013,6 +6031,9 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
         if let Stmt::Assign { name, .. } | Stmt::Store { name, .. } | Stmt::Drop { name, .. } = s {
             self.0.push(name);
         }
+        if let Stmt::Region { .. } = s {
+            self.0.push(crate::loader::REGION);
+        }
     }
 
     fn expr(&mut self, e: &'a Expr, _: &std::collections::HashSet<String>) -> bool {
@@ -6033,6 +6054,9 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
             Expr::Field { field, .. } => self.0.push(field),
             Expr::MapLit { .. } => self.0.push(Intrinsic::Map.name()),
             Expr::Float(..) => self.0.push("Float64"),
+            Expr::Binary {
+                op: BinOp::Match, ..
+            } => self.0.push(crate::gen::REGEX_ISLAND),
             _ => {}
         }
         true
@@ -6040,7 +6064,7 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
 }
 
 /// Pushes onto `out` every name `b` spells as a callee, a variable, a field or
-/// a store target, and the type of a map or a float literal. A local and a
+/// a store target, the type of a map or a float literal, `=~` and `region`. A local and a
 /// field count too, so the names hold every function and module state `b`
 /// reaches, before the link or after it: a namespace member `ns.f` is a field
 /// until the link resolves it.

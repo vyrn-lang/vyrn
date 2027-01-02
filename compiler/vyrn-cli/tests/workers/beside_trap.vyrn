@@ -1,0 +1,26 @@
+import { print } from "std/io"
+import { panic } from "std/assert"
+import { beside, Channel } from "std/parallel"
+
+fn half(n: Int64) -> Int64 {
+    if n % 2 == 1 {
+        panic("no half of \{n}")
+    }
+    return n / 2
+}
+
+fn main() -> Int64 {
+    let Some(channel) = beside<Int64, Int64>(channel -> {
+        while let Some(n) = channel.wait() {
+            channel.send(half(n))
+        }
+    }) else {
+        print("no thread")
+        return 0
+    }
+    channel.send(8)
+    channel.send(7)
+    print(channel.wait() ?? 0)
+    print(channel.wait() ?? 0)
+    return 0
+}

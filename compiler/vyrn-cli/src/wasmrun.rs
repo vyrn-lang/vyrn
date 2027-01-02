@@ -169,7 +169,7 @@ pub struct Extra {
     lanes: Option<Lanes>,
     /// In an instance of such a thread, its turn to trap, and whether it took it.
     halts: Option<(Arc<Halts>, bool)>,
-    /// The library, a row of [`Compiled::foreign`], of the last C function the module called:
+    /// The library, a row of [`Compiled::foreign`], of the last foreign function the module called:
     /// the module may hold an address of its memory.
     outside: Option<usize>,
     /// Whether the instance outlives a trap ([`Resident`], [`entries::Entries`]).
@@ -810,7 +810,7 @@ fn open(
     gen: Option<vyrn_genwasm::GenState>,
     crew: Option<Crew>,
 ) -> Result<(Store<Host>, wasmtime::Instance), String> {
-    let foreign = module.foreign(run)?;
+    let foreign = module.foreign()?;
     let policy = policy(run, module.gauge)?;
     let extra = Extra {
         checks: module.checks.clone(),
@@ -894,7 +894,7 @@ fn policy(run: &Run, gauge: Gauge) -> Result<wasi::Policy, String> {
 fn link_program(
     linker: &mut wasmtime::Linker<Host>,
     module: &Compiled,
-    foreign: Option<&Arc<crate::clib::Loaded>>,
+    foreign: Option<&Arc<crate::foreign::Loaded>>,
 ) -> wasmtime::Result<()> {
     match wasi::wide(&module.module) {
         true => link_host::<i64>(linker, module, foreign),
@@ -906,7 +906,7 @@ fn link_program(
 fn link_host<A: Address>(
     linker: &mut wasmtime::Linker<Host>,
     module: &Compiled,
-    foreign: Option<&Arc<crate::clib::Loaded>>,
+    foreign: Option<&Arc<crate::foreign::Loaded>>,
 ) -> wasmtime::Result<()> {
     // The host's waits ([`Waits`]).
     linker.func_wrap(
@@ -998,11 +998,11 @@ fn link_host<A: Address>(
 fn link_foreign(
     linker: &mut wasmtime::Linker<Host>,
     module: &Compiled,
-    loaded: Option<&Arc<crate::clib::Loaded>>,
+    loaded: Option<&Arc<crate::foreign::Loaded>>,
 ) -> wasmtime::Result<()> {
     let Some(loaded) = loaded else { return Ok(()) };
     for imp in module.module.imports() {
-        if imp.module() != vyrn_codegen::cglue::IMPORTS {
+        if imp.module() != vyrn_codegen::foreign::IMPORTS {
             continue;
         }
         let (Some(k), Some(ty)) = (
@@ -1051,10 +1051,20 @@ fn sampled(host: &mut Host) -> Option<&mut Sampler> {
     Some(&mut host.x.sampler.as_mut()?.0)
 }
 
+/// The image from `at` to `end` of the module's memory.
+fn imaged<A: Address>(c: &Caller<'_, Host>, at: A, end: A) -> wasmtime::Result<Image> {
+    let bytes = (c.data().wasi.mem)
+        .and_then(|m| m.data(c).get(at.at()..end.at()))
+        .ok_or_else(|| wasmtime::Error::msg("a job outside memory"))?
+        .to_vec();
+    Ok(Image { at: at.at(), bytes })
+}
+
 /// The host functions of `std/parallel` over [`Extra::crew`].
 fn link_workers<A: Address>(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
     let module = vyrn_codegen::direct::PAR_IMPORTS;
-    let [workers, start, join, take, turns, halt] = vyrn_codegen::direct::PAR_HOST;
+    let [workers, start, join, take, turns, halt, beside, line, send, receive, hang_up] =
+        vyrn_codegen::direct::PAR_HOST;
     let no_job = || wasmtime::Error::msg("no such job");
     linker.func_wrap(module, turns, run_turns::<A>)?;
     linker.func_wrap(module, halt, |mut c: Caller<'_, Host>| -> i32 {
@@ -1072,14 +1082,43 @@ fn link_workers<A: Address>(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Re
         module,
         start,
         move |mut c: Caller<'_, Host>, at: A, end: A| -> wasmtime::Result<i32> {
-            let bytes = (c.data().wasi.mem)
-                .and_then(|m| m.data(&c).get(at.at()..end.at()))
-                .ok_or_else(|| wasmtime::Error::msg("a job outside memory"))?
-                .to_vec();
+            let job = imaged(&c, at, end)?;
             let crew = c.data_mut().x.crew.as_mut();
-            Ok(crew.map_or(0, |crew| crew.start(Image { at: at.at(), bytes })))
+            Ok(crew.map_or(0, |crew| crew.start(job)))
         },
     )?;
+    linker.func_wrap(
+        module,
+        beside,
+        |c: Caller<'_, Host>, at: A, end: A| -> wasmtime::Result<i32> {
+            let job = imaged(&c, at, end)?;
+            Ok((c.data().x.crew.as_ref()).map_or(0, |crew| crew.beside(job)))
+        },
+    )?;
+    linker.func_wrap(module, line, |c: Caller<'_, Host>| -> i32 {
+        c.data().x.crew.as_ref().map_or(0, Crew::line)
+    })?;
+    linker.func_wrap(
+        module,
+        send,
+        |c: Caller<'_, Host>, line: i32, at: A, to: A| -> wasmtime::Result<i32> {
+            let image = imaged(&c, at, to)?;
+            Ok((c.data().x.crew.as_ref()).map_or(0, |crew| crew.send(line, image)))
+        },
+    )?;
+    linker.func_wrap(
+        module,
+        receive,
+        |c: Caller<'_, Host>, line: i32, patient: i32| -> i32 {
+            (c.data().x.crew.as_ref()).map_or(-1, |crew| crew.receive(line, patient != 0))
+        },
+    )?;
+    linker.func_wrap(module, hang_up, |c: Caller<'_, Host>, line: i32| -> i32 {
+        if let Some(crew) = &c.data().x.crew {
+            crew.hang_up(line);
+        }
+        0
+    })?;
     linker.func_wrap(module, join, |mut c: Caller<'_, Host>, id: i32| -> A {
         let size = (c.data_mut().x.crew.as_mut()).and_then(|crew| crew.join(id));
         A::of(size.unwrap_or(usize::MAX))
@@ -1239,32 +1278,58 @@ fn hand(module: Arc<Compiled>) -> Hand {
             None => open(&module, &quiet, None, None).ok()?,
         };
         let end = match wasi::wide(&module.module) {
-            true => run_job::<i64>(&mut store, &inst, job)?,
-            false => run_job::<i32>(&mut store, &inst, job)?,
-        };
+            true => run_job::<i64>(&mut store, &inst, job),
+            false => run_job::<i32>(&mut store, &inst, job),
+        }
+        .ok()?;
         held = Some((store, inst));
         Some(end)
     })
 }
 
-/// Runs one job on a worker's instance: the image of its result, or `None` for a trap.
+/// The life of a thread of `beside`: an instance of its own runs `job`. `Err` is what the program
+/// prints for a trap.
+fn stay(module: &Compiled, side: Crew, job: &Image) -> Result<(), Vec<u8>> {
+    let quiet = Run {
+        capture_stdout: true,
+        capture_stderr: true,
+        ..Run::default()
+    };
+    let (mut store, inst) =
+        open(module, &quiet, None, Some(side)).map_err(|e| trap::line(&e).into_bytes())?;
+    let top = stack_top(&mut store, &inst);
+    let end = match wasi::wide(&module.module) {
+        true => run_job::<i64>(&mut store, &inst, job),
+        false => run_job::<i32>(&mut store, &inst, job),
+    };
+    let Err(e) = end else { return Ok(()) };
+    if let Err(e) = wasi::exit_code(Err(settle(e, &mut store, &inst, top))) {
+        let why = trap::line(&host_trap(&e));
+        store.data_mut().wasi.write_err(why.as_bytes());
+    }
+    Err(store.into_data().wasi.stderr.unwrap_or_default())
+}
+
+/// Runs one job on a worker's instance: the image of its result.
 fn run_job<A: Address>(
     store: &mut Store<Host>,
     inst: &wasmtime::Instance,
     job: &Image,
-) -> Option<Image> {
+) -> wasmtime::Result<Image> {
     let [room, run, end] = vyrn_codegen::direct::PAR_EXPORTS;
-    let room = inst.get_typed_func::<A, A>(&mut *store, room).ok()?;
-    let run = (inst.get_typed_func::<(A, A), A>(&mut *store, run)).ok()?;
-    let end = inst.get_typed_func::<(), A>(&mut *store, end).ok()?;
-    let mem = store.data().wasi.mem?;
-    let at = room.call(&mut *store, A::of(job.bytes.len())).ok()?;
-    mem.write(&mut *store, at.at(), &job.bytes).ok()?;
+    let room = inst.get_typed_func::<A, A>(&mut *store, room)?;
+    let run = inst.get_typed_func::<(A, A), A>(&mut *store, run)?;
+    let end = inst.get_typed_func::<(), A>(&mut *store, end)?;
+    let mem = (store.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
+    let at = room.call(&mut *store, A::of(job.bytes.len()))?;
+    mem.write(&mut *store, at.at(), &job.bytes)?;
     let by = A::of(at.at().wrapping_sub(job.at));
-    let from = run.call(&mut *store, (at, by)).ok()?.at();
-    let to = end.call(&mut *store, ()).ok()?.at();
-    let bytes = mem.data(&*store).get(from..to)?.to_vec();
-    Some(Image { at: from, bytes })
+    let from = run.call(&mut *store, (at, by))?.at();
+    let to = end.call(&mut *store, ())?.at();
+    let bytes = (mem.data(&*store).get(from..to))
+        .ok_or_else(|| wasmtime::Error::msg("a result outside memory"))?
+        .to_vec();
+    Ok(Image { at: from, bytes })
 }
 
 /// One module, translated once and instantiable many times: `--workers N`
@@ -1276,10 +1341,11 @@ pub struct Compiled {
     translate: std::time::Duration,
     checks: Arc<Vec<String>>,
     info: Arc<Info>,
-    /// The C functions it calls, and their libraries once an instance opened them.
+    /// The functions of other languages it calls, how their libraries are built, and those once an instance opened them.
     foreign: Arc<(
-        Vec<vyrn_codegen::cglue::Row>,
-        std::sync::OnceLock<Arc<crate::clib::Loaded>>,
+        Vec<vyrn_codegen::foreign::Row>,
+        Vec<vyrn_codegen::foreign::Built>,
+        std::sync::OnceLock<Arc<crate::foreign::Loaded>>,
     )>,
     /// Each export that waits, by name, with its declared result kind ([`waiting_exports`]).
     waiting: Arc<std::collections::HashMap<String, String>>,
@@ -1319,17 +1385,16 @@ impl Compiled {
         )
     }
 
-    /// The C libraries it calls, compiled and loaded by the first instance.
-    fn foreign(&self, run: &Run) -> Result<Option<Arc<crate::clib::Loaded>>, String> {
-        let (rows, loaded) = &*self.foreign;
+    /// The foreign libraries it calls, compiled and loaded by the first instance.
+    fn foreign(&self) -> Result<Option<Arc<crate::foreign::Loaded>>, String> {
+        let (rows, libraries, loaded) = &*self.foreign;
         if rows.is_empty() {
             return Ok(None);
         }
         if let Some(l) = loaded.get() {
             return Ok(Some(l.clone()));
         }
-        let root = run.argv.first().map_or("", |a| a.as_str());
-        let l = Arc::new(crate::clib::Loaded::open(rows, root)?);
+        let l = Arc::new(crate::foreign::Loaded::open(rows, libraries)?);
         Ok(Some(loaded.get_or_init(|| l).clone()))
     }
 
@@ -1345,7 +1410,11 @@ impl Compiled {
         Some(Crew::new(
             run.workers.unwrap_or_else(workers::count),
             run.patient,
-            Arc::new(move || hand(module.clone())),
+            Arc::new({
+                let module = module.clone();
+                move || hand(module.clone())
+            }),
+            Arc::new(move |side, job| stay(&module, side, &job)),
         ))
     }
 }
@@ -1369,7 +1438,11 @@ pub fn compile(bytes: &[u8], gauge: Gauge) -> Result<Compiled, String> {
             Err(_) => format!("wasm: {e:?}"),
         }
     })?;
-    let foreign = Arc::new((crate::clib::rows(bytes)?, Default::default()));
+    let foreign = Arc::new((
+        crate::foreign::rows(bytes)?,
+        crate::foreign::built(bytes)?,
+        Default::default(),
+    ));
     let info = Arc::new(Info::read(bytes, sites.clone(), &module));
     Ok(Compiled {
         module,
@@ -1499,7 +1572,7 @@ impl Resident {
         }
         if let Some(k) = host.x.outside {
             let library = &module.foreign.0[k].library;
-            return Err(format!("calls the C library `{library}`"));
+            return Err(format!("calls the library `{library}`"));
         }
         let mem = host.wasi.mem.ok_or("has no memory")?;
         Ok(Left {
@@ -2220,6 +2293,10 @@ fn main() -> Int64 {
                 (
                     "std/runtime/memory.vyrn".to_string(),
                     include_str!("../../../std/runtime/memory.vyrn").to_string(),
+                ),
+                (
+                    "std/runtime/address.vyrn".to_string(),
+                    include_str!("../../../std/runtime/address.vyrn").to_string(),
                 ),
                 (
                     "std/text.vyrn".to_string(),

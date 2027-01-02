@@ -219,7 +219,7 @@ impl Implied<'_> {
             return self.fits(imp, &base, here, asks);
         }
         // Which type an `any P` holds is for `P`'s members alone, and what a
-        // pointer of a C library means is for the library.
+        // pointer of a foreign library means is for the library.
         if crate::any::of(ty).is_some() || crate::foreign::is_pointer(&base) {
             return false;
         }

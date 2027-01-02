@@ -1,0 +1,14 @@
+/// The address of a byte in a program's memory: a number as wide as the target says.
+///
+/// `std/runtime/address.native.vyrn` stands for this module in a program that `vyrn build`
+/// writes for the machine. The two declare the same names, and nothing else says how wide an
+/// address is.
+
+export module to "std/runtime", "std/runtime/memory", "std/task", "std/parallel", "std/allocators", "std/parallel/turns"
+
+/// An address: 32 bits in a wasm module.
+export type Addr = Int32
+
+/// The bits of an `Addr` as a number that is never negative: two addresses compare
+/// in it, and `Int64(UAddr(p))` widens one.
+export type UAddr = UInt32

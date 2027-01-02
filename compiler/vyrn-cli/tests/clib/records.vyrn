@@ -1,0 +1,30 @@
+import { print } from "std/io"
+
+// No order that the fields' names or sizes give is the order C has.
+extern "shapes" type color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }
+extern "shapes" type mixed = { s: Float32, m: Float64, tag: Int8 }
+extern "shapes" type body = { first: mixed, axes: Array<Float32, 3>, on: Bool, owner: Int64 }
+
+extern "shapes" fn inverted(c: color) -> color
+extern "shapes" fn fade(c: modify color, by: UInt8)
+extern "shapes" fn body_new(first: mixed, x: Float32) -> body
+extern "shapes" fn body_weight(b: body) -> Float64
+extern "shapes" fn body_all(bs: modify Array<body>)
+extern "shapes" fn reds(cs: Array<color>) -> Int32
+
+fn main() -> Int64 {
+    let mut c = inverted(color { r: 1, g: 2, b: 3, a: 200 })
+    fade(c, 50)
+    print("\{c.r} \{c.g} \{c.b} \{c.a}")
+
+    let mut bs: Array<body> = []
+    for i in 0..3 {
+        bs.push(body_new(mixed { s: 2.0, m: 1.5, tag: -1 }, Float32(i)))
+    }
+    print("\{bs[1].first.s} \{bs[1].first.m} \{bs[1].first.tag} \{bs[1].axes[2]} \{bs[1].on}")
+    print(body_weight(bs[2]))
+    body_all(bs)
+    print("\{bs[0].on} \{bs[1].on} \{bs[2].on}")
+    print(reds([c, color { r: 10, g: 0, b: 0, a: 0 }]))
+    return 0
+}

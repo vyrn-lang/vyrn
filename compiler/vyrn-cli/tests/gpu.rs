@@ -962,7 +962,10 @@ fn a_page_with_no_gpu_runs_a_gpu_program_on_the_cpu() {
         "    match Sqlite.open(\"x\") { Ok(_) => { return 1 }, Err(_) => {} }\n",
     );
     assert!(!ok);
-    assert!(said.contains("it calls a C library"), "{said}");
+    assert!(
+        said.contains("it calls a library of another language"),
+        "{said}"
+    );
     assert!(said.contains("std/database/sqlite.vyrn"), "{said}");
 }
 

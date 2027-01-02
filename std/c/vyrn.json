@@ -1,19 +1,20 @@
 {
-    "c": {
+    "libraries": {
         "gpu": {
-            "headers": ["gpu.h"], "include": ["."], "sources": ["gpu.c"], "page": true,
+            "by": "std/foreign/c", "headers": ["gpu.h"], "include": ["."], "sources": ["gpu.c"], "page": true,
             "on": { "linux": { "link": ["dl"] } }
         },
         "scene": {
-            "headers": ["scene.h"], "include": ["."], "sources": ["scene.c"],
+            "by": "std/foreign/c", "headers": ["scene.h"], "include": ["."], "sources": ["scene.c"],
             "on": { "linux": { "link": ["m"] } }
         },
         "sqlite": {
-            "headers": ["sqlite.h"], "include": ["."], "sources": ["sqlite.c"], "link": ["sqlite3"],
+            "by": "std/foreign/c", "headers": ["sqlite.h"], "include": ["."], "sources": ["sqlite.c"], "link": ["sqlite3"],
             "on": { "windows": { "link": ["winsqlite3"] } }
         },
+        "vyrn": { "by": "std/foreign/c", "headers": ["text.h"], "include": ["."] },
         "window": {
-            "headers": ["window.h"], "include": ["."], "sources": ["window.c"],
+            "by": "std/foreign/c", "headers": ["window.h"], "include": ["."], "sources": ["window.c"],
             "on": { "linux": { "link": ["dl"] } }
         }
     }

@@ -673,6 +673,35 @@ fn squares(xs: Array<Int64>) -> Array<Int64> {
 - A trap is the one a sequential run reports: the first in the order of the elements.
 - `workers()` is the number of threads the host offers. `VYRN_WORKERS` sets it; the default is what the machine has. A browser page, a generator and a job itself have one, and then every call runs where it stands.
 
+#### A thread that stays
+
+`beside(body)` runs `body` on a thread of its own and returns a `Channel` to it. Each side sends values to the other:
+
+```vyrn
+import { beside, Channel } from "std/parallel"
+
+fn double(channel: Channel<Int64, Int64>) {
+    while let Some(n) = channel.wait() {
+        channel.send(n * 2)
+    }
+}
+
+fn twelve() -> Option<Int64> {
+    let Some(channel) = beside<Int64, Int64>(double) else {
+        return None
+    }
+    channel.send(6)
+    return channel.wait()
+}
+```
+
+- `send(x)` sends a copy and does not wait. It returns `false` if the other side is gone.
+- `next()` returns a value that has arrived, or `None`. `wait()` waits for one, and returns `None` if the other side is gone. The program's other tasks do not run while it waits.
+- A `Channel` that is released tells the other side that this one is gone. So `double` above returns once the program drops its channel. A thread that never returns ends with the program.
+- `body` may also call C libraries (`foreign`), which a job may not. It does not print and reads no file.
+- If the thread traps, the program traps at its next call on the channel, after it has received what the thread sent before.
+- `beside` returns `None` in a browser page and under `vyrn run --profile`.
+
 #### Parallel loops
 
 `parallel i in dev.lanes(n) { .. }` runs its body once for each `i` from 0 up to
@@ -1551,7 +1580,7 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 
 ### C libraries
 
-`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.json` says what `name` is under its `c` key ([tooling.md](tooling.md), Packages): the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name. The project's entry may take its description `from` the directory of a dependency that has its own C.
+`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.json` says what `name` is under its `libraries` key ([tooling.md](tooling.md), Packages): the module that builds it, `std/foreign/c` for C, and what that module reads, such as the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name. The project's entry may take its description `from` the directory of a dependency that has its own C.
 
 ```vyrn
 extern "sqlite3" type sqlite3
@@ -1568,7 +1597,7 @@ impl Owned for Database {
 }
 ```
 
-The declaration is what the program trusts, so it is never exported: one module holds it and exports functions that call it. `Database` above is such a surface, whose field no other module reads and whose `release` closes it once.
+The declaration is what the program trusts, so a function or a C type is never exported: one module holds it and exports functions that call it. `Database` above is such a surface, whose field no other module reads and whose `release` closes it once.
 
 | In the declaration | In C |
 |---|---|
@@ -1581,13 +1610,18 @@ The declaration is what the program trusts, so it is never exported: one module 
 | `T`, a C type | `T*`, never `NULL` |
 | `Option<T>` | `T*`, and `None` is `NULL` |
 | `modify T`, `modify Option<T>` | `T**` |
+| `R`, a C record (below) | the struct `R`, by value, also as a result |
+| `modify R` | `R*`, read and written |
+| `Array<R>`, `modify Array<R>` | as an array of a number: `const R*` or `R*`, and the number of elements |
 | a result `String`, `Array<UInt8>` or an `Option` of one | `const char*`, copied up to its NUL. A `String` must be UTF-8, and `NULL` needs the `Option` |
 
 - clang compiles each call against the library's own header and refuses, at the declaration's line, a wrong number of arguments, another pointer type, an integer the parameter or the result cannot hold, and a missing or invented result. It does not tell the elements of an `Array<Int64>` or an `Array<UInt64>`, or what a `modify Int64` points at, from another pointer: C has two 64-bit integers and the declaration does not say which.
 - A program cannot read through a C type, make one, compare two or write one as text or JSON.
 - What stays trusted: C keeps inside the memory it is lent, does not keep it after the call, and a pointer is still open when it is passed.
-- A signature takes no function and no struct by value. A few lines of the project's own C, under `sources`, stand between.
-- A C call holds its thread, so other tasks wait. Its effect is `foreign`: `std/parallel` and a generator refuse it.
+- A signature takes no function. A few lines of the project's own C, under `sources`, stand between.
+- `extern "shapes" type color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }` declares a record that C has too, the struct `color`. Its fields are integers, `Float32`, `Float64`, `Bool`, a fixed array of these, and a C record declared above it. They keep the order they are written in, as in C, so an array of them is C's array and crosses without a copy. clang refuses, at the record's line, a field of another name, type or place and a struct with more fields. In Vyrn it is a record as any other: a literal builds it, its fields are read and written, and `==`, `print`, `toJson` and a map's key take it. Only a module that says `export extern "shapes" type` gives it to others.
+- A C record fits no other record, and no other record fits it, even one with the same fields: a record of Vyrn has its fields in the order that takes the least memory (`compiler/vyrn-cli/tests/check/a_record_of_c_fits_no_other_record.vyrn`). Build the one from the fields of the other.
+- A C call holds its thread, so other tasks wait. Its effect is `foreign`: a job of `std/parallel` and a generator refuse it, and a thread of `beside` may make it. One thread at a time is in a library, so a long call holds up other calls of the same library alone.
 - `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it; both need clang, except for the library of `std/gpu`, which `vyrn` holds. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
 
 ## Input and output

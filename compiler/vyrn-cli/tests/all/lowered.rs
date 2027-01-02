@@ -294,6 +294,7 @@ fn deep(t: &Type, decls: &HashMap<String, TypeDecl>, depth: usize) -> Type {
                 .map(|f| vyrn_frontend::ast::Field {
                     name: f.name.clone(),
                     ty: deep(&f.ty, decls, depth + 1),
+                    placed: f.placed,
                 })
                 .collect(),
         ),

@@ -1903,6 +1903,18 @@ impl<'a> Build<'a> {
             _ if self.at_word("extern") && matches!(self.peek_next(), Tok::Str(_)) => {
                 self.at += 1;
                 let library = self.plain_str();
+                let record = matches!(self.peek_nth(2), Tok::Eq);
+                if matches!(self.peek(), Tok::Type) && record {
+                    let mut ds = self.type_decl();
+                    crate::foreign::place(&mut ds[0]);
+                    annotations.append(&mut ds[0].annotations);
+                    ds[0].annotations = annotations;
+                    ds[0].doc = doc;
+                    ds[0].exported = exported;
+                    ds[0].export_to = export_to;
+                    program.type_decls.extend(ds);
+                    return;
+                }
                 if matches!(self.peek(), Tok::Type) {
                     let line = self.line();
                     self.at += 1;
@@ -3091,7 +3103,11 @@ impl<'a> Build<'a> {
             let ty = b.type_();
             let ty = if lazy { Type::Lazy(Box::new(ty)) } else { ty };
             local.extend(b.rules(false).map(|r| (name.clone(), r)));
-            fields.push(Field { name, ty });
+            fields.push(Field {
+                name,
+                ty,
+                placed: false,
+            });
         });
         if let Some(mut prev) = outer {
             prev.extend(local);

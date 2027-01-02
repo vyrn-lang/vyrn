@@ -1594,7 +1594,7 @@ fn held<'a>(
 /// the placer judged it ([`crate::World::reached`]), unless the instance is a
 /// library function no entry of the program reaches ([`crate::world::unreached`]):
 /// the artifact holds no code of it. The same holds of a device's host
-/// ([`crate::sends::hosts_alone`]) in an artifact with no C library. The floor keeps its own
+/// ([`crate::sends::hosts_alone`]) in an artifact with no foreign library. The floor keeps its own
 /// carrier and line and drops the rows this does not confirm. A module-scope `let` and a `where` predicate have no instance, so
 /// they are read from the AST with [`vyrn_frontend::floor::call_carrier`].
 pub fn reaches(

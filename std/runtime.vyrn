@@ -10,15 +10,14 @@
 
 export module to "std/task", "std/parallel", "std/allocators", "std/parallel/turns"
 
+import { Addr, UAddr } from "std/runtime/address"
 import {
-    Addr, UAddr, addrBytes, addrMax, addrShift, fieldBytes, partAt, loadAddr, storeAddr,
-    load8, load32, load64, store8, store32, store64, copy, fill, memorySize, grow, heapBase, trap,
-    addr, adopt, load8At, load32At, load64At, loadAddrAt, store8At, store32At, store64At,
-    storeAddrAt,
-    utf8Table, site, procExit,
-    fdWrite, fdRead, fdClose, pathOpen, pathRename, pathCreateDirectory, pathRemoveDirectory,
-    pathUnlinkFile, pathFilestatGet, fdSync, fdPrestatGet, argsSizesGet, argsGet,
-    environSizesGet, environGet, clockTimeGet, randomGet, fdReaddir, genRead, genFetch,
+    addrBytes, addrMax, addrShift, fieldBytes, partAt, loadAddr, storeAddr, load8, load32, load64,
+    store8, store32, store64, copy, fill, memorySize, grow, heapBase, trap, addr, adopt, load8At,
+    load32At, load64At, loadAddrAt, store8At, store32At, store64At, storeAddrAt, utf8Table, site,
+    procExit, fdWrite, fdRead, fdClose, pathOpen, pathRename, pathCreateDirectory,
+    pathRemoveDirectory, pathUnlinkFile, pathFilestatGet, fdSync, fdPrestatGet, argsSizesGet,
+    argsGet, environSizesGet, environGet, clockTimeGet, randomGet, fdReaddir, genRead, genFetch,
 } from "std/runtime/memory"
 import { panic } from "std/assert"
 

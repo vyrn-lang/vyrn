@@ -1,0 +1,329 @@
+/// Calls the C libraries of a program.
+///
+/// It writes one C function per call, which includes the library's own headers, and clang
+/// compiles it with flags that make a conversion that loses a value or changes a pointer an
+/// error. So clang holds each declaration to the header, at the declaration's line. It cannot
+/// hold a 64-bit integer that an array lends or a call writes: `long` and `long long` are two
+/// types of one size, and which one the header says is not in the declaration, so that address
+/// crosses as `void*`.
+
+import { readFile } from "std/files"
+import {
+    Argument,
+    built,
+    ForeignCall,
+    Elements,
+    FloatKind,
+    ForeignLibrary,
+    inputFile,
+    MaybeText,
+    Nothing,
+    outputFile,
+    Member,
+    Place,
+    PlaceKind,
+    ForeignPointer,
+    PointerPlace,
+    refusedLibrary,
+    RecordKind,
+    Scalar,
+    ScalarKind,
+    Setting,
+    Shape,
+    slots,
+    BuildStep,
+    LentText,
+    under,
+    usedFiles,
+    Whole,
+} from "std/foreign"
+import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
+
+/// Writes the C that calls `lib` and builds it with the library's own sources.
+///
+/// The keys it reads, each an array of strings:
+///
+/// - `headers`: the headers that declare what the program calls, as `#include` takes them
+/// - `sources`: C files compiled into the program
+/// - `include` and `search`: the folders searched for headers and for libraries
+/// - `link`: the system's libraries, as `-l` takes them
+/// - `define`: macros defined before the headers, `NAME` or `NAME=VALUE`
+export gen fn library(lib: ForeignLibrary) -> Translation {
+    let mut search: Array<String> = []
+    let mut headers = ""
+    let mut link: Array<String> = []
+    let mut names: Array<String> = []
+    let mut sources: Array<String> = []
+    for s in lib.settings {
+        match s.name {
+            "headers" => {
+                for h in s.values {
+                    headers = "\{headers}#include \{quoted(h)}\n"
+                }
+            }
+            "sources" => { sources = paths(s) }
+            "include" => {
+                for p in paths(s) {
+                    search.push("-I\{p}")
+                }
+            }
+            "search" => {
+                for p in paths(s) {
+                    link.push("-L\{p}")
+                    if lib.host != "windows" {
+                        link.push("-Wl,-rpath,\{p}")
+                    }
+                }
+            }
+            "link" => { names = s.values.map(l -> "-l\{l}") }
+            "define" => {
+                for d in s.values {
+                    search.push("-D\{d}")
+                }
+            }
+            _ => {
+                return refusedLibrary(
+                    "`\{s.name}` is no key of a C library (headers, sources, include, search, link, define)",
+                )
+            }
+        }
+    }
+    for n in names {
+        link.push(n.copy())
+    }
+    return match readFile("std/foreign/c.h") {
+        Ok(helpers) => steps(lib, search, "\{helpers}\{headers}", sources, link),
+        Err(e) => refusedLibrary("its helpers cannot be read: \{e}"),
+    }
+}
+
+/// Answers the steps that compile the calls of `lib`, whose C begins with `head`, and `sources`.
+fn steps(
+    lib: ForeignLibrary,
+    search: Array<String>,
+    head: String,
+    sources: Array<String>,
+    link: Array<String>,
+) -> Translation {
+    let calls = String.join(lib.records.map(checked)) + String.join(lib.calls.map(written))
+    let mut each = [
+        compiled(lib.host, joined(search, strict()), inputFile(), "\{head}\{calls}"),
+    ]
+    for s in sources {
+        each.push(compiled(lib.host, search, s, ""))
+    }
+    return built(each, link)
+}
+
+/// The paths of the setting `s`.
+fn paths(s: Setting) -> Array<String> {
+    return s.values.map(p -> under(s.folder, p))
+}
+
+/// The step that compiles `input`, or `text` if that is `inputFile`.
+///
+/// The object is position-independent, so one serves the program and the library `vyrn run` loads.
+fn compiled(host: String, flags: Array<String>, input: String, text: String) -> BuildStep {
+    let here: Array<String> = if host == "windows" { [] } else { ["-fPIC", "-pthread"] }
+    let files = ["-c", "-o", outputFile(), "-MD", "-MT", "o", "-MF", usedFiles(), input.copy()]
+    return BuildStep {
+        tool: "clang",
+        args: joined(joined(["-O2", "-ffp-contract=off"], here), joined(flags, files)),
+        kind: "c",
+        text: text.copy(),
+    }
+}
+
+fn joined(a: Array<String>, b: Array<String>) -> Array<String> {
+    let mut out = a.copy()
+    for s in b {
+        out.push(s.copy())
+    }
+    return out
+}
+
+/// What holds a declaration to its header.
+fn strict() -> Array<String> {
+    return [
+        "-std=gnu2x",
+        "-Werror=conversion",
+        "-Werror=sign-conversion",
+        "-Werror=float-conversion",
+        "-Werror=int-conversion",
+        "-Werror=incompatible-pointer-types",
+        "-Werror=incompatible-pointer-types-discards-qualifiers",
+        "-Werror=implicit-function-declaration",
+        "-Wno-pointer-sign",
+    ]
+}
+
+/// Checks that C puts each member of the record `r` where the program has it.
+fn checked(r: Shape) -> String {
+    let at = "#line \{r.line} \{quoted(r.file)}\n"
+    return String.join(r.members.map(m -> at + checkedMember(r.name, m)))
+        + "\{at}_Static_assert(sizeof(\{r.name}) == \{r.size} && _Alignof(\{r.name}) <= 8, \"\{r.name} has other fields in C\");\n"
+}
+
+fn checkedMember(record: String, m: Member) -> String {
+    let at = "((\{record}*)0)->\{m.path}"
+    let (one, count) = if m.count == 1 {
+        (at.copy(), "1")
+    } else {
+        ("\{at}[0]", "sizeof(\{at}) / sizeof(\{at}[0])")
+    }
+    let (size, test) = match m.kind {
+        IntKind(bits, signed) => (
+            bits / 8,
+            "VYRN_IS_INTEGER(\{one}, \{if signed { "1" } else { "0" }})"
+        ),
+        FloatKind(bits) => (bits / 8, "VYRN_IS_FLOAT(\{one})"),
+        BoolKind => (1, "VYRN_IS_BOOL(\{one})"),
+    }
+    return "_Static_assert(__builtin_offsetof(\{record}, \{m.path}) == \{m.at} && sizeof(\{one}) == \{size} && \{count} == \{m.count} && \{test}, \"\{record}.\{m.path} has another type or place in C\");\n"
+}
+
+/// The C of one call as its arguments are read.
+type Body = { before: String, args: Array<String>, after: String }
+
+/// The function of the call `c`, with the call itself at the declaration's line.
+fn written(c: ForeignCall) -> String {
+    let mut b = Body { before: "", args: [], after: "" }
+    let mut slot = 0
+    let mut copied = false
+    for a in c.args {
+        b.arg(a, slot)
+        if let LentText = a { copied = true }
+        slot = slot + slots(a)
+    }
+    let call = "\{c.name}(\{String.join(b.args, ", ")})"
+    let (value, check, result) = answered(c, call, copied, slot)
+    return """
+        VYRN_EXPORT const char* \{c.entry}(unsigned char* m, uint64_t* s) {
+        (void)m;
+        (void)s;
+        \{b.before}#line \{c.line} \{quoted(c.file)}
+        \{value};
+        \{check}\{b.after}\{result}return 0;
+        }
+
+        """
+}
+
+/// The statement that makes the `call` of `c`, what checks its type, and what hands its result
+/// back. `copied` says whether an argument is a copy, in which a text it answers may lie. `slot` follows those of the arguments.
+fn answered(c: ForeignCall, call: String, copied: Bool, slot: Int64) -> (String, String, String) {
+    return match c.result {
+        Nothing => (
+            call.copy(),
+            "_Static_assert(__builtin_types_compatible_p(__typeof__(\{call}), void), \"\{c.name} returns a value, and its declaration none\");\n",
+            ""
+        ),
+        LentText => (
+            "const void* r = \{call}",
+            "_Static_assert(VYRN_IS_TEXT(\{call}), \"\{c.name} returns no text\");\n",
+            if copied {
+                "s[0] = (uint64_t)(uintptr_t)vyrn_keep(r);\n"
+            } else {
+                "s[0] = (uint64_t)(uintptr_t)r;\n"
+            }
+        ),
+        Whole(of) => ("*(\{of}*)(m + (size_t)s[\{slot}]) = \{call}", "", ""),
+        ForeignPointer(of) => ("const \{of}* r = \{call}", "", "s[0] = (uint64_t)(uintptr_t)r;\n"),
+        Scalar(kind) => (
+            "\{spelled(kind)} r = \{call}",
+            "",
+            match kind {
+                FloatKind(bits) => "s[0] = vyrn_bits\{bits}(r);\n",
+                IntKind(_, _) => "s[0] = (uint64_t)r;\n",
+                BoolKind => "s[0] = (uint64_t)r;\n",
+            }
+        ),
+    }
+}
+
+impl Body {
+    /// Adds the argument `a`, which begins at slot `s`.
+    fn arg(modify self, a: Argument, s: Int64) {
+        let i = self.args.length
+        let at = "(m + (size_t)s[\{s}])"
+        let (before, arg) = match a {
+            Scalar(kind) => (
+                match kind {
+                    FloatKind(bits) => "\{spelled(kind)} p\{i} = vyrn_float\{bits}(s[\{s}]);\n",
+                    BoolKind => "_Bool p\{i} = s[\{s}] != 0;\n",
+                    IntKind(_, _) => "\{spelled(kind)} p\{i} = (\{spelled(kind)})s[\{s}];\n",
+                },
+                "p\{i}"
+            ),
+            LentText => (
+                """
+                char b\{i}[256];
+                const char* p\{i} __attribute__((cleanup(vyrn_drop_text))) =
+                    vyrn_text(\{at}, s[\{s + 1}], b\{i});
+                if (!p\{i}) return VYRN_MEMORY;
+
+                """,
+                "p\{i}"
+            ),
+            MaybeText => ("const char* p\{i} = s[\{s + 1}] ? (const char*)\{at} : 0;\n", "p\{i}"),
+            Elements(kind, writes) => (
+                """
+                if (s[\{s + 1}] > 0x7fffffff) return VYRN_LONG;
+                \{array(kind, writes)} p\{i} = (\{array(kind, writes)})\{at};
+                unsigned _BitInt(31) n\{i} = (unsigned _BitInt(31))s[\{s + 1}];
+
+                """,
+                "p\{i}, n\{i}"
+            ),
+            Place(kind) => ("\{lent(kind)}* p\{i} = (\{lent(kind)}*)\{at};\n", "p\{i}"),
+            Whole(of) => ("\{of} p\{i} = *(const \{of}*)\{at};\n", "p\{i}"),
+            ForeignPointer(of) => ("\{of}* p\{i} = (\{of}*)(uintptr_t)s[\{s}];\n", "p\{i}"),
+            PointerPlace(of) => (
+                """
+                uint64_t* a\{i} = (uint64_t*)\{at};
+                \{of}* p\{i} = (\{of}*)(uintptr_t)*a\{i};
+
+                """,
+                "&p\{i}"
+            ),
+        }
+        if let PointerPlace(_) = a {
+            self.after = "\{self.after}*a\{i} = (uint64_t)(uintptr_t)p\{i};\n"
+        }
+        self.before = self.before + before
+        self.args.push(arg)
+    }
+}
+
+/// The C type of a scalar.
+fn spelled(kind: ScalarKind) -> String {
+    return match kind {
+        IntKind(bits, signed) => "\{if signed { "" } else { "u" }}int\{bits}_t",
+        FloatKind(bits) => if bits == 64 { "double" } else { "float" },
+        BoolKind => "_Bool",
+    }
+}
+
+/// The C type of a scalar behind an address: `long` or `long long`, if the declaration cannot say.
+fn lent(kind: PlaceKind) -> String {
+    return match kind {
+        RecordKind(of) => of.copy(),
+        IntKind(bits, signed) => if bits == 64 {
+            "void"
+        } else {
+            spelled(IntKind { bits: bits, signed: signed })
+        },
+        FloatKind(bits) => spelled(FloatKind { bits: bits }),
+        BoolKind => spelled(BoolKind {}),
+    }
+}
+
+/// The C type of an array the program lends.
+fn array(kind: PlaceKind, writes: Bool) -> String {
+    return "\{if writes { "" } else { "const " }}\{lent(kind)}*"
+}
+
+/// `s` as a C string literal.
+fn quoted(s: String) -> String {
+    return "\"\{s.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+}

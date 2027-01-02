@@ -1196,6 +1196,7 @@ pub fn unruled(ty: &Type, types: &dyn Decls) -> Option<Type> {
         let fields = fs.iter().zip(bare).map(|(f, t)| Field {
             name: f.name.clone(),
             ty: t.unwrap_or_else(|| f.ty.clone()),
+            placed: f.placed,
         });
         Type::Record(fields.collect())
     })
@@ -2086,6 +2087,7 @@ pub fn substitute(ty: &Type, subst: &(impl Solution + ?Sized)) -> Type {
                 .map(|f| Field {
                     name: f.name.clone(),
                     ty: substitute(&f.ty, subst),
+                    placed: f.placed,
                 })
                 .collect(),
         ),
@@ -3216,6 +3218,10 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     // Width subtyping: every field `to` needs, with an assignable type, and
     // no other field below the top. A tuple is its parts, all of them.
     if let (Type::Record(ff), Type::Record(tf)) = (&resolve(from, types), &resolve(to, types)) {
+        // Its fields stand in another order, so only the same fields in that order fit.
+        if crate::foreign::is_placed(ff) || crate::foreign::is_placed(tf) {
+            return ff == tf;
+        }
         let fits = (width && !positional(ff) || ff.len() == tf.len())
             && tf.iter().all(|need| {
                 ff.iter().any(|have| {
@@ -3295,6 +3301,7 @@ fn normalize_in(t: &Type, types: &HashMap<String, TypeDecl>, inside: Option<&Ins
                 .map(|f| Field {
                     name: f.name.clone(),
                     ty: norm(&f.ty),
+                    placed: f.placed,
                 })
                 .collect(),
         ),
@@ -3426,6 +3433,7 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
                     .map(|f| Field {
                         name: f.name,
                         ty: Type::option(f.ty),
+                        placed: false,
                     })
                     .collect(),
             ),
@@ -3669,6 +3677,7 @@ mod struct_key_tests {
                 Type::Record(vec![Field {
                     name: "a".into(),
                     ty: Type::Int,
+                    placed: false,
                 }]),
             ),
             (
@@ -3676,6 +3685,7 @@ mod struct_key_tests {
                 Type::Record(vec![Field {
                     name: "b".into(),
                     ty: Type::Int,
+                    placed: false,
                 }]),
             ),
             (
@@ -3683,6 +3693,7 @@ mod struct_key_tests {
                 Type::Record(vec![Field {
                     name: "a".into(),
                     ty: Type::string(),
+                    placed: false,
                 }]),
             ),
             (
@@ -3722,6 +3733,7 @@ mod struct_key_tests {
         let f = |n: &str, t: Type| Field {
             name: n.to_string(),
             ty: t,
+            placed: false,
         };
         let mut seeds = vec![
             Type::Int,
@@ -3834,6 +3846,7 @@ mod struct_key_tests {
         let ty = Type::Record(vec![Field {
             name: "a".into(),
             ty: Type::Int,
+            placed: false,
         }]);
         let k = struct_key(&ty);
         let enc = crate::gen::derived_name(crate::loader::JSON_ENCODERS, &ty);

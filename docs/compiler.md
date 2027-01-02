@@ -51,7 +51,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 | `vyrn-syntax` | `vyrn.syntax` (Vyrn's grammar) and `std/generator/syntax.syntax` (the file format), `lexer` and `recognizer`, which write the lexer's scanner and the recognizer from a grammar, `parser`, which writes a grammar as a Vyrn module for `std/generator/syntax`, `bytes`, which writes a grammar with no tokens as a Rust parser (`std/regex.syntax` for `=~`), and `textmate`, which writes a grammar's editor files; `vyrn-frontend` serves `syntaxParser` with it | nothing |
 | `vyrn-logic` | the logic kernel: checks declarations of Lean 4's type theory, and reads Lean's export format | `num-bigint` |
 | `vyrn-prove` | the tactics: build proof terms the logic kernel checks | `vyrn-logic` |
-| `vyrn-x64` | the native generator of `vyrn build --quick`: turns a finished module into x86-64 or AArch64 code, and puts it behind a host built once with the compiler (`program`), or into an object file for a program that clang links with C (`object`) | |
+| `vyrn-x64` | the native generator of `vyrn build`: turns a finished module into x86-64 or AArch64 code, and puts it behind a host built once with the compiler (`program`), or into an object file for a program that clang links with C (`object`) | |
 
 `vyrn-lsp`, `vyrn-genwasm` and `vyrn-play` are excluded from the workspace.
 Test and format the first two with `--manifest-path`. Build `vyrn-play` from
@@ -201,7 +201,9 @@ the playground serves an embedded `std/`. The loader:
 A thread's later loads reuse what one text alone decides: a module's parse and
 the names it references, keyed by its text, and each generator cache entry the
 load read, validated against its inputs again. So an editor keystroke parses
-only the edited text. A host that is told of every file change keeps, in its
+only the edited text. The interface entries of std's modules also lie together
+in one file (`pack.rs`), because a small program spends more time on opening
+the files than on reading them. A host that is told of every file change keeps, in its
 `session::Session`, each file's text, each directory's listing and each
 canonical path under the directories it watches (`Session::watch`), until
 `Session::changed` names the path. Any other host reads every module on every
@@ -958,15 +960,15 @@ The module's shape:
 - Layout (`vyrn_frontend::layout`, below the emitter so the checker reads
   it): `shape_of` maps a type to a `Shape` of `Leaf`s, and sizes, alignments,
   offsets, loads, stores and the call ABI are all read off it. An address has
-  the `Width` that `std/runtime/memory`'s `Addr` declares (`Width::of`), 32 or 64 bits. Equal shapes are one representation. Every size is a
+  the `Width` that `std/runtime/address`'s `Addr` declares (`Width::of`), 32 or 64 bits. Equal shapes are one representation. Every size is a
   checked `u32`. A built-in header's parts and field indexes come from
   `prelude::layouts`, which a test writes from the `intrinsic type`
   declarations in std; `header_part` gives a field's offset. The runtime's own
   words are such types too (`Heap`, `Region`), so the emitter reads their
   offsets there. A leaf's wasm type, load and store are `wasm.rs`'s.
-- Addresses in std: `std/runtime/memory` names the type of an address, `Addr`, and its
-  unsigned twin, `UAddr`; both have 32 bits because the route is wasm32. The
-  two lines are the one place that says so. A
+- Addresses in std: `std/runtime/address` names the type of an address, `Addr`, and the
+  same bits as a number that is never negative, `UAddr`. They have 32 bits for a wasm
+  module and 64 in its native twin, and nothing else in std says how wide they are. A
   module over `std/runtime/memory` converts a number it adds to one, `p + Addr(n)`, and
   measures with `addrBytes()`, `fieldBytes("Heap")` and part names, which the
   core builder writes as constants. `addresses::std_checks_with_addresses_of_64_bits`
@@ -1233,7 +1235,7 @@ there. A function that hands work to a device has the effect `device`, which eve
 allows, and the floor counts the host itself for no artifact (`sends::hosts_alone`).
 
 In a page `web/vyrn-gpu.js` is the host: the library `gpu` has the key `page`, so the module
-imports `vyrn_gpu_work` from `vyrn_c`, and its section `vyrn:c` names the library. `wasi-min.js`
+imports `vyrn_gpu_work` from `vyrn_foreign`, and its section `vyrn:foreign` names the library. `wasi-min.js`
 loads `vyrn-<library>.js` and gives the import. It reads the table of `gpu.h` as `gpu.c`
 does, with these differences:
 
@@ -1304,7 +1306,8 @@ programs, and gives each module to `spirv-val`; CI runs it on Mesa's `lavapipe`
 |---|---|---|
 | In process | `vyrn run`, `test`, `bench --check`, `serve` | the embedded `wasmtime` under `vyrn_cli::wasmrun`, a hand-written host for the WASI calls `direct.rs` declares |
 | A file | `vyrn build --target wasm` | the bytes as emitted; `wasmtime run --dir .` runs them |
-| Native | `vyrn build`, `vyrn bench` | `build_wasm2c`: wasm2c turns the module into C, and clang compiles it against a precompiled header and links it with `wasi_host.c` and wabt's `wasm-rt`; `nativec` caches every object |
+| Native | `vyrn build`, `vyrn bench` | `vyrn_x64::program` writes the machine code of the module and puts it behind a host built once with the compiler |
+| Native, by clang | `vyrn build --clang`, and what `vyrn-x64` does not write (`Project::tools`) | `build_wasm2c`: wasm2c turns the module into C, and clang compiles it against a precompiled header and links it with `wasi_host.c` and wabt's `wasm-rt`; `nativec` caches every object |
 | Browser | `web/`, the site's playground | `web/wasi-min.js` answers the same imports with a browser's limits: no argv, EOF on stdin, no files |
 
 `vyrn_codegen::toolchain` finds wasm2c, clang, simde, wasmtime and
@@ -1317,7 +1320,7 @@ On Windows x64 the driver declares each multi-value function `sysv_abi`
 before clang runs (`toolchain::sysv_multi_returns`), so a two-word result
 returns in registers, as it does on Linux.
 
-The native route's cache is `~/.vyrn/cache/native/<key>/` (`nativec.rs`). The
+The cache of the route by clang is `~/.vyrn/cache/native/<key>/` (`nativec.rs`). The
 key hashes `clang --version`, the wasm2c version, simde's `simde-common.h`,
 every compile flag (so `--native-target` and `VYRN_DEBUG_SYMBOLS` select a
 directory) and wabt's `wasm-rt*` files; a changed input names a new directory,
@@ -1351,10 +1354,13 @@ roots' object name hashes the PEM, so a `VYRN_TEST_TLS_ROOT` build gets an
 entry of its own. `wasi_tls.c` loads the PEM through rustls-ffi's
 `rustls_root_cert_store_builder_add_pem`.
 
-### C libraries
+### Libraries of other languages
 
-`foreign.rs` holds what an `extern "library"` declaration means. A C type is a
-record of one private field no source can spell. `foreign::expand` runs at the
+`foreign.rs` holds what an `extern "library"` declaration means. An opaque type is a
+record of one private field no source can spell. A record with fields is a record whose
+`Field::placed` is set: `layout::in_order` keeps its order, and `types::assignable` gives it
+to nothing but the same record. One by value is an array of one element, its result an array the
+library writes, so the layout of a row names each field's place and the library's compiler checks it. `foreign::expand` runs at the
 end of a module's parse and keeps a bodiless function that takes only scalars,
 byte blocks and arrays. A Vyrn function around it, parsed from text, has the
 signature as written and is what the module's calls and function values reach.
@@ -1362,14 +1368,22 @@ So the checker, the memory judgment and the emitter see an extern and an
 ordinary function. The program's names stand in that text by number, so none is
 taken for a generated one.
 
-The emitter imports the bodiless one from `vyrn_c`, and `cglue.rs` writes its
-C into the custom section `vyrn:c`, for each import the sweep keeps. Every C
-function has one shape: the module's memory and an array of 64-bit slots in,
-the result in slot 0, and an error text or `NULL` out. `clib.rs` compiles the
-text beside the library's headers with the flags that hold a declaration to
-them (`cglue::FLAGS`). A native build links the objects, and `wasi_host_c`
-writes each import's call; `vyrn run` links them into a shared library and
-calls it through `dlopen`, one call at a time.
+The emitter imports the bodiless one from `vyrn_foreign`, and writes a row into the
+custom section `vyrn:foreign` for each import the sweep keeps
+(`vyrn_codegen::foreign`): the library, the declaration's place and how each value
+crosses. Every function has one shape: the module's memory and an array of 64-bit
+slots in, the result in slot 0, and an error text or `NULL` out.
+
+The compiler knows no other language. `vyrn_cli::foreign::with_built` hands the rows
+of a library and its keys in `vyrn.json` to the module that `by` names, as the value
+`ForeignLibrary` of `std/foreign`. That module runs as a generator does, sandboxed and
+cached. It answers the code between the two languages and the commands that build it,
+which become the section `vyrn:built`. `std/foreign/c` is the one std has: its flags
+make clang hold a declaration to the library's header.
+
+`foreign::build` runs those commands. A native build links the objects, and
+`wasi_host_c` writes each import's call; `vyrn run` links them into a shared library
+and calls it through `dlopen`, one call at a time.
 
 ### Host waits
 
@@ -1396,9 +1410,10 @@ these bytes, and the other hosts answer `unreachable`: outside a page `std/fetch
 runs `std/web/http-client`, HTTP/1.1 in Vyrn over `hostSocket` and `hostTls`.
 `tests/all/fetch.rs` holds the two clients to one output.
 
-A std module `<stem>.page.vyrn` is the page twin of `<stem>`: a load for a page
-reads it wherever the program imports `std/<stem>` (`loader::PAGE_MODULES`,
-`LoadOptions::page`), and the two export the same functions. A load is for a page
+A std module `<stem>.page.vyrn` is the page twin of `<stem>`, and `<stem>.native.vyrn`
+its twin in a program that `vyrn build` writes for the machine: such a load reads the twin
+wherever the program imports `std/<stem>` (`loader::TWINS`, `LoadOptions::runs`), and the
+two export the same names. A load is for a page
 where its root is the entry of a `browser` artifact, where `vyrn build --target
 wasm` builds a root that is no artifact's entry, and in the playground.
 
@@ -1600,6 +1615,14 @@ allocates nothing, so a type that copies also crosses. The import names are
 a job's image, `parRun` runs it and says where the image of the result starts, and `parEnd`
 says where that ends. The hosts are
 `vyrn_cli::workers` and the `VYRN_PAR` part of `wasi_host.c`.
+
+`beside` sends the image of a closure that never answers. `hostBeside` starts a
+thread for it, outside the count of workers, and returns the program's end of a
+channel: end 2k is the program's and 2k + 1 the thread's. A value sent is an image
+that the host keeps as a finished job, so the receiver takes it as it takes a
+result. `hostReceive` gives the job's id, 0 if nothing is there or the other end
+is gone, and a number below -1 for a trap, whose text is then the image. The
+release of a `Channel` calls `hostHangUp`.
 
 A `parallel` loop is a `St::Loop` whose `lanes` names the turn, the counter, the
 count and the most threads. `vyrn_lower::lanes` states a `Raises::Lane` row

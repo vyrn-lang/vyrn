@@ -1,12 +1,15 @@
-/// Runs pure functions on several CPU threads, with the results a sequential run gives.
+/// Runs pure functions on several CPU threads, with the results a sequential run gives, and
+/// starts a thread that stays and exchanges values with the program.
 
 import { free, malloc } from "std/runtime"
+import { Addr, UAddr } from "std/runtime/address"
 import {
-    Addr, UAddr, copy as copyBytes, fill, heapBase, load32, load32At, loadAddr, loadAddrAt,
-    memorySize,
-    partAt, regionWord, store32, storeAddr, storeAddrAt,
+    addr, copy as copyBytes, fill, heapBase, load32, load32At, loadAddr, loadAddrAt, memorySize,
+    partAt,
+    regionWord, store32, storeAddr, storeAddrAt,
 } from "std/runtime/memory"
 import { assert, panic } from "std/assert"
+import { stringFromBytes } from "std/text"
 
 // A worker is another instance of the program's own module on another thread,
 // with a memory of its own. A job is a closure: `start` builds it in one span of
@@ -53,6 +56,27 @@ intrinsic fn hostTurns(block: Addr, n: Int64, jobs: Int64, room: Int32, own: Int
 /// Says that this thread traps. A thread of `hostTurns` waits here for any other that does:
 /// a trap is written through the runtime's own bytes. Returns 0.
 intrinsic fn hostHalt() -> Int32
+
+// A thread that stays holds one end of a channel, and the program the other.
+
+/// Runs the image from `at` to `end` on a thread of its own, and returns the program's end of
+/// the channel to it. 0 if the host starts no thread.
+intrinsic fn hostBeside(at: Addr, end: Addr) -> Int32
+
+/// The end of the channel this thread was started with.
+intrinsic fn hostLine() -> Int32
+
+/// Sends the image from `at` to `to` from `channel`. Returns 1, 0 if the other end is gone, or what
+/// `hostReceive` does for a trap.
+intrinsic fn hostSend(channel: Int32, at: Addr, to: Addr) -> Int32
+
+/// The oldest value sent to `channel`, as a job that is done: 0 if none has come, which `patient`
+/// waits out, and -1 if none will. If the thread at the other end trapped, it is once the
+/// job that holds its words, as `-1 - id`.
+intrinsic fn hostReceive(channel: Int32, patient: Int32) -> Int32
+
+/// Ends `channel` on this side. Returns 0.
+intrinsic fn hostHangUp(channel: Int32) -> Int32
 
 /// A new block with room for the value `like` may hold.
 intrinsic fn blockFor<T>(like: Option<T>) -> Addr effects alloc
@@ -392,6 +416,103 @@ export fn parallelBoth<A, B>(
         }
     }
     return Pair { first: first, second: b() }
+}
+
+/// One end of a channel to another thread. It sends values of `Out` and receives values of `In`, each
+/// a copy, in the order they were sent. Its release tells the other end that this one is gone.
+export type Channel<Out, In> = { end: Int32 }
+
+impl<Out, In> Owned for Channel<Out, In> {
+    fn release(consume self) {
+        hostHangUp(self.end)
+    }
+}
+
+impl<Out, In> Channel<Out, In> {
+    /// Sends a copy of `x`, and does not wait until it is received. Answers `false` if the other
+    /// end is gone.
+    fn send(self, x: Out) -> Bool {
+        let saved = setAside()
+        let like: Option<Out> = None
+        let root = blockFor(like)
+        blockPut(root, x.copy())
+        let sent = hostSend(self.end, root - 8, blockEnd())
+        putBack(saved, false)
+        return heard(sent) == 1
+    }
+
+    /// The next value the other end sent, or `None` if none has arrived.
+    fn next(self) -> Option<In> {
+        let id = heard(hostReceive(self.end, 0))
+        return if id > 0 { finish<In>(id) } else { None }
+    }
+
+    /// Waits for the next value the other end sent. `None` says that the other end is gone. No
+    /// other task of the program runs meanwhile.
+    fn wait(self) -> Option<In> {
+        let id = heard(hostReceive(self.end, 1))
+        return if id > 0 { finish<In>(id) } else { None }
+    }
+}
+
+/// `said` of `hostSend` or `hostReceive`, unless the other thread trapped.
+fn heard(said: Int32) -> Int32 {
+    if said < -1 {
+        let id = -1 - said
+        let size = Int64(hostJoin(id))
+        let none: UInt8 = 0
+        let words = Array.filled(size, none)
+        hostTake(id, addr(words) + 16)
+        // They are `error: ` and a line.
+        let text = stringFromBytes(part(words, min(7, size), size - 1)) ?? ""
+        panic("a thread of `beside` stopped: \{text}")
+    }
+    return said
+}
+
+/// Runs `body` on a thread of its own, at the other end of the channel this returns. `None` if the
+/// host starts no thread, as a web page or a run that is measured.
+///
+/// The thread has a memory of its own, so what `body` captures is copied. It ends when `body`
+/// returns, or with the program. If it traps, the next call on the program's end of the channel
+/// ends the program with the same words.
+///
+/// ```vyrn
+/// fn double(channel: Channel<Int64, Int64>) {
+///     while let Some(n) = channel.wait() {
+///         channel.send(n * 2)
+///     }
+/// }
+/// ```
+export fn beside<Out, In>(
+    body: consume fn(Channel<In, Out>) effects alloc + trap + unbounded + foreign,
+) -> Option<Channel<Out, In>> {
+    let saved = setAside()
+    let like: Option<fn() -> Addr> = None
+    let root = blockFor(like)
+    let end = stay(root, () -> besideRun(body))
+    putBack(saved, false)
+    return if end == 0 { None } else { Some(Channel { end: end }) }
+}
+
+/// Hands `job` to a thread of its own, as `send` hands one to a worker.
+fn stay(
+    root: Addr,
+    job: consume fn() -> Addr effects alloc + trap + unbounded + foreign,
+) -> Int32 {
+    blockPut(root, job)
+    // As in `send`.
+    store32(root - 8, 1)
+    return hostBeside(root - 8, blockEnd())
+}
+
+/// The whole life of a thread of `beside`.
+fn besideRun<Out, In>(
+    body: fn(Channel<In, Out>) effects alloc + trap + unbounded + foreign,
+) -> Addr {
+    let channel: Channel<In, Out> = Channel { end: hostLine() }
+    body(channel)
+    return 0
 }
 
 // How many pieces run here and how many land from a worker changes with each

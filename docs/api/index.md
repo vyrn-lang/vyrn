@@ -36,6 +36,8 @@
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
 - [std/files](std/files.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/files/safe-writes](std/files/safe-writes.md)
+- [std/foreign](std/foreign.md) — How a program calls the libraries of another language.
+- [std/foreign/c](std/foreign/c.md) — Calls the C libraries of a program.
 - [std/generator/checked-code](std/generator/checked-code.md) — A checked function as data, for a library that turns it into code of another machine.
 - [std/generator/code](std/generator/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/generator/contract](std/generator/contract.md) — Check a module against a module contract.
@@ -98,7 +100,7 @@
 - [std/narrow-numbers](std/narrow-numbers.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
 - [std/numbers](std/numbers.md) — Text to number, correctly rounded, and a float to the shortest text that
 - [std/option](std/option.md) — Absence as a value: `Option<T>` is `Some(T)` or `None`, and no type has
-- [std/parallel](std/parallel.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
+- [std/parallel](std/parallel.md) — Runs pure functions on several CPU threads, with the results a sequential run gives, and
 - [std/parse](std/parse.md) — `Parse`, the protocol of a type a text can write: a command line option,
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
 - [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and
