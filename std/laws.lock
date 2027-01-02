@@ -11,6 +11,7 @@ allocators	release
 arrays/fixed	concat
 arrays/fixed	bounded
 arrays/fixed	heaped
+arrays/fixed	filled
 arrays/fixed	append
 arrays	Array.reserve	-> value.length == self.length	-> all(k in 0..self.length, value[k] == self[k])
 arrays	Array.clear	-> value.length == 0
@@ -28,6 +29,8 @@ arrays	ArrayN.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(
 assert	panic
 assert	assert
 assert	assertEq
+bytes/bits	first	n: value >= 0	n: value <= 57
+bytes/bits	rest	n: value >= 0	n: value <= 57
 bytes	numberAt
 bytes	readUInt	at: value >= 0	at: value + N / 8 <= b.length
 bytes	readUIntBig	at: value >= 0	at: value + N / 8 <= b.length
@@ -77,7 +80,13 @@ components	currentPage
 components	tabSelected
 compression/deflate	lengthsOf
 compression/deflate	deflate
+compression/deflate	lengthCounts
+compression/deflate	freeValues
+compression/deflate	addTable
+compression/deflate	entryOf
 compression/deflate	inflate
+compression/deflate	unzlib
+compression/deflate	adler32
 compression/deflate	crc32
 compression/deflate	gzip
 compression/deflate	gunzip
@@ -98,12 +107,15 @@ database/connection	encryptedBy
 database/connection	parseAddress
 database/connection	newPool	most: value >= 1
 database/connection	seatIn
+database/connection	stopSeatIn
 database/connection	lineOf
 database/connection	enterApart
+database/connection	placeOf
 database/connection	keep
 database/connection	closePool
 database/pool	seatOf
 database/pool	faultOf
+database/pool	held
 database/pool	queried
 database/pool	changed
 database/sql	sql
@@ -148,6 +160,7 @@ files/safe-writes	writeAtomic
 files	textAt
 files	bytesAt
 files	writeBytes
+files	copyAt
 files	renameAt
 files	fsyncAt
 files	removeFileAt
@@ -224,6 +237,11 @@ generator/syntax-report	syntaxSentence
 generator/syntax	syntax
 generator/syntax	syntaxReport
 generator/vyrn-hints	vyrnHints
+geometry	ray
+geometry	plane
+geometry	distance
+geometry	touches
+geometry	begins
 gpu/device-table	textEnd
 gpu/device-table	textOf
 gpu/device-table	saysCheck
@@ -245,12 +263,12 @@ gpu/kernels	finished
 gpu/kernels	stayed
 gpu/kernels	started
 gpu/kernels	deviceArray
+gpu/kernels	elementsOf
 gpu/kernels	claim
 gpu/kernels	reduceSize
 gpu/kernels	reduceRuns
 gpu/kernels	reduceEnd
 gpu/kernels	reduceThere
-gpu/kernels	fullRun
 gpu/matrix-tiles	mmaInt8
 gpu/matrix-tiles	mmaUInt8
 gpu/spirv	matrixProduct
@@ -268,16 +286,41 @@ gpu	arraySend
 gpu	askDevice
 gpu	sharedDevice
 graph	findPath
+graphics/gltf-file	item
+graphics/gltf-file	gltfJson
+graphics/gltf-file	opened
+graphics/gltf-file	numberAt
+graphics/gltf-file	wholeAt
+graphics/gltf	gltfNames
+graphics/gltf	readGlb
+graphics/gltf	readGltf
+graphics/gltf	openModel
+graphics/image-files	readImage	most: value >= 0
+graphics/image-files	readImages	most: value >= 0
+graphics/jpeg	readJpeg	most: value >= 0
+graphics/model-drawing	shown
+graphics/model-names	modelNames
+graphics/model	look
+graphics/model	solidModel
+graphics/model	corner
+graphics/model	among
+graphics/model	model
+graphics/model	limb
 graphics/png	readPng	most: value >= 0
 graphics/png	png	across: value > 0
+graphics/pose	pose
+graphics/pose	turnOf
 graphics/scene	runLanes
 graphics/scene	ink
 graphics/scene	nothing
 graphics/scene	solid
 graphics/scene	flat
-graphics/vector	vec2
-graphics/vector	vec3
-graphics/vector	vec4
+graphics/webp/chances	tokenChances
+graphics/webp/chances	tokenChanges
+graphics/webp/chances	blockChances
+graphics/webp/lossless	readLossless
+graphics/webp/lossy	readLossy
+graphics/webp	readWebp	most: value >= 0
 graphics/window	native
 graphics/window	keepWindow
 graphics/window	pixelsOf
@@ -549,12 +592,14 @@ math	ceil
 math	round
 math	exp
 math	log
+math	log2
+math	log10
 math	pow
 math	sin
 math	cos
 math	tan
-math	atan2
 math	atan
+math	atan2
 math	asin
 math	acos
 math	expm1
@@ -562,8 +607,6 @@ math	log1p
 math	sinh
 math	cosh
 math	tanh
-math	log2
-math	log10
 math	cbrt
 math	hypot
 metrics	metricsText
@@ -608,6 +651,11 @@ parallel	hostJoin
 parallel	hostTake
 parallel	hostTurns
 parallel	hostHalt
+parallel	hostBeside
+parallel	hostLine
+parallel	hostSend
+parallel	hostReceive
+parallel	hostHangUp
 parallel	blockFor
 parallel	blockPut
 parallel	runTurns
@@ -630,6 +678,8 @@ parallel	parallelMap
 parallel	parallelFilter
 parallel	parallelReduce
 parallel	parallelBoth
+parallel	channelOf
+parallel	beside
 password	hashCost
 password	hashPassword
 password	hashPasswordAt
@@ -766,6 +816,7 @@ runtime	exitV
 runtime	exited
 runtime	envV
 runtime	nowMillis
+runtime	nowTicks
 runtime	monoNanos
 runtime	randomBytesV
 runtime	randomSeedV
@@ -773,6 +824,7 @@ runtime	argsV
 runtime	readLineV
 runtime	openAt
 runtime	writeFileBytesV
+runtime	copyFileV
 runtime	writeStdoutV
 runtime	readFileV
 runtime	readFileGenV
@@ -814,6 +866,28 @@ sorting	insertSorted	xs: sorted<O>(value)	-> sorted<O>(value)
 sorting	mergeSorted	a: sorted<O>(value)	b: sorted<O>(value)	-> sorted<O>(value)
 sorting	dedupSorted	xs: sorted<O>(value)	-> strict<O>(value)
 sorting	lowerBound	xs: sorted<O>(value)	-> value >= 0	-> value <= xs.length
+sound/samples	blockFrames
+sound/samples	isRate
+sound/samples	badRate
+sound/samples	silence
+sound/samples	wipe
+sound/samples	finite
+sound/samples	closer
+sound/samples	addTo
+sound/samples	weights
+sound/samples	sampleAt
+sound/samples	loudest
+sound/sound-files	readSound
+sound/sound-files	openMusic
+sound/speakers	vyrnSoundMix
+sound	tooLong
+sound	wholeOf
+sound	rewritten
+sound	asked
+sound	numbered
+sound	forget
+sound	unfinished
+sound	mixerRate
 stream	fromArray
 stream	fromStep
 stream	boxStream
@@ -831,6 +905,8 @@ stream	Stream.close
 strings	stringOf
 strings	validUtf8
 task/permits	permits	n: value >= 1
+task/permits	permitsNewestFirst	n: value >= 1
+task/permits	takeWithin
 task	hostSleep
 task	hostCancel
 task	hostDone
@@ -854,6 +930,7 @@ task	timeout
 task	joinAll
 task	holdOn
 task	letGo
+task	onTrap
 test/benchmark	minOf
 test/benchmark	mean
 test/benchmark	median
@@ -894,6 +971,9 @@ text/diff	withoutHunk
 text/diff	wordMarks
 text/diff	patchText
 text/diff	patchFiles
+text/escapes	controlAt
+text/escapes	oneLine
+text/escapes	escaped
 text	decodeUtf8
 text	utf8Width	i: value >= 0	i: value < b.length
 text	stringFault
@@ -905,6 +985,7 @@ theme	theme
 time/zone	zone
 time/zone	zoneNames
 time	hostNowMillis
+time	hostNowTicks
 time	hostMonotonicNanos
 time	now
 time	monotonic
