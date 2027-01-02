@@ -924,6 +924,11 @@ rules! {
         both copies would release it"
         fix "copy the parts you need; a type's own module may declare what a copy means \
         with `impl Copy`";
+    CopyLent { callee, owned }
+        "`{callee}` copies the function it is given, and this one captures a value of `{owned}`, \
+        which has a release and no `impl Copy`, so both copies would release it"
+        fix "capture the parts you need; a type's own module may declare what a copy means \
+        with `impl Copy`";
     MapOpReceiver { op, other } "`{op}` needs a Map as its receiver, found {other}";
     MapOpArity { op } "`{op}` takes 1 argument (a key)";
     MapRemoveReceiver {} "`remove` needs a plain map variable as its receiver";

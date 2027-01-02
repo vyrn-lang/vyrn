@@ -1048,6 +1048,7 @@ fn redeem(t: consume Ticket) -> Int64 {
 A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }` with `return`. A parameter's type is written, `(x: Int64) -> x + 1`, or comes from the `fn` type expected where the lambda stands. With every parameter typed the lambda needs no expected type: `let inc = (x: Int64) -> x + 1`.
 
 - A lambda that reads an outer local captures a copy of it, taken where the lambda is evaluated. A later assignment to the local does not change the capture.
+- A copy of a function value copies what it captures. So no function value may capture a value whose type has an `impl Owned` and no `impl Copy`. A lambda passed to a `fn` parameter lends its captures, and may capture such a value if the function called only calls its parameter. If that function copies it, by `f.copy()` or in a closure of its own, the call is refused.
 - Where the body reads nothing of a record but fields that own no heap (`book.id`, `book.name.byteLength`), it captures those fields and not the record. So a closure that outlives the call may read `book.id` of a parameter or a loop variable, which only lend the record ([capture_field.vyrn](../examples/capture_field.vyrn)). A `String` field owns heap: copy it into a binding first.
 - The body gives the return type where none is expected, as in the binding above or for the `U` of `xs.map(f)`. The `return`s of a block join as the arms of a `match` do.
 - A written type is the expected one, or the lambda is refused: it converts nothing.

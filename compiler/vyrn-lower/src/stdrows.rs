@@ -1269,6 +1269,20 @@ impl<'a> Enc<'a> {
                     [*call, kind, at].into_iter().for_each(|n| e.u(n));
                 });
             });
+            e.list(f.kept.iter(), |e, k| {
+                e.u(k.function);
+                e.u(usize::from(k.own));
+                e.list(k.into.iter(), |e, h| {
+                    e.u(h.call);
+                    e.u(h.function);
+                    e.u(usize::from(h.wrapped));
+                });
+            });
+            e.list(f.lent.iter(), |e, l| {
+                e.u(l.call);
+                e.u(l.function);
+                e.ty(&l.ty);
+            });
             e.list(state.iter(), |e, c| {
                 e.s(&c.callee);
                 e.list(c.stores.iter(), |e, g| e.s(g));
@@ -1556,6 +1570,26 @@ impl<'t> Dec<'t> {
                             },
                         ))
                     })?,
+                })
+            })?,
+            kept: self.list(|d| {
+                Some(effects::Kept {
+                    function: d.u()?,
+                    own: d.u()? != 0,
+                    into: d.list(|d| {
+                        Some(effects::Handed {
+                            call: d.u()?,
+                            function: d.u()?,
+                            wrapped: d.u()? != 0,
+                        })
+                    })?,
+                })
+            })?,
+            lent: self.list(|d| {
+                Some(effects::Lent {
+                    call: d.u()?,
+                    function: d.u()?,
+                    ty: d.ty()?,
                 })
             })?,
         };

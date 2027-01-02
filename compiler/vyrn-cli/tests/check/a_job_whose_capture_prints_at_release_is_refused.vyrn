@@ -11,6 +11,12 @@ impl Owned for Pool {
     }
 }
 
+impl Copy for Pool {
+    fn copy(self) -> Pool {
+        return Pool { slots: self.slots.copy() }
+    }
+}
+
 fn main() -> Int64 {
     let p = Pool { slots: [1, 2] }
     let xs: Array<Int64> = [1, 2]
