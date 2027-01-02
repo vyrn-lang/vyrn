@@ -135,6 +135,7 @@ encoding	base64UrlEncode
 encoding	base64UrlDecode
 encoding	urlEncode
 encoding	urlDecode
+encoding	urlPath
 env	env
 env	args
 fetch	fetch
@@ -147,7 +148,6 @@ files/safe-writes	writeAtomic
 files	textAt
 files	bytesAt
 files	writeBytes
-files	appendBytes
 files	renameAt
 files	fsyncAt
 files	removeFileAt
@@ -158,6 +158,7 @@ files	namesAt
 files	readFile
 files	readFileBytes
 files	writeFile
+files	createPrivate
 files	appendFile
 files	copyFile
 files	renameFile
@@ -407,6 +408,7 @@ json/decoder	pushLength
 json/decoder	pushMissing
 json/decoder	indexPath
 json/decoder	pathAt
+json/decoder	full
 json/decoder	openDoc
 json/decoder	closeDoc
 json/decoder	kindAt
@@ -426,6 +428,7 @@ json/decoder	member
 json/decoder	mapMember
 json/decoder	skipMember
 json/decoder	tagAt
+json/decoder	pushTag
 json/decoder	takeIssues
 json/decoder	putIssues
 json/decoder	dString
@@ -457,7 +460,9 @@ json/reader	readJsonColon
 json/reader	nextJsonMember
 json/reader	nextJsonItem
 json/reader	jsonKeySet
+json/reader	addJsonKey
 json/reader	admitJsonKey
+json/reader	duplicateJsonKey
 json/reader	refuseJsonDuplicate
 json/reader	skipJsonValue
 json/reader	parseJson
@@ -768,7 +773,6 @@ runtime	argsV
 runtime	readLineV
 runtime	openAt
 runtime	writeFileBytesV
-runtime	appendFileBytesV
 runtime	writeStdoutV
 runtime	readFileV
 runtime	readFileGenV
@@ -1073,7 +1077,8 @@ web/http-messages	messageFrames
 web/http-messages	part
 web/http-messages	messageLimit
 web/http-messages	inbound
-web/http-messages	foreign
+web/http-messages	misnamed
+web/http-messages	fromElsewhere
 web/live-routes	sse
 web/live-routes	ws
 web/openapi	openapi
@@ -1107,6 +1112,7 @@ web/pages	uiErrorPayload
 web/pages	uiDataResponse
 web/pages	uiDataMiss
 web/pages	uiErrorResponseOf
+web/pages	uiSegments
 web/pages	uiParam
 web/pages	pagesStatic
 web/pages	pages
@@ -1133,6 +1139,7 @@ web/rpc	rpcServer
 web/rpc	rpcClient
 web/rpc	rpcInProcess
 web/rpc	rpc
+web/rpc	rpcMounted
 web/rpc	client
 web/rpc	clientInProcess
 web/server	usualLimits
