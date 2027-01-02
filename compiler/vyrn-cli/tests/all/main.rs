@@ -25,6 +25,7 @@ mod cli_census;
 mod clib;
 mod codecs;
 mod codequotes;
+mod collections;
 mod columns;
 mod content;
 mod contracts;

@@ -148,17 +148,17 @@ test "a heap agrees with a sort" {
     }
 }
 
-type Job = { rank: Float64, name: String }
+type HeapJob = { rank: Float64, name: String }
 
-impl Ord for Job {
-    fn less(self, other: Job) -> Bool {
+impl Ord for HeapJob {
+    fn less(self, other: HeapJob) -> Bool {
         return self.rank < other.rank
     }
 }
 
 test "a type orders its own values" {
-    let mut h = Heap.of([Job { rank: 2.5, name: "b" }, Job { rank: 0.5, name: "a" }])
-    h.push(Job { rank: 9.0, name: "c" })
+    let mut h = Heap.of([HeapJob { rank: 2.5, name: "b" }, HeapJob { rank: 0.5, name: "a" }])
+    h.push(HeapJob { rank: 9.0, name: "c" })
     let mut names = ""
     while let Some(j) = h.pop() {
         names = names + j.name
