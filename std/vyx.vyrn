@@ -979,6 +979,15 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
             errs.push(vyxRow(src.path, line, vx.VforNoKey))
         }
         let h = vyxParseForHead(vfor.value, src.path, vfor.line)
+        let taken = if h.var == "" { "" } else { vyxNameTaken(h.var) }
+        if taken != "" {
+            errs.push(vyxErrAt(
+                src.path,
+                vfor.line,
+                vfor.col,
+                "a `v-for` names its item `\{h.var}`, and \{taken} \u{2014} rename it",
+            ))
+        }
         errs = vyxCat(errs, h.errs)
         let elem: VyxFlow = VNElem(
             tag.copy(),
@@ -2062,6 +2071,19 @@ gen fn vyxCompileComponent(compName: String, source: String, dir: String) -> Vyx
 gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: String) -> VyxComp {
     let ba = bytes(source)
     let fnName = compName.toAsciiLowerFirst()
+    let taken = vyxNameTaken(fnName)
+    if vyxIsIdentifier(fnName) && taken != "" {
+        return vyxCompErr(
+            compName,
+            fnName,
+            srcPath,
+            [vyxErr(
+                srcPath,
+                0,
+                "the view of `\{compName}.vyx` is a function `\{fnName}`, and \{taken} \u{2014} rename the file",
+            )],
+        )
+    }
     if vyxIsIdentifier(fnName) == false {
         // `My-Widget.vyx` or `404.vyx` would emit an invalid fn name, a lexer
         // error far from the cause.
@@ -2157,6 +2179,23 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
     let mut slots: Array<String> = []
     let mut again: Array<String> = []
     vyxSlotsIn(roots, false, slots, again)
+    for p in script.props {
+        let mut taken = vyxNameTaken(p.name.text)
+        for slot in slots {
+            if p.name.text == vyxSlotParam(slot) {
+                taken = "the view calls what fills its slot that"
+            }
+        }
+        if taken != "" {
+            let why = "a `\{kw}` entry is named `\{p.name.text}`, and \{taken} \u{2014} rename it"
+            return vyxCompErr(
+                compName,
+                fnName,
+                srcPath,
+                [vyxErrAt(srcPath, p.name.line, p.name.col, why)],
+            )
+        }
+    }
     let mut root: VyxFlow = VNText("")
     for r in consume roots {
         root = r
@@ -3236,12 +3275,12 @@ gen fn vyxEmitElem(
         pre.push(vyrn"\{name(acc)}.push(\{call})")
         return join(pre, vyrn"\n")
     }
-    let kacc = name("k" + path)
-    let body = vyxEmitChildren(kids, "k" + path, path, reg, src, errs, imports)
+    let kacc = name("vyxK" + path)
+    let body = vyxEmitChildren(kids, "vyxK" + path, path, reg, src, errs, imports)
     // Expression-bearing attributes are hoisted onto their own `let`
     // bindings (`pre`), so a type error shows at the `.vyx` column.
     let mut pre: Array<Code> = []
-    let el = vyxEmitTag(tag, attrs, reg, src, "k" + path, pre, errs)
+    let el = vyxEmitTag(tag, attrs, reg, src, "vyxK" + path, pre, errs)
     let hoisted = join(pre, vyrn"\n")
     return vyrn"""
         let mut \{kacc}: Array<Html> = []
@@ -3329,7 +3368,7 @@ gen fn vyxEmitCall(
         if let VNFill(slot, node) = n {
             filled = true
             if let VNElem(_, _, _, inner, at0) = node[0] {
-                let held = "k" + path + "_" + slot
+                let held = "vyxK" + path + "_" + slot
                 stmts.push(vyrn"let mut \{name(held)}: Array<Html> = []")
                 stmts.push(vyxEmitPush(
                     node[0],
@@ -3492,7 +3531,7 @@ gen fn vyxCallOf(
                 attrs[ev],
                 src,
                 p.ty.text.startsWith("fn()") == false,
-                "k" + path + "_" + pn,
+                "vyxK" + path + "_" + pn,
                 pre,
                 errs,
             ))
@@ -3550,7 +3589,11 @@ gen fn vyxCallOf(
         }
     }
     let wraps = passed.length > 0 || src.scope != ""
-    let outer = if wraps { vyxEmitAttrs(passed, reg, src, "k" + path, pre, errs) } else { vyrn"" }
+    let outer = if wraps {
+        vyxEmitAttrs(passed, reg, src, "vyxK" + path, pre, errs)
+    } else {
+        vyrn""
+    }
     if vyxChildText(kids).byteLength > 0 && comp.slots.includes("") == false {
         errs.push(vyxErr(
             src.path,
@@ -3569,7 +3612,7 @@ gen fn vyxCallOf(
         }
     }
     for slot in comp.slots {
-        let filled = "k" + path + "_" + vyxSlotParam(slot)
+        let filled = "vyxK" + path + "_" + vyxSlotParam(slot)
         let mut stmts: Array<Code> = [vyrn"let mut \{name(filled)}: Array<Html> = []"]
         let mut j = 0
         for n in kids {
@@ -3794,7 +3837,7 @@ gen fn vyxEmitIf(
     let mut arms: Array<Code> = []
     let mut bi = 0
     while bi < conds.length {
-        let bacc = "k" + path + "_b" + bi.toString()
+        let bacc = "vyxK" + path + "_b" + bi.toString()
         let inner = vyxEmitChildren(
             bodies[bi].nodes,
             bacc,
@@ -3809,7 +3852,7 @@ gen fn vyxEmitIf(
         bi = bi + 1
     }
     if has {
-        let eacc = "k" + path + "_be"
+        let eacc = "vyxK" + path + "_be"
         let inner = vyxEmitChildren(els.nodes, eacc, path + "_be", reg, src, errs, imports)
         return ifChainOr(arms, vyxBranch(eacc, inner, acc))
     }
@@ -3844,9 +3887,17 @@ gen fn vyxEmitFor(
     errs: modify Array<VyxErr>,
     imports: modify Array<Code>,
 ) -> Code {
-    let facc = name("k" + path + "_f")
+    if v == "state" && src.state != "" {
+        errs.push(vyxErrAt(
+            src.path,
+            line,
+            col,
+            "a `v-for` names its item `state`, which is what the code of a component with a `state` block calls that block",
+        ))
+    }
+    let facc = name("vyxK" + path + "_f")
     let within = vyxReading(src, [v.copy()])
-    let inner = vyxEmitChildren(body, "k" + path + "_f", path + "_f", reg, within, errs, imports)
+    let inner = vyxEmitChildren(body, "vyxK" + path + "_f", path + "_f", reg, within, errs, imports)
     let each = codeAt(src.path, line, col, v)
     let iter = at(vyxCopyScript(src, it), src.path, it.line, it.col)
     let push = at(
@@ -4125,6 +4176,15 @@ export to "./vyx.editor" fn vyxIsIdentifier(s: String) -> Bool {
         }
     }
     return true
+}
+
+/// Why nothing in a template can be named `n`, an identifier: a word of the language, or
+/// a name as the code around it has them. `""` when `n` is free.
+gen fn vyxNameTaken(n: String) -> String {
+    if lex(n)[0].kind != "ident" {
+        return "`\{n}` is a word of the language"
+    }
+    return if n.startsWith("vyx") { "a name that starts with `vyx` is the compiler's" } else { "" }
 }
 
 // Imports: every import line is copied from its `.vyx`, so its `import` keyword
@@ -4453,12 +4513,12 @@ gen fn vyxEmitRootElem(
         pre.push(vyrn"return \{call}")
         return join(pre, vyrn"\n")
     }
-    let body = vyxEmitChildren(kids, "kr", "r", reg, src, errs, imports)
+    let body = vyxEmitChildren(kids, "vyxKr", "r", reg, src, errs, imports)
     let mut pre: Array<Code> = []
-    let el = vyxEmitTag(tag, attrs, reg, src, "kr", pre, errs)
+    let el = vyxEmitTag(tag, attrs, reg, src, "vyxKr", pre, errs)
     let hoisted = join(pre, vyrn"\n")
     return vyrn"""
-        let mut kr: Array<Html> = []
+        let mut vyxKr: Array<Html> = []
         \{body}
         \{hoisted}
         return \{el}
@@ -4504,11 +4564,11 @@ gen fn vyxEmitRootWrap(
     errs: modify Array<VyxErr>,
     imports: modify Array<Code>,
 ) -> Code {
-    let pushed = vyxEmitPush(root, "kr", "r", reg, src, errs, imports)
+    let pushed = vyxEmitPush(root, "vyxKr", "r", reg, src, errs, imports)
     return vyrn"""
-        let mut kr: Array<Html> = []
+        let mut vyxKr: Array<Html> = []
         \{pushed}
-        return vyxHtml.el("div", [], kr)
+        return vyxHtml.el("div", [], vyxKr)
         """
 }
 

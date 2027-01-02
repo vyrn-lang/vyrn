@@ -96,12 +96,12 @@ fn emit_gen_shows_the_synthesized_component_module() {
         "keyed push:\n{src}"
     );
     assert!(
-        src.contains("kr_0_f.push(row(\n            it,\n        ))"),
+        src.contains("vyxKr_0_f.push(row(\n            it,\n        ))"),
         "internal component call:\n{src}"
     );
 
     assert!(
-        src.contains("let kr_2_a1: Attr = On(\"click\", vyxEvent.onMouse(event -> {\n        let item = kr_2_a1_item\n        removeRow(item.id)\n    }))"),
+        src.contains("let vyxKr_2_a1: Attr = On(\"click\", vyxEvent.onMouse(event -> {\n        let item = vyxKr_2_a1_item\n        removeRow(item.id)\n    }))"),
         "event lowering:\n{src}"
     );
     assert!(
@@ -2904,4 +2904,63 @@ fn a_backslash_in_the_text_of_an_attribute_is_a_backslash() {
         assert_eq!(ok, says.starts_with('<'), "{markup}:\n{out}");
         assert!(out.contains(says), "{markup}:\n{out}");
     }
+}
+
+/// The module keeps a component beside names of its own. An author's name that could meet
+/// one is refused where it stands, and any other works.
+#[test]
+fn the_names_of_a_component_meet_none_of_the_module() {
+    let list = |v: &str| {
+        format!(
+            "<p @click=\"state.n = 1\"><b v-for=\"{v} in [7]\" :key=\"{v}\">{{{{ {v} }}}}</b></p>"
+        )
+    };
+    for (script, markup, says) in [
+        ("state { n: Int64 = 0 }", list("kr"), "<b data-key=\"7\">7</b>"),
+        ("state { n: Int64 = 0 }", list("k"), "<b data-key=\"7\">7</b>"),
+        (
+            "state { n: Int64 = 0 }",
+            list("state"),
+            "Widget.vyx:5:35: a `v-for` names its item `state`",
+        ),
+        (
+            "",
+            list("fn"),
+            "Widget.vyx:5:35: a `v-for` names its item `fn`, and `fn` is a word of the language",
+        ),
+        (
+            "",
+            list("vyxHtml"),
+            "Widget.vyx:5:35: a `v-for` names its item `vyxHtml`, and a name that starts with `vyx`",
+        ),
+        (
+            "props { children: String = \"\" }",
+            "<p><slot/></p>".into(),
+            "Widget.vyx:2:9: a `props` entry is named `children`, and the view calls what fills its slot",
+        ),
+        (
+            "props { match: String = \"\" }",
+            "<p></p>".into(),
+            "Widget.vyx:2:9: a `props` entry is named `match`, and `match` is a word of the language",
+        ),
+    ] {
+        let source = format!("<script>\n{script}\n</script>\n<template>\n{markup}\n</template>\n");
+        let (ok, out) = html_of("names", &source);
+        assert_eq!(ok, says.starts_with('<'), "{script} {markup}:\n{out}");
+        assert!(out.contains(says), "{script} {markup}:\n{out}");
+    }
+    let dir = scratch("names");
+    write(
+        &dir.join("comp/Widget.vyx"),
+        "<template><p></p></template>\n",
+    );
+    write(
+        &dir.join("comp/Match.vyx"),
+        "<template><p></p></template>\n",
+    );
+    write(&dir.join("app.vyrn"), APP);
+    let (_, out) = run_app(&dir);
+    let says =
+        "the view of `Match.vyx` is a function `match`, and `match` is a word of the language";
+    assert!(out.contains(says), "{out}");
 }
