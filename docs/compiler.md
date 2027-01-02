@@ -1087,7 +1087,7 @@ functions are resolved (`core::Target`), so a function that takes one is written
 once per target. A record is each scalar and array it holds, in memory order
 (`verdict::leaves`), so a function answers one value per number of its result, and an array of
 records has a `Layout` that says where each number stands (`layout::in_layout_order`). Each check no pass proved is an `If` around a `Fail`. A
-`parallel` loop inside another is a function of its own that a `Turns` row calls once per number,
+`parallel` loop inside another is a function of its own that a `ParallelCall` row calls once per number,
 and a fixed array its turns change is one of the outer function's `shared` arrays. The
 compiler's core stays private: a change to it moves `fncode.rs`, not a library.
 

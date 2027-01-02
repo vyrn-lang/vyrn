@@ -1,9 +1,107 @@
-/// `scan`, `filter` and `sort` as loops of a device, whose arrays stay there.
+/// Running folds, filters and sorts of arrays on a device, which stay there. Each is a `parallel`
+/// loop, so a program can write the next one the same way.
 
-export module to "std/gpu"
+import { Device, Gpu } from "std/gpu"
+import { Cpu, DeviceArray, DeviceGroup, Kernels, Shares, elementsOf } from "std/gpu/kernels"
+import { before, Elem, Order, sort } from "std/sorting"
 
-import { DeviceArray, Kernels } from "std/gpu/kernels"
-import { before, Elem, Order } from "std/sorting"
+/// A device that gives the elements of an array in another order, or some of them, or their
+/// running folds. Each gives the same answer.
+export protocol Rearranges: Kernels {
+    /// The running folds of `xs` by `f`: element `i` of the answer is `xs[0]` to `xs[i]`
+    /// folded. Where `f` rounds, each device still gives one answer: a run of 64 elements
+    /// folds from its first, and the answers of the runs before it are scanned the same way.
+    fn scan<T>(self, xs: DeviceArray<T>, f: fn(T, T) -> T effects trap) -> DeviceArray<T>
+
+    /// The elements of `xs` that `f` holds for, in order.
+    fn filter<T>(self, xs: DeviceArray<T>, f: fn(T) -> Bool effects trap) -> DeviceArray<T>
+
+    /// The elements of `xs` in the order `O` of `std/sorting`, such as `Asc<Person, age>`.
+    /// Two that tie stay in the order they had.
+    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>>
+}
+
+impl<F> Rearranges for Gpu<F> {
+    fn scan<T>(self, xs: DeviceArray<T>, f: fn(T, T) -> T) -> DeviceArray<T> {
+        return await scanThere(self, xs, f)
+    }
+
+    fn filter<T>(self, xs: DeviceArray<T>, f: fn(T) -> Bool) -> DeviceArray<T> {
+        return await filterThere(self, xs, f)
+    }
+
+    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>> {
+        return await sortThere<O>(self, xs)
+    }
+}
+
+// The first device does it: each step reads all that the last one made.
+impl<D: Shares> Rearranges for DeviceGroup<D> {
+    fn scan<T>(self, xs: DeviceArray<T>, f: fn(T, T) -> T) -> DeviceArray<T> {
+        return await scanThere(self[0], xs, f)
+    }
+
+    fn filter<T>(self, xs: DeviceArray<T>, f: fn(T) -> Bool) -> DeviceArray<T> {
+        return await filterThere(self[0], xs, f)
+    }
+
+    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>> {
+        return await sortThere<O>(self[0], xs)
+    }
+}
+
+impl<F> Rearranges for Device<F> {}
+
+// One thread does these: a step for each element costs less than handing it to another.
+impl Rearranges for Cpu {
+    fn scan<T>(
+        self,
+        xs: DeviceArray<T>,
+        f: fn(T, T) -> T effects alloc + trap + unbounded
+    ) -> DeviceArray<T> {
+        return self.send(scanned(elementsOf(xs), f))
+    }
+
+    fn filter<T>(
+        self,
+        xs: DeviceArray<T>,
+        f: fn(T) -> Bool effects alloc + trap + unbounded
+    ) -> DeviceArray<T> {
+        let mut out: Array<T> = []
+        for x in elementsOf(xs) {
+            if f(x) {
+                out.push(x)
+            }
+        }
+        return self.send(out)
+    }
+
+    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>> {
+        return self.send(sort<O>(elementsOf(xs)))
+    }
+}
+
+/// The running folds of `xs` by `f`, by runs of 64 elements as `scan` of `std/gpu/rearrange`.
+fn scanned<T>(xs: Array<T>, f: fn(T, T) -> T effects alloc + trap + unbounded) -> Array<T> {
+    // Each run folded from its first element on, and then the last of each.
+    let mut out: Array<T> = []
+    out.reserve(xs.length)
+    let mut ends: Array<T> = []
+    for i in 0..xs.length {
+        out.push(if i % 64 == 0 { xs[i].copy() } else { f(out[i - 1], xs[i]) })
+        if i % 64 == 63 || i == xs.length - 1 {
+            ends.push(out[i].copy())
+        }
+    }
+    if ends.length < 2 {
+        return out
+    }
+    let prior = scanned(ends, f)
+    for i in 64..out.length {
+        out[i] = f(prior[i / 64 - 1], out[i])
+    }
+    return out
+}
 
 // Each loop has a turn per run of elements, and a turn writes the run of `out` that is its own.
 
@@ -18,9 +116,9 @@ fn folded<T>(xs: DeviceArray<T>, k: Int64, f: fn(T, T) -> T effects trap) -> T {
     return run
 }
 
-/// The member `scan` of `Kernels`: folds each run of 64 elements, scans those answers the same
-/// way, and joins the answer before a run to each fold in it.
-export to "std/gpu" fn scanThere<T, D: Kernels>(
+/// The member `scan` of a device that is not the CPU: folds each run of 64 elements, scans those
+/// answers the same way, and joins the answer before a run to each fold in it.
+fn scanThere<T, D: Kernels>(
     dev: D,
     xs: DeviceArray<T>,
     f: fn(T, T) -> T effects trap,
@@ -82,9 +180,9 @@ fn firstAbove(ends: DeviceArray<Int64>, i: Int64) -> Int64 {
     return low
 }
 
-/// The member `filter` of `Kernels`: counts what each run of 256 elements keeps, and then each
+/// The member `filter` of such a device: counts what each run of 256 elements keeps, and then each
 /// turn finds the run its 64 elements begin in.
-export to "std/gpu" fn filterThere<T, D: Kernels>(
+fn filterThere<T, D: Kernels>(
     dev: D,
     xs: DeviceArray<T>,
     f: fn(T) -> Bool effects trap,
@@ -174,8 +272,8 @@ fn joinRuns<O: Order, D: Kernels>(
     }
 }
 
-/// The member `sort` of `Kernels`: sorts runs of 32 elements, and then joins two and two.
-export to "std/gpu" fn sortThere<O: Order, D: Kernels>(
+/// The member `sort` of such a device: sorts runs of 32 elements, and then joins two and two.
+fn sortThere<O: Order, D: Kernels>(
     dev: D,
     xs: DeviceArray<Elem<O>>,
 ) -> DeviceArray<Elem<O>> {

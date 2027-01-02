@@ -1,10 +1,9 @@
 /// A device that runs one function over many indexes, and the CPU's threads as one.
 
 import { panic } from "std/assert"
-import { askElement, askHost, stepped } from "std/gpu/device-table"
+import { askElement, askHost, stepped, textOf } from "std/gpu/device-table"
 import { parallelMap, parallelRuns, workers } from "std/parallel"
 import { runOf, unrun } from "std/parallel/turns"
-import { Elem, Order, sort } from "std/sorting"
 
 /// A device that computes arrays by one function of an index or an element. Each
 /// device gives the same results.
@@ -32,18 +31,6 @@ export protocol Kernels {
 
     /// `reduce` of an array on the device, which stays there.
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
-
-    /// The running folds of `xs` by `f`: element `i` of the answer is `xs[0]` to `xs[i]`
-    /// folded. Where `f` rounds, each device still gives one answer: a run of 64 elements
-    /// folds from its first, and the answers of the runs before it are scanned the same way.
-    fn scan<T>(self, xs: DeviceArray<T>, f: fn(T, T) -> T effects trap) -> DeviceArray<T>
-
-    /// The elements of `xs` that `f` holds for, in order.
-    fn filter<T>(self, xs: DeviceArray<T>, f: fn(T) -> Bool effects trap) -> DeviceArray<T>
-
-    /// The elements of `xs` in the order `O` of `std/sorting`, such as `Asc<Person, age>`.
-    /// Two that tie stay in the order they had.
-    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>>
 
     /// The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`, or
     /// `await parallel i in dev.lanes(n)` if `dev` may be a GPU. A turn writes only
@@ -137,8 +124,11 @@ export type DeviceArray<T> = { xs: Array<T> }
 
 // The words of a table about an array, and what they ask for (`gpu.h`).
 let goodAt = 11
+let handleAt = 12
+let bytesAt = 13
 let askWhy = 4
 let askNext = 8
+let askGive = 11
 let inMemory = 0
 let onDevice = 1
 
@@ -253,6 +243,28 @@ impl<T> DeviceArray<T> {
         return self.xs[i].copy()
     }
 
+    /// Opens the array's memory to another graphics or compute API on the same GPU, such as
+    /// OpenGL, CUDA or a second user of Vulkan, which then reads and writes the elements with no
+    /// copy. The first call moves the array once to memory that can be shared. Later loops change
+    /// the elements in that memory. Nothing orders the two APIs: wait for the other one before a
+    /// kernel reads the array.
+    fn share(self) -> Result<SharedMemory, String> {
+        if !await came(self.xs, onDevice) {
+            lost()
+        }
+        let answer = askHost(self.xs, askGive, 0)
+        if answer[goodAt] == 0 {
+            return Err(textOf(askHost(self.xs, askWhy, 0)) ?? "the array is not on a GPU")
+        }
+        return Ok(
+            SharedMemory {
+                handle: answer[handleAt],
+                bytes: answer[bytesAt],
+                device: textOf(answer) ?? "?",
+            },
+        )
+    }
+
     /// The elements as an array of the program's, and the end of the device's hold.
     fn toArray(consume self) -> Array<T> {
         if !await came(self.xs, inMemory) {
@@ -260,6 +272,17 @@ impl<T> DeviceArray<T> {
         }
         return taken(self)
     }
+}
+
+/// Memory of a GPU that another API can open. Its elements lie as in an array of the program's.
+export type SharedMemory = {
+    /// A descriptor of a file, or on Windows a `HANDLE`. The API that opens it takes it over: call
+    /// `share` again for a second one.
+    export handle: Int64,
+    /// The bytes to open, which may be more than the elements take.
+    export bytes: Int64,
+    /// The `id` of the GPU's `DeviceInfo`, by which the other API finds the same GPU.
+    export device: String,
 }
 
 /// The elements a kernel computes since its `start`.
@@ -283,6 +306,14 @@ export to "std/gpu" fn started<T>(xs: consume DeviceArray<T>) -> Started<T> {
 /// The array whose elements a run left in `xs` or on the device.
 export to "std/gpu" fn deviceArray<T>(xs: consume Array<T>) -> DeviceArray<T> {
     return DeviceArray { xs: xs }
+}
+
+/// A copy of the elements of `xs`, which are in memory as a `Cpu` left them, or come at once.
+export to "std/gpu/rearrange" fn elementsOf<T>(xs: DeviceArray<T>) -> Array<T> {
+    if !arrayHome(xs.xs) {
+        lost()
+    }
+    return xs.xs.copy()
 }
 
 /// Lets a turn of a `parallel` loop store element `i` of `xs` with no proof that no other
@@ -437,6 +468,13 @@ export protocol Shares: Kernels {
 /// the results are those of one device.
 export type DeviceGroup<D: Shares> = { each: Array<D> }
 
+/// `group[i]` is device `i` of the group.
+impl<D: Shares> Index for DeviceGroup<D> {
+    fn at(read self, i: Int64) -> read D {
+        return self.each[i]
+    }
+}
+
 impl<D: Shares> DeviceGroup<D> {
     fn of(each: Array<D> where value.length > 0) -> DeviceGroup<D> {
         return DeviceGroup { each: each.copy() }
@@ -471,19 +509,6 @@ impl<D: Shares> Kernels for DeviceGroup<D> {
 
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
         return await reduceThere(self, xs, zero, f)
-    }
-
-    // One of them does it: each step reads what the others made of the last one.
-    fn scan<T>(self, xs: DeviceArray<T>, f: fn(T, T) -> T) -> DeviceArray<T> {
-        return await self.each[0].scan(xs, f)
-    }
-
-    fn filter<T>(self, xs: DeviceArray<T>, f: fn(T) -> Bool) -> DeviceArray<T> {
-        return await self.each[0].filter(xs, f)
-    }
-
-    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>> {
-        return await self.each[0].sort<O>(xs)
     }
 
     fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
@@ -576,28 +601,6 @@ impl Tensors for Cpu {
     }
 }
 
-/// The running folds of `xs` by `f`, by runs of 64 elements as `scan` of `std/gpu/rearrange`.
-fn scanned<T>(xs: Array<T>, f: fn(T, T) -> T effects alloc + trap + unbounded) -> Array<T> {
-    // Each run folded from its first element on, and then the last of each.
-    let mut out: Array<T> = []
-    out.reserve(xs.length)
-    let mut ends: Array<T> = []
-    for i in 0..xs.length {
-        out.push(if i % 64 == 0 { xs[i].copy() } else { f(out[i - 1], xs[i]) })
-        if i % 64 == 63 || i == xs.length - 1 {
-            ends.push(out[i].copy())
-        }
-    }
-    if ends.length < 2 {
-        return out
-    }
-    let prior = scanned(ends, f)
-    for i in 64..out.length {
-        out[i] = f(prior[i / 64 - 1], out[i])
-    }
-    return out
-}
-
 // A thread takes a run of indexes at a time, four for each thread, so one that
 // ends early takes another. Only the elements a job reads are copied to it, so
 // `map` and `reduce` are no `fill` that captures `xs`.
@@ -675,41 +678,5 @@ impl Kernels for Cpu {
             lost()
         }
         return self.reduce(xs.xs, zero, f)
-    }
-
-    // One thread does these: a step for each element costs less than handing it to another.
-    fn scan<T>(
-        self,
-        xs: DeviceArray<T>,
-        f: fn(T, T) -> T effects alloc + trap + unbounded
-    ) -> DeviceArray<T> {
-        if !arrayHome(xs.xs) {
-            lost()
-        }
-        return deviceArray(scanned(xs.xs, f))
-    }
-
-    fn filter<T>(
-        self,
-        xs: DeviceArray<T>,
-        f: fn(T) -> Bool effects alloc + trap + unbounded
-    ) -> DeviceArray<T> {
-        if !arrayHome(xs.xs) {
-            lost()
-        }
-        let mut out: Array<T> = []
-        for x in xs.xs {
-            if f(x) {
-                out.push(x.copy())
-            }
-        }
-        return deviceArray(out)
-    }
-
-    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>> {
-        if !arrayHome(xs.xs) {
-            lost()
-        }
-        return deviceArray(sort<O>(xs.xs.copy()))
     }
 }

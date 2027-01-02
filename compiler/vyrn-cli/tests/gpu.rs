@@ -515,6 +515,31 @@ fn a_gpu_with_no_64_bit_integers_prints_what_the_cpu_does() {
     println!("{ran} kernels");
 }
 
+/// A C library opens the memory of a kernel's array with a Vulkan device of its own, and each of
+/// the two sees what the other wrote.
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn another_user_of_the_gpu_reads_and_writes_a_shared_array() {
+    let dir = scratch("gpu-outside");
+    let exe = dir.join("outside");
+    let src = program("../outside/main.vyrn");
+    let out = (vyrn().args(["build", "-o"]).args([&exe, &src]).output()).expect("vyrn build");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    for (gpu, _) in gpu::devices() {
+        let out = (Command::new(&exe).env("VYRN_GPU", &gpu).output()).expect("the program runs");
+        assert_eq!(
+            (&*norm(&out.stdout), out.status.code()),
+            (
+                "no GPU holds the array\nmade 299995\nadded 10 1299995\n\
+                 doubled, added 1 2699990\nlast 29\n",
+                Some(0)
+            ),
+            "{gpu}: {}",
+            norm(&out.stderr)
+        );
+    }
+}
+
 /// Each program of `tests/scene` draws and reads its pixels, on a device with mesh shaders and
 /// integers of 64 bits and
 /// on one with neither. If the driver opens no device that draws, a kernel still runs.

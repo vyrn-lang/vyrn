@@ -13,9 +13,6 @@
 #define VYRN_ENTRY "main"
 /* The entry point of a kernel whose every turn is a group of lanes. */
 #define VYRN_ENTRY_TURNS "turns"
-/* From this many turns on, a lane for each fills a GPU, and a group for each is slower: measured on a
-   Tesla T4 (docs/design/devices.md). */
-#define VYRN_MANY_TURNS 2048
 /* Those of the module of a pipeline (`scene.c`): for a corner or a patch, and for a pixel. */
 #define VYRN_ENTRY_CORNER "corner"
 #define VYRN_ENTRY_PIXEL "pixel"
@@ -123,14 +120,17 @@ enum { VYRN_TELL_KIND = VYRN_TEXT_END, VYRN_TELL_MAKER, VYRN_TELL_LARGEST, VYRN_
    `VYRN_WORK_HOW` is whether the program waited for it before; to go
    one step towards having what the turns of a loop wrote in the program's memory, where
    `VYRN_WORK_HOW` is the loop's number, or 0 for the one started last; to end that loop, which
-   then writes nothing. */
-enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED, VYRN_ASKED_SHARED, VYRN_ASKED_NEXT, VYRN_ASKED_LAND, VYRN_ASKED_LEAVE };
+   then writes nothing; to give another API the memory of the span on its device. */
+enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED, VYRN_ASKED_SHARED, VYRN_ASKED_NEXT, VYRN_ASKED_LAND, VYRN_ASKED_LEAVE, VYRN_ASKED_GIVE };
 /* The answer to `VYRN_ASKED_NEXT`, after its one span: whether the device has the array and no
    lane that made it failed; then what to wait for before the next step:
    the address of a function that waits on any thread, and its two arguments (`hostForeign`). The
    address is 0 after the last step. About a loop the first word is a `VYRN_TURNS_*`, and the
    table's `VYRN_WORK_HOW` is the loop's number. */
 enum { VYRN_NEXT_GOOD = VYRN_WORK_SPANS + 3, VYRN_NEXT_WAIT, VYRN_NEXT_WORDS = VYRN_NEXT_WAIT + 3 };
+/* The answer to `VYRN_ASKED_GIVE`: whether there is a handle, a descriptor of a file or on Windows a
+   `HANDLE`, which the caller owns, and the bytes of its memory. The text is the device's id. */
+enum { VYRN_GIVEN_GOOD = VYRN_WORK_SPANS + 3, VYRN_GIVEN_HANDLE, VYRN_GIVEN_BYTES, VYRN_GIVEN_WORDS = VYRN_TEXT_END };
 enum { VYRN_TURNS_DONE, VYRN_TURNS_RUN, VYRN_TURNS_FAILED };
 
 /* The text `id` of a module of `words` words (`OpString`). */

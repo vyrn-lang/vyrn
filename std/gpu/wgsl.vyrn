@@ -16,7 +16,7 @@ import {
     Layout, Leading, Leave, Less, LessEqual, Load, Minus, Negate, Not, Nth, Ones, Or, Plus,
     Quotient,
     Remainder, Return, Root, Row, Set, SetNth, ShiftLeft, ShiftRight, Store, Times, Trailing,
-    Translation, Turns,
+    Translation, ParallelCall,
     Unary, UnaryOp, Unequal, Value, Xor, refused, translation,
 } from "std/generator/checked-code"
 
@@ -564,7 +564,7 @@ impl Frame {
                 self.out += "\{self.read(of)}[\{self.read(at)}.x] = \{self.read(value)};\n"
             }
             Call(callee, to, args) => { self.call(m, code, callee, to, args, "") }
-            Turns(callee, count, args) => {
+            ParallelCall(callee, count, args) => {
                 // A lane runs them in order. The barriers of WGSL may not stand where a value of an
                 // array decides who comes there, so its lanes cannot share the turns.
                 let most = self.temp(self.read(count))
@@ -775,7 +775,7 @@ fn findTotals(
             let given = arraysOf(code, callee, arrays, args)
             findTotals(code, callee, given, code.fns[callee].rows, totals)
         }
-        if let Turns(callee, _, args) = r.does {
+        if let ParallelCall(callee, _, args) = r.does {
             let given = arraysOf(code, callee, arrays, args)
             findTotals(code, callee, given, code.fns[callee].rows, totals)
         }

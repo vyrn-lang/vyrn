@@ -9650,6 +9650,19 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
+        // A protocol's member may declare types of its own. A built-in one takes every type from
+        // its arguments, so one written would look honoured.
+        if dot && !written.is_empty() && crate::ast::owner_of(name).is_none() {
+            let recv = match self.protocol_methods.contains(name) {
+                true => self.receiver(&args[0], scope, fn_ret).ok(),
+                false => None,
+            };
+            if self.calls_method(name, dot, recv.as_ref()) {
+                return self.method_call(name, None, written, args, scope, expected, fn_ret, line);
+            }
+            let shown = crate::prelude::method_surface(name);
+            return Err(cerr!(line, NoTypeParams, shown));
+        }
         // A dot call reaches a type's own function or a protocol member,
         // never a plain function ([`Checker::owned_callee`]).
         let plain = |d: DeclId| !self.functions[d.index()].is_intrinsic;
@@ -10220,11 +10233,6 @@ impl<'a> Checker<'a> {
         let built_in = !written.is_empty() && crate::prelude::plain_row(name, self.intrinsics);
         if !built_in && self.calls_method(name, dot, recv.as_ref()) {
             return self.method_call(name, None, written, args, scope, expected, fn_ret, line);
-        }
-        // A built-in member takes every type from its arguments.
-        if dot && !written.is_empty() && crate::ast::owner_of(name).is_none() {
-            let shown = crate::prelude::method_surface(name);
-            return Err(cerr!(line, NoTypeParams, shown));
         }
 
         // `x.f(..)` naming a projection on `x`'s type is an access, typed as

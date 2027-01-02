@@ -20,7 +20,7 @@ import {
     Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Leading, Ones, Trailing,
     Or, Part, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation,
     Unary, UnaryOp, Value, Xor, Binary, Answer, Nth, SetNth, refused, translation, Root,
-    Turns,
+    ParallelCall,
 } from "std/generator/checked-code"
 
 /// The lanes of one group, the groups in one row of a dispatch, and the buffers one kernel
@@ -256,8 +256,8 @@ type Buffer = {
     var: Int64, element: Layout, slot: Int64, total: Bool, own: Array<Int64>, length: Int64,
 }
 
-/// What a module has whose every turn of the entry is a group of lanes (`Turns`), 0 until a row needs
-/// it. Each lane of the group runs the rows outside a `Turns` and gets the same values, so
+/// What a module has whose every turn of the entry is a group of lanes (`ParallelCall`), 0 until a row needs
+/// it. Each lane of the group runs the rows outside a `ParallelCall` and gets the same values, so
 /// only the first stores. `stored` holds the arrays it stores to. A lane leaves the number of a
 /// failed check in `number`, and the least turn that failed one is in `least`.
 type Groups = {
@@ -1564,7 +1564,7 @@ impl Frame {
         }
     }
 
-    /// Calls `callee` for each number below `count`, as `Turns` says. Each lane of the group takes
+    /// Calls `callee` for each number below `count`, as `ParallelCall` says. Each lane of the group takes
     /// every 64th.
     fn turns(
         modify self,
@@ -2524,7 +2524,7 @@ impl Frame {
                     self.make(m, to[i], self.answer(m, code.fns[callee].results, v, i))
                 }
             }
-            Turns(callee, count, args) => { self.turns(m, code, callee, count, args) }
+            ParallelCall(callee, count, args) => { self.turns(m, code, callee, count, args) }
             If(holds, then, other) => {
                 let v = self.read(m, holds)
                 let yes = m.id()
@@ -2644,7 +2644,7 @@ fn returns(rows: Array<Row>) -> Bool {
 }
 
 /// The function `at` of `code` whose array parameters are `buffers`: a buffer is no value a
-/// SPIR-V function takes, so each set of them has a function. A `turn` of a `Turns` calls it, or
+/// SPIR-V function takes, so each set of them has a function. A `turn` of a `ParallelCall` calls it, or
 /// every lane of a group does.
 fn written(
     m: modify Module,
@@ -2766,7 +2766,7 @@ fn madeBy(does: Action) -> Array<Int64> {
         Nth(to, _, _) => [to],
         SetNth(_, _, _) => [],
         Call(_, to, _) => to.copy(),
-        Turns(_, _, _) => [],
+        ParallelCall(_, _, _) => [],
         Store(_, _, _, _) => [],
         Join(_, _, _, _) => [],
         If(_, _, _) => [],
@@ -2829,7 +2829,7 @@ fn meet(
                 meet(m, code, at, other, met)
             }
             Cycle(body) => { meet(m, code, at, body, met) }
-            Turns(callee, _, _) => {
+            ParallelCall(callee, _, _) => {
                 if !met.has(callee) {
                     met[callee] = true
                     meet(m, code, callee, code.fns[callee].rows, met)
@@ -2886,7 +2886,7 @@ fn refuseFloats(m: modify Module, code: CheckedCode, at: Int64, rows: Array<Row>
             Nth(_, _, _) => {}
             SetNth(_, _, _) => {}
             Call(_, _, _) => {}
-            Turns(_, _, _) => {}
+            ParallelCall(_, _, _) => {}
             Leave => {}
             Again => {}
             Return(_) => {}
@@ -3074,8 +3074,8 @@ fn arraysOf(
     return given
 }
 
-/// Marks in `stored` each array of the entry that the rows outside a `Turns` store to, and answers
-/// whether there is a `Turns`.
+/// Marks in `stored` each array of the entry that the rows outside a `ParallelCall` store to, and answers
+/// whether there is a `ParallelCall`.
 fn findStored(
     code: CheckedCode,
     at: Int64,
@@ -3085,7 +3085,7 @@ fn findStored(
 ) -> Bool {
     let mut some = false
     for r in rows {
-        if let Turns(_, _, _) = r.does {
+        if let ParallelCall(_, _, _) = r.does {
             some = true
         }
         if let Store(array, _, _, _) = r.does {
@@ -3130,7 +3130,7 @@ fn findTotals(
                 let given = arraysOf(code, callee, arrays, args)
                 findTotals(code, callee, given, code.fns[callee].rows, totals)
             }
-            Turns(callee, _, args) => {
+            ParallelCall(callee, _, args) => {
                 let given = arraysOf(code, callee, arrays, args)
                 findTotals(code, callee, given, code.fns[callee].rows, totals)
             }
@@ -3178,7 +3178,7 @@ fn module(floats: Bool, halves: Bool, plain: Bool) -> Module {
     }
 }
 
-/// Appends each module of `code` to `out`, after its number of words, or answers why there is none.
+/// Appends a module of `code` to `out`, after its number of words, or answers why there is none.
 fn write(
     out: modify Array<Int64>,
     code: CheckedCode,
@@ -3215,12 +3215,12 @@ fn write(
         Some(why) => { return Some(why.copy()) }
         None => {},
     }
-    if !m.groups.on || m.groups.bytes <= MOST_SHARED() {
-        finish(out, m, main, inputs)
+    if m.groups.on && m.groups.bytes > MOST_SHARED() {
+        // Each lane runs turns of the entry alone then, and has such arrays to itself.
+        return write(out, code, floats, halves, plain, false)
     }
-    // After a module of groups stands one whose lanes each run turns of the entry alone, with such
-    // arrays to themselves. The host takes it if the turns are many.
-    return if m.groups.on { write(out, code, floats, halves, plain, false) } else { None }
+    finish(out, m, main, inputs)
+    return None
 }
 
 /// Appends `m` with its entry point `main`, which reads `inputs`, to `out`, after its number of

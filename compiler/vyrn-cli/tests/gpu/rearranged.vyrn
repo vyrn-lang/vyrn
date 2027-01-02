@@ -3,6 +3,7 @@
 import { print } from "std/io"
 import { Device, Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/gpu/kernels"
+import { Rearranges } from "std/gpu/rearrange"
 import { Asc, Desc, sort, Then } from "std/sorting"
 
 type Person = { age: Int32, id: Int64 }
