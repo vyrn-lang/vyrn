@@ -80,7 +80,7 @@ export fn headerOf(name: String, value: String) -> Option<Header> {
 }
 
 /// A request. For `/search?q=tea`, `path` is `/search` and `query` is `q=tea`, or
-/// `""` if there is none.
+/// `""` if there is none. A `path` starts with `/`, but for the `*` of `OPTIONS *`.
 ///
 /// The host gives one path one spelling, so a program compares `path` as text: an
 /// escape of a letter, a digit or `-._~` is that character, and any other escape
@@ -89,8 +89,8 @@ export fn headerOf(name: String, value: String) -> Option<Header> {
 /// `/admin`. ASCII punctuation stays as the client wrote it, as `+` or as `%2B`.
 ///
 /// The host writes header names lower-case, one entry per name, and joins the
-/// values of a repeated name with `, ` (RFC 9110, section 5.3). A `Request` that a
-/// program builds follows the same rules.
+/// values of a repeated name with `, `, and those of `Cookie` with `; ` (RFC 9110,
+/// section 5.3). A `Request` that a program builds follows the same rules.
 export type Request = {
     export method: String,
     export path: String,
@@ -104,7 +104,8 @@ export type Request = {
 /// empty `contentType` writes no line. A server writes `Content-Length`,
 /// `Transfer-Encoding` and, outside an upgrade, `Connection` from the body it
 /// sends: it leaves a line of these names, or a second `Content-Type`, out.
-/// So a handler may answer with what `fetch` gave it.
+/// So a handler may answer with what `fetch` gave it. A `status` below 200 or above 999
+/// ends no request, so the server answers 500 for it, but for the 101 of a socket.
 export type Response = {
     export status: Int64,
     export contentType: HeaderValue,
@@ -128,11 +129,16 @@ impl Request {
 }
 
 impl Response {
-    /// A response whose body is the UTF-8 bytes of `body`.
+    /// A response whose body is the UTF-8 bytes of `body`. `text/plain` is written as
+    /// `text/plain; charset=utf-8`, because plain text cannot name its encoding itself,
+    /// and a browser then guesses another one.
     fn text(code: Int64, contentType: HeaderValue, body: String) -> Response {
         return Response {
             status: code,
-            contentType: contentType.copy(),
+            contentType: match contentType {
+                "text/plain" => "text/plain; charset=utf-8",
+                _ => contentType.copy(),
+            },
             headers: [],
             body: bytes(body),
         }
@@ -190,6 +196,12 @@ test "a header list repeats a name and is read in any case" {
     let one = r.set("set-cookie", "c=3")
     assertEq(one.headers.length, 1)
     assertEq(one.header("Set-Cookie") ?? "", "c=3")
+}
+
+test "plain text says that it is UTF-8" {
+    assertEq(Response.text(200, "text/plain", "\u{e9}").contentType, "text/plain; charset=utf-8")
+    assertEq(Response.text(200, "text/html", "").contentType, "text/html")
+    assertEq(Response.bytes(200, "text/plain", [233]).contentType, "text/plain")
 }
 
 test "a body is bytes, and text only where it is UTF-8" {

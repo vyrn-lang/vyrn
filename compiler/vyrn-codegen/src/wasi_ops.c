@@ -688,15 +688,22 @@ void vyrn_op_start(int64_t id, const uint8_t* bytes, size_t len, int (*now)(stru
     }
     UNLOCK();
     if (!spawn) return;
+    /* How many threads there are; none ends. Where the system gives no more, the
+       next one that is free takes the operation. */
+    static size_t threads;
 #ifdef _WIN32
     HANDLE t = CreateThread(NULL, 0, work, NULL, 0, NULL);
-    if (!t) oom();
-    CloseHandle(t);
+    int refused = !t;
+    if (t) CloseHandle(t);
 #else
     pthread_t t;
-    if (pthread_create(&t, NULL, work, NULL)) oom();
-    pthread_detach(t);
+    int refused = pthread_create(&t, NULL, work, NULL);
+    if (!refused) pthread_detach(t);
 #endif
+    if (!refused)
+        threads++;
+    else if (!threads)
+        oom();
 }
 
 /* Aborts operation `id`: its reply is never handed over. What came for it already

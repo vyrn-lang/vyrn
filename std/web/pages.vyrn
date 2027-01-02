@@ -20,7 +20,7 @@
 /// A page module exports what the `Page` contract below allows. A page with
 /// `[bracket]` segments exports `type Params`, whose field names must equal the
 /// segments; a segment that does not parse as its type is a 404 before user
-/// code runs. The router module exports `route(req: Request) -> Response`,
+/// code runs. A page answers GET and HEAD, and any other method is a 405. The router module exports `route(req: Request) -> Response`,
 /// `type RoutePath` (the regex of every route), and a typed URL helper per
 /// route. A Params mismatch, an unsupported param type or a route collision
 /// fails the load with a report at the page module.
@@ -367,9 +367,10 @@ export to "./pages" fn uiPayload(
         + ",\"params\":" + params + "}"
 }
 
-/// The `@error` payload a client renders on a load miss.
-export to "./pages" fn uiErrorPayload(status: Int64, props: String) -> String {
-    return "{\"page\":\"@error\",\"status\":" + status.toString()
+/// The `@error` payload a client renders on a load miss, by the `error.vyx` of the
+/// directory `at`, `""` for the root.
+export to "./pages" fn uiErrorPayload(status: Int64, props: String, at: String) -> String {
+    return "{\"page\":\"@error\",\"at\":" + toJson(at) + ",\"status\":" + status.toString()
         + ",\"title\":\"Error\",\"props\":" + props + "}"
 }
 
@@ -381,13 +382,13 @@ export to "./pages" fn uiDataResponse(body: String) -> Response {
 
 /// The data response when no route matched.
 export to "./pages" fn uiDataMiss() -> Response {
-    return uiDataResponse(uiErrorPayload(404, "{\"status\":404,\"message\":\"Not Found\"}"))
+    return uiDataResponse(uiErrorPayload(404, "{\"status\":404,\"message\":\"Not Found\"}", ""))
 }
 
 /// `e` is a typed parameter so `toJson` sees `PageError`: bound from an
 /// `Err(e)` arm it loses its type for `toJson`.
-export to "./pages" fn uiErrorResponseOf(e: PageError) -> Response {
-    return uiDataResponse(uiErrorPayload(e.status, toJson(e)))
+export to "./pages" fn uiErrorResponseOf(e: PageError, at: String) -> Response {
+    return uiDataResponse(uiErrorPayload(e.status, toJson(e), at))
 }
 
 /// `ba[s..e)` as a String, `""` on a non-UTF-8 slice.
@@ -811,6 +812,20 @@ gen fn uiFnRet(iface: ModuleInterface, name: String) -> String {
     return ""
 }
 
+/// What `head` of `iface` takes, as [`UiPageInfo`] names it.
+gen fn uiHeadArgs(iface: ModuleInterface) -> Option<Array<String>> {
+    for f in iface.functions {
+        if f.name == "head" {
+            let mut takes: Array<String> = []
+            for p in f.params {
+                takes.push(if p.spelling == "Params" { "p" } else { "d" })
+            }
+            return Some(takes)
+        }
+    }
+    return None
+}
+
 gen fn uiHasType(iface: ModuleInterface, name: String) -> Bool {
     for t in iface.types {
         if t.name == name {
@@ -871,6 +886,8 @@ type UiPageInfo = {
     // Imported through a nested `vyxPage(...)` generator import.
     isVyx: Bool,
     pageArity: Int64,
+    // What `head` takes, `p` for the params and `d` for the data; `None` without `head`.
+    headArgs: Option<Array<String>>,
     // The module declaring `Params` when the page imports it, else
     // `""`. The router imports a foreign `Params` under a `uiParams<idx>` alias,
     // because a namespace reaches only a module's own exports.
@@ -1079,6 +1096,22 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
         }
     }
 
+    let headArgs = uiHeadArgs(iface)
+    if let Some(takes) = headArgs {
+        if hasRespond {
+            errs.push(uiPageErrAt(
+                srcPath,
+                "this page exports both `respond` and `head` \u{2014} a `respond` page owns the whole reply, so nothing reads its `head`; drop one of the two",
+            ))
+        } else if takes.includes("p") && dyns.length == 0
+                || takes.includes("d") && hasLoad == false {
+            errs.push(uiPageErrAt(
+                srcPath,
+                "this page's `head` takes what the page does not have \u{2014} `Params` needs a dynamic segment, and the data needs `data`",
+            ))
+        }
+    }
+
     // A foreign `Params` must be imported by the router.
     let mut paramsModule = ""
     if needParams {
@@ -1115,6 +1148,7 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
         hasRespond: hasRespond,
         isVyx: false,
         pageArity: arity,
+        headArgs: headArgs,
         paramsModule: paramsModule,
         dirPrefix: dirPrefix.copy(),
         loadKind: loadKind,
@@ -1272,6 +1306,7 @@ gen fn uiInspectVyxPage(
         hasRespond: false,
         isVyx: true,
         pageArity: arity,
+        headArgs: None,
         paramsModule: "",
         dirPrefix: dirPrefix.copy(),
         loadKind: loadKind,
@@ -1304,6 +1339,7 @@ gen fn uiPageErr(
         hasRespond: false,
         isVyx: false,
         pageArity: 0,
+        headArgs: None,
         paramsModule: "",
         dirPrefix: dirPrefix.copy(),
         loadKind: "",
@@ -1430,6 +1466,11 @@ gen fn uiErrorIndex(p: UiPageInfo, errors: Array<UiChrome>) -> Int64 {
     return best
 }
 
+/// The directory of the error page `e` as its payload names it, `""` for the root.
+gen fn uiErrorAt(e: UiChrome) -> String {
+    return String.join(e.dirPrefix, "/")
+}
+
 /// Two pages that claim one route; `uiHelperCollisions` adds distinct routes
 /// that claim one helper name.
 gen fn uiCollisionErrors(pages: Array<UiPageInfo>) -> Array<UiErr> {
@@ -1487,6 +1528,12 @@ gen fn uiFixedRuntime() -> Code {
         None => true,
     }
 }
+fn uiRouteReads(req: Request) -> Bool {
+    return req.method == "GET" || req.method == "HEAD"
+}
+fn uiRouteNoWrites() -> Response {
+    return Response.text(405, "text/plain", "method not allowed").with("Allow", "GET, HEAD")
+}
 fn uiRouteNotFound() -> Response {
     return uiDocument(404, noHead(), "Not Found", el("main", [], [el("h1", [], [text("404 \u{2014} Not Found")])]))
 }
@@ -1530,30 +1577,26 @@ gen fn uiNs(prefix: String, n: Int64) -> Name {
     return name(prefix + n.toString())
 }
 
-/// The `try`/`render` pair for page `n`. `at` shows a type error in this
-/// derived glue at line 1 of the page file.
+/// The functions of page `n`: `uiTry<n>`, `uiRender<n>`, and `uiRenderData<n>` of a page the
+/// browser renders. `at` shows a type error in this derived glue at line 1 of the page file.
 gen fn uiEmitRoute(
     p: UiPageInfo,
     n: Int64,
     layoutIdxs: Array<Int64>,
-    errorIdx: Int64,
+    errors: Array<UiChrome>,
     sheet: Bool,
 ) -> Code {
-    let glue = uiEmitTryFn(p, n, "uiTry", "uiRender")
-        + uiEmitRender(p, n, layoutIdxs, errorIdx, sheet)
+    let errorIdx = uiErrorIndex(p, errors)
+    let mut glue = uiEmitTryFn(p, n) + uiEmitRender(p, n, layoutIdxs, errorIdx, sheet)
+    if uiClientRenderable(p) {
+        let errorAt = if errorIdx < 0 { "" } else { uiErrorAt(errors[errorIdx]) }
+        glue = glue + uiEmitDataRender(p, n, layoutIdxs, errorAt)
+    }
     return at(glue, p.modPath + (if p.isVyx { ".vyx" } else { ".vyrn" }), 1, 1)
 }
 
-/// The data-channel `uiTryData<n>`/`uiRenderData<n>` pair,
-/// emitted only for client-renderable `.vyx` pages.
-gen fn uiEmitDataRoute(p: UiPageInfo, n: Int64, layoutIdxs: Array<Int64>, errorIdx: Int64) -> Code {
-    let glue = uiEmitTryFn(p, n, "uiTryData", "uiRenderData")
-        + uiEmitDataRender(p, n, layoutIdxs, errorIdx)
-    return at(glue, p.modPath + (if p.isVyx { ".vyx" } else { ".vyrn" }), 1, 1)
-}
-
-/// A structural-match fn `<tryName><n>` that calls `<renderName><n>(args)`.
-gen fn uiEmitTryFn(p: UiPageInfo, n: Int64, tryName: String, renderName: String) -> Code {
+/// `uiTry<n>(req, segs)`: the answer of page `n`, or `None` for the address of another.
+gen fn uiEmitTryFn(p: UiPageInfo, n: Int64) -> Code {
     let mut checks = vyrn""
     let mut i = 0
     for s in p.segs {
@@ -1584,9 +1627,9 @@ gen fn uiEmitTryFn(p: UiPageInfo, n: Int64, tryName: String, renderName: String)
     }
     // An `Int64` segment that is not an integer and a `String` segment that is
     // not percent-encoded text both 404 without reaching user code.
-    let ret = vyrn"return \{uiEmitDynMatch(p, 0, n, renderName)}"
+    let ret = vyrn"return \{uiEmitDynMatch(p, 0, n)}"
     return vyrn"""
-        fn \{name(tryName + n.toString())}(segs: Array<String>) -> Option<Response> {
+        fn \{uiNs("uiTry", n)}(req: Request, segs: Array<String>) -> Option<Response> {
             if segs.length != \{p.segs.length} {
                 return None
             }
@@ -1630,15 +1673,15 @@ gen fn uiAnyEncodedStatic(pages: Array<UiPageInfo>) -> Bool {
 }
 
 /// The nested parse over the dynamic segments from position `k`, ending in
-/// `Some(<renderName><n>(args))`. A segment [`uiParam`] or the type's own rule
+/// the page's answer, [`uiPageAnswer`]. A segment [`uiParam`] or the type's own rule
 /// refuses is `None`, the 404.
-gen fn uiEmitDynMatch(p: UiPageInfo, k: Int64, n: Int64, renderName: String) -> Code {
+gen fn uiEmitDynMatch(p: UiPageInfo, k: Int64, n: Int64) -> Code {
     if k >= p.dynNames.length {
-        return vyrn"Some(\{name(renderName + n.toString())}(\{join(uiDynArgs(p.dynNames), vyrn", ")}))"
+        return vyrn"Some(\{uiPageAnswer(p, n)})"
     }
     let segIdx = uiDynSegIndex(p.segs, k)
     let v = uiNs("v", k)
-    let inner = uiEmitDynMatch(p, k + 1, n, renderName)
+    let inner = uiEmitDynMatch(p, k + 1, n)
     let t = p.dynTypes[k]
     let checked = if t.read == t.spelling {
         inner
@@ -1657,6 +1700,19 @@ gen fn uiEmitDynMatch(p: UiPageInfo, k: Int64, n: Int64, renderName: String) -> 
             None => None,
         }
         """
+}
+
+/// The reply of page `n` at its own address: a 405 for a request that is no read, the
+/// payload when a page that the browser renders is asked for JSON, else the document.
+gen fn uiPageAnswer(p: UiPageInfo, n: Int64) -> Code {
+    let args = join(uiDynArgs(p.dynNames), vyrn", ")
+    let shown = vyrn"\{uiNs("uiRender", n)}(\{args})"
+    let answer = if uiClientRenderable(p) {
+        vyrn"if uiWantsData(req) { \{uiNs("uiRenderData", n)}(\{args}) } else { \{shown} }"
+    } else {
+        shown
+    }
+    return vyrn"if uiRouteReads(req) { \{answer} } else { uiRouteNoWrites() }"
 }
 
 /// `v0, v1, ...`, one per dynamic segment.
@@ -1705,7 +1761,16 @@ gen fn uiBodyCall(p: UiPageInfo, ns: Name) -> Code {
 /// The arguments a page is called with are in scope where these are used, and
 /// `uiPath`, the page's own path, wherever `layoutIdxs` is not empty.
 gen fn uiPageHead(p: UiPageInfo, ns: Name, layoutIdxs: Array<Int64>) -> Code {
-    let own = if p.isVyx { vyrn"\{ns}.head(\{uiPageCallArgs(p)})" } else { vyrn"noHead()" }
+    let mut own = vyrn"noHead()"
+    if p.isVyx {
+        own = vyrn"\{ns}.head(\{uiPageCallArgs(p)})"
+    } else if let Some(takes) = p.headArgs {
+        let mut args: Array<Code> = []
+        for t in takes {
+            args.push(vyrn"\{name(t)}")
+        }
+        own = vyrn"\{ns}.head(\{join(args, vyrn", ")})"
+    }
     return uiThroughLayouts(own, "head", layoutIdxs)
 }
 
@@ -1936,12 +2001,13 @@ gen fn uiDataSuccessBody(p: UiPageInfo, ns: Name, layoutIdxs: Array<Int64>) -> C
     return vyrn"uiDataResponse(uiPayload(\{uiPageId(p)}, \{title}, \{props}, \{params}))"
 }
 
-/// `uiRenderData<n>`; never for a `respond` page.
+/// `uiRenderData<n>`; never for a `respond` page. A failure is the error page of the
+/// directory `errorAt`.
 gen fn uiEmitDataRender(
     p: UiPageInfo,
     n: Int64,
     layoutIdxs: Array<Int64>,
-    errorIdx: Int64,
+    errorAt: String,
 ) -> Code {
     let ns = uiNs("p", n)
     let success = uiDataSuccessBody(p, ns, layoutIdxs)
@@ -1951,9 +2017,9 @@ gen fn uiEmitDataRender(
     // The issue list stays on the document channel.
     let unloaded = "{\"status\":422,\"message\":\"Unable to load this page\"}"
     let failure = if p.loadKind == "result" {
-        vyrn"uiErrorResponseOf(uiPe)"
+        vyrn"uiErrorResponseOf(uiPe, \{errorAt})"
     } else {
-        vyrn"uiDataResponse(uiErrorPayload(422, \{unloaded}))"
+        vyrn"uiDataResponse(uiErrorPayload(422, \{unloaded}, \{errorAt}))"
     }
     return uiRenderFn(
         p,
@@ -2139,7 +2205,10 @@ gen fn uiBuildModule(
 
     // These flags gate the shared helpers and imports, so a router without a
     // feature carries none of its code.
-    let mut anyErrDoc = false
+    // A path of no page shows the error page of the root.
+    let missing = uiPageErr("", [], [], [], [])
+    let missingError = uiErrorIndex(missing, errors)
+    let mut anyErrDoc = missingError >= 0
     // A router with no `.vyx` page has no data channel.
     let mut anyClientPage = false
     // The runners the pages' query types name, in first-use order. A page
@@ -2221,25 +2290,26 @@ gen fn uiBuildModule(
             pages[i],
             i,
             uiLayoutChain(pages[i], layouts),
-            uiErrorIndex(pages[i], errors),
+            errors,
             sheet,
         )
         i = i + 1
     }
-    // The data channel, for client-renderable pages only.
-    i = 0
-    while i < pages.length {
-        if uiClientRenderable(pages[i]) {
-            out = out + uiEmitDataRoute(
-                pages[i],
-                i,
-                uiLayoutChain(pages[i], layouts),
-                uiErrorIndex(pages[i], errors),
-            )
-        }
-        i = i + 1
+    let mut none = vyrn"uiRouteNotFound()"
+    if missingError >= 0 {
+        let chain = uiLayoutChain(missing, layouts)
+        out = out + uiEmitErrDoc(missing, pages.length, chain, missingError, sheet)
+        let args = uiUnderLayouts(vyrn"req.path", vyrn"uiPe", chain)
+        none = vyrn"uiMissing(req)"
+        out = out + vyrn"""
+            fn uiMissing(req: Request) -> Response {
+                let uiPe = PageError { status: 404, message: "Not Found" }
+                return \{uiNs("uiErrDoc", pages.length)}(\{args})
+            }
+
+            """
     }
-    return out + uiEmitRouteFn(pages, anyClientPage, sheet) + uiEmitMountable(call, pages)
+    return out + uiEmitRouteFn(pages, anyClientPage, sheet, none) + uiEmitMountable(call, pages)
 }
 
 /// The style sheet of a router that reaches a `.vyx` module: `uiVyxSheet()`, every
@@ -2267,49 +2337,60 @@ gen fn uiVyxRuntime(pages: Array<UiPageInfo>, layouts: Int64, errors: Int64) -> 
         i = i + 1
     }
     let mut pulls = vyrn""
+    let mut asks: Array<Code> = []
     for m in mods {
         pulls = pulls + vyrn"""
-            for chunk in \{m} {
-                uiVyxKeep(seen, chunk)
-            }
+            uiVyxKeep(seen, \{m})
             """
+        asks.push(vyrn"uiVyxHasRule(\{m})")
     }
     return vyrn"""
         import { Head, sheetBefore } from "std/web/pages"
-        fn uiVyxKeep(seen: modify Array<String>, chunk: String) {
-            for s in seen {
-                if s == chunk {
-                    return
+        fn uiVyxKeep(seen: modify Map<String, Bool>, chunks: Array<String>) {
+            for chunk in chunks {
+                seen[chunk.copy()] = true
+            }
+        }
+        fn uiVyxHasRule(chunks: Array<String>) -> Bool {
+            for chunk in chunks {
+                if chunk != "" {
+                    return true
                 }
             }
-            seen.push(chunk.copy())
+            return false
         }
         fn uiVyxSheet() -> String {
-            let mut seen: Array<String> = []
+            let mut seen: Map<String, Bool> = [:]
             \{pulls}
             let mut out = ""
-            for s in seen {
+            for s in seen.keys() {
                 out = out + s
             }
             return out
         }
+        // Each page asks this, so it does not build the sheet.
+        fn uiVyxStyled() -> Bool {
+            return \{join(asks, vyrn" || ")}
+        }
         fn uiVyxHead(h: consume Head) -> Head {
-            if uiVyxSheet() == "" {
-                return h
-            }
-            return sheetBefore(h, "/vyx.css")
+            return if uiVyxStyled() { sheetBefore(h, "/vyx.css") } else { h }
         }
 
         """
 }
 
-/// `route(req)`: static routes first, first hit wins. Only a request that
-/// negotiated JSON consults the data channel.
-gen fn uiEmitRouteFn(pages: Array<UiPageInfo>, anyClientPage: Bool, sheet: Bool) -> Code {
+/// `route(req)`: static routes first, first hit wins. A path of no page is the 404, which
+/// is a payload for a request that negotiated JSON, and the document `missing` else.
+gen fn uiEmitRouteFn(
+    pages: Array<UiPageInfo>,
+    anyClientPage: Bool,
+    sheet: Bool,
+    missing: Code,
+) -> Code {
     let mut body = vyrn""
     if sheet {
         body = vyrn"""
-            if req.method == "GET" && req.path == "/vyx.css" {
+            if uiRouteReads(req) && req.path == "/vyx.css" {
                 let sheet = uiVyxSheet()
                 if sheet != "" {
                     return Response.text(200, "text/css", sheet)
@@ -2321,46 +2402,20 @@ gen fn uiEmitRouteFn(pages: Array<UiPageInfo>, anyClientPage: Bool, sheet: Bool)
     for order in uiDispatchOrder(pages) {
         body = body + vyrn"""
             if uiRouteNone(hit) {
-                hit = \{name("uiTry" + order.toString())}(segs)
+                hit = \{uiNs("uiTry", order)}(req, segs)
             }
 
             """
     }
-    if anyClientPage {
-        let mut tries = vyrn""
-        for order in uiDispatchOrder(pages) {
-            if uiClientRenderable(pages[order]) {
-                tries = tries + vyrn"""
-                    if uiRouteNone(dhit) {
-                        dhit = \{name("uiTryData" + order.toString())}(segs)
-                    }
-
-                    """
-            }
-        }
-        // A client page answers JSON; another route its real Response, so the
-        // client hard-navs; a miss the `@error` payload.
-        let answer = vyrn"""
-            return match consume dhit {
-                Some(r) => r,
-                None => match consume hit {
-                    Some(r) => r,
-                    None => uiDataMiss(),
-                },
-            }
-            """
-        body = body + vyrn"""
-            if uiWantsData(req) {
-                let mut dhit: Option<Response> = None
-                \{tries + answer}
-            }
-
-            """
+    let none = if anyClientPage {
+        vyrn"if uiRouteReads(req) && uiWantsData(req) { uiDataMiss() } else { \{missing} }"
+    } else {
+        missing
     }
     let miss = vyrn"""
         return match consume hit {
             Some(r) => r,
-            None => uiRouteNotFound(),
+            None => \{none},
         }
         """
     return vyrn"""
@@ -2665,32 +2720,36 @@ gen fn uiResolveTitleExpr(p: UiPageInfo, ns: Name) -> Code {
 }
 
 /// `resolvePage(path) -> String`: `{found, hasData, lazy, page, title}` JSON
-/// without a round trip, for a path without its query. A dataless page renders at once, a data page
-/// fetches, and a miss falls back to the HTML swap.
+/// without a round trip, for a path without its query. A page with neither data nor
+/// params renders at once and any other fetches. A path of no page, or of one the
+/// bundle does not hold, is a miss, which falls back to the HTML swap.
 gen fn uiEmitResolvePage(pages: Array<UiPageInfo>) -> Code {
     let mut out = vyrn""
     let mut i = 0
     while i < pages.length {
-        if uiClientRenderable(pages[i]) {
-            out = out + uiClientMatchFn(pages[i], i)
-        }
+        out = out + uiClientMatchFn(pages[i], i)
         i = i + 1
     }
-    // The server's order, or a `[slug].vyx` listed before `about.vyx` would
-    // answer a soft nav to /about.
+    // The server's order and all its pages, or `[slug].vyx` would answer a soft nav to
+    // `about.vyrn`.
     let mut hits = vyrn""
     for order in uiDispatchOrder(pages) {
-        if uiClientRenderable(pages[order]) {
-            // A lazy page paints its skeleton before the fetch.
-            let lazy = pages[order].loadLazy
-            let title = uiResolveTitleExpr(pages[order], uiNs("p", order))
-            hits = hits + vyrn"""
-                if \{name("uiClientMatch" + order.toString())}(segs) {
-                    return uiResolveHit(\{pages[order].hasLoad}, \{lazy}, \{uiPageId(pages[order])}, \{title})
-                }
-
-                """
+        let p = pages[order]
+        // The params come from the server, which parses them. A lazy page paints its
+        // skeleton before the fetch.
+        let fetched = p.hasLoad || p.dynNames.length > 0
+        let title = uiResolveTitleExpr(p, uiNs("p", order))
+        let hit = if uiClientRenderable(p) {
+            vyrn"uiResolveHit(\{fetched}, \{p.loadLazy}, \{uiPageId(p)}, \{title})"
+        } else {
+            vyrn"uiResolveMiss()"
         }
+        hits = hits + vyrn"""
+            if \{uiNs("uiClientMatch", order)}(segs) {
+                return \{hit}
+            }
+
+            """
     }
     return out + vyrn"""
         export fn resolvePage(path: String) -> String {
@@ -2732,14 +2791,13 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, ki
         }
         i = i + 1
     }
-    // Only the root `error.vyx` is bundled; the payload does not name one.
     let mut arms = vyrn""
-    if hasErr {
-        out = out + uiGenImport(uiNs("uiErrPg", 0), errGen, errors[0].modPath + ".vyx", kit)
-        arms = vyrn"""
-            if uiPage == "@error" {
+    for k in 0..errors.length {
+        out = out + uiGenImport(uiNs("uiErrPg", k), errGen, errors[k].modPath + ".vyx", kit)
+        arms = arms + vyrn"""
+            if uiPage == "@error" && uiClientStr(uiJ, "at") == \{uiErrorAt(errors[k])} {
                 return match fromJson<PageError>(uiProps) {
-                    Valid(uiPe) => htmlJson(uiErrPg0.errorPage(uiPe)),
+                    Valid(uiPe) => htmlJson(\{uiNs("uiErrPg", k)}.errorPage(uiPe)),
                     Invalid(uiI) => "__vyrn_fallback__",
                 }
             }
@@ -2803,7 +2861,7 @@ gen fn uiHelperBodyText(segs: Array<String>, ty: String) -> String {
 
 /// The text of page 0's [`uiEmitTryFn`], for a test.
 gen fn uiTryFnText(p: UiPageInfo) -> String {
-    return render(uiEmitTryFn(p, 0, "uiTry", "uiRender"))
+    return render(uiEmitTryFn(p, 0))
 }
 
 test "route segments and dynamic detection" {
@@ -2917,6 +2975,7 @@ test "dispatch order answers a static route before a catch-all at the same depth
         hasRespond: false,
         isVyx: true,
         pageArity: 0,
+        headArgs: None,
         paramsModule: "",
         dirPrefix: [],
         loadKind: "",
@@ -2938,6 +2997,7 @@ test "dispatch order answers a static route before a catch-all at the same depth
         hasRespond: false,
         isVyx: true,
         pageArity: 0,
+        headArgs: None,
         paramsModule: "",
         dirPrefix: [],
         loadKind: "",
@@ -2971,6 +3031,7 @@ test "a static segment with reserved bytes is matched decoded, a plain one raw" 
         hasRespond: false,
         isVyx: false,
         pageArity: 0,
+        headArgs: None,
         paramsModule: "",
         dirPrefix: [],
         loadKind: "",

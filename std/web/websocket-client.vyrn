@@ -26,13 +26,13 @@ import {
     Address, Reader, addressOf, answerHead, openWire, requestBytes, say, valueOf,
 } from "std/web/client-connection"
 import { Header, headerOf } from "std/http"
-import { Input, Output } from "std/sockets"
+import { Input, NetError, Output, ReadLimit } from "std/sockets"
 import { isSome } from "std/option"
 import { randomSeed } from "std/random"
-import { timeout } from "std/task"
+import { cancel, sleep, timeout } from "std/task"
 import { acceptOf } from "std/web/websocket-accept"
 import {
-    WebSocket, socketBegin, socketGone, socketHears, socketOver, socketSays,
+    WebSocket, socketBegin, socketGone, socketHears, socketOver, socketSays, socketShut,
 } from "std/web/websocket"
 
 /// Opens a WebSocket to `url`, `ws://` or `wss://`, and waits for the handshake.
@@ -138,10 +138,15 @@ fn carries(
     early: consume Array<UInt8>,
 ) {
     let hearing = fork hears(w.copy(), ear, early)
-    await says(w, mouth)
-    // The server closes its side after it read the close frame. One that does
-    // not is left behind.
-    await timeout(Duration.seconds(5), hearing)
+    let saying = fork says(w.copy(), mouth)
+    await socketShut(w)
+    // What was sent before is still to be written. The server closes its side after it
+    // read the close frame. One that does not read or does not close is left behind.
+    if isSome(await timeout(Duration.seconds(30), saying)) {
+        await timeout(Duration.seconds(5), hearing)
+    } else {
+        cancel(hearing)
+    }
     socketOver(w)
 }
 
@@ -201,6 +206,45 @@ fn maskedFrames(b: Array<UInt8>) -> Array<UInt8> {
         at = from + n
     }
     return out
+}
+
+/// The two directions of a server that is there and does nothing.
+type Deaf = {}
+
+impl Input for Deaf {
+    fn read(self, most: ReadLimit) -> Result<Array<UInt8>, NetError> {
+        await sleep(Duration.hours(1))
+        return Ok([])
+    }
+
+    fn readWithin(
+        self,
+        limit: Duration,
+        most: ReadLimit
+    ) -> Result<Option<Array<UInt8>>, NetError> {
+        await sleep(limit)
+        return Ok(None)
+    }
+
+    fn readExactly(self, n: Int64) -> Result<Array<UInt8>, NetError> {
+        return await self.read(1)
+    }
+}
+
+impl Output for Deaf {
+    fn write(self, b: Array<UInt8>) -> Result<Bool, NetError> {
+        await sleep(Duration.hours(1))
+        return Ok(true)
+    }
+}
+
+test "a close ends a socket whose server takes nothing" {
+    let w = socketBegin(0, false)
+    let t = fork carries(w.copy(), Deaf {}, Deaf {}, [])
+    await w.sendText("into the void")
+    await sleep(Duration.seconds(1))
+    w.close(1000)
+    assert(isSome(await timeout(Duration.seconds(40), t)))
 }
 
 test "a client masks each of its frames" {

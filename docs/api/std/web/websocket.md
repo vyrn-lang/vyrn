@@ -96,7 +96,8 @@ fn WebSocket.close(self: WebSocket, code: CloseCode) -> Unit
 
 Closes the socket with `code` once what was sent is written: 1000 for a
 talk that is over, 1001 for a server that stops, 4000 to 4999 for a
-meaning of the program's own. Does not wait.
+meaning of the program's own. Does not wait. Messages that came and nobody
+received are gone.
 
 ## WebSocket.subscribe
 

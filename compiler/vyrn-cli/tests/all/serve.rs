@@ -232,7 +232,7 @@ fn handle(req: Request) -> Response {
         ("//admin/secrets", 404),
         ("//area/secrets", 404),
         ("/%2561dmin", 404),
-        ("admin", 404),
+        ("http://localhost/%61dmin", 403),
     ];
     let mut wrong = String::new();
     for (target, status) in asked {
@@ -335,6 +335,16 @@ import { Request, Response } from "std/http"
         let first = next_response(&mut c);
         assert!(first.ends_with("\r\n\r\n/a1"), "{first}");
         assert!(!first.contains("Connection:"), "{first}");
+        // An empty line between two requests is no request.
+        c.write_all(b"\r\n\r\n").expect("write");
+        c.write_all(("\r\n".to_string() + &post("/l", "0", "")).as_bytes())
+            .expect("write");
+        assert!(next_response(&mut c).ends_with("\r\n\r\n/l0"));
+        c.write_all(b"\r").expect("write");
+        std::thread::sleep(Duration::from_millis(100));
+        c.write_all(("\n".to_string() + &post("/m", "0", "")).as_bytes())
+            .expect("write");
+        assert!(next_response(&mut c).ends_with("\r\n\r\n/m0"));
         // A client may ask before it sends a body.
         let asks = "POST /ask HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\
                     Expect: 100-continue\r\n\r\n";
@@ -796,6 +806,66 @@ import { Limits, Listen, serveWithin, serverStats, usualLimits } from "std/web/s
     }
 }
 
+/// A client that stops in a request is told so. One that sends a large body for longer than
+/// `Limits.request`, a mebibyte of it in time, is answered.
+#[test]
+fn a_slow_request_is_answered_408_and_a_long_upload_is_taken() {
+    let src = r#"
+fn answer(req: Request) -> Response {
+    return Response.text(200, "text/plain", req.body.length.toString())
+}
+fn main() -> Int64 {
+    let usual = usualLimits()
+    return await serveWithin(
+        answer,
+        Listen { host: "127.0.0.1", port: 0 },
+        Limits {
+            body: usual.body,
+            request: Duration.seconds(1),
+            idle: usual.idle.copy(),
+            stop: usual.stop.copy(),
+            write: usual.write.copy(),
+        },
+    )
+}
+import { Duration } from "std/time/duration"
+import { Request, Response } from "std/http"
+import { Limits, Listen, serveWithin, usualLimits } from "std/web/server"
+"#;
+    for s in programs(src) {
+        let upload = |length: usize, piece: usize| {
+            let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+            write!(c, "PUT /u HTTP/1.1\r\nHost: localhost\r\n").expect("write");
+            write!(c, "Content-Length: {length}\r\nConnection: close\r\n\r\n").expect("write");
+            let from = Instant::now();
+            let mut sent = 0;
+            // A write fails once the server answered and closed.
+            while sent < length && c.write_all(&vec![b'a'; piece]).is_ok() {
+                sent += piece;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let mut got = Vec::new();
+            c.read_to_end(&mut got).ok();
+            (String::from_utf8_lossy(&got).into_owned(), from.elapsed())
+        };
+        let (long, took) = upload(4 << 20, 1 << 18);
+        assert!(took > Duration::from_millis(1500), "{took:?}");
+        assert!(long.ends_with("\r\n\r\n4194304"), "{long}");
+        let (slow, _) = upload(50, 1);
+        wait_for(&s.stderr, "PUT /u -> 408", Duration::from_secs(5));
+        // A byte that came after the answer may reset the connection before it is read.
+        assert!(
+            slow.is_empty() || slow.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
+            "{slow}"
+        );
+        let (_, head) = request_raw(s.server.port, "GET / HTTP/1.1\r\nHost");
+        assert!(
+            head.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
+            "{head}"
+        );
+    }
+}
+
 /// A page of metrics counts what the server answered, with the program's own.
 #[test]
 fn a_server_counts_its_answers() {
@@ -984,6 +1054,89 @@ import { Request, Response } from "std/http"
         );
         assert_eq!(status, "HTTP/1.1 200 OK", "stderr:\n{err}");
         assert_eq!(body, "300");
+    }
+}
+
+/// A server keeps its instance after a trap. A function that had module state as a `modify`
+/// argument and moved its block leaves the new block there, so the next request reads what the
+/// failed one wrote, not freed memory.
+#[test]
+fn a_trap_in_a_function_that_grows_module_state_leaves_it_whole() {
+    let src = r#"
+type Box = { items: Array<Int64>, n: Int64 }
+
+let mut xs: Array<Int64> = []
+let mut box: Box = Box { items: [], n: 0 }
+let mut names: Map<String, Int64> = [:]
+let mut rows: Array<Array<Int64>> = []
+
+fn checked(n: Int64) -> Int64 {
+    if n == 13 { panic("thirteen") }
+    return n
+}
+
+fn grow(v: modify Array<Int64>) {
+    for i in 0..30 { v.push(checked(i)) }
+}
+
+fn pass(v: modify Array<Int64>) { grow(v) }
+
+fn growMap(m: modify Map<String, Int64>) {
+    for i in 0..30 { m["key \{i}"] = checked(i) }
+}
+
+fn sum(v: Array<Int64>) -> Int64 {
+    let mut s = 0
+    for x in v { s += x }
+    return s
+}
+
+fn handle(req: Request) -> Response {
+    match req.path {
+        "/fill" => {
+            xs = [100, 200]
+            box = Box { items: [100, 200], n: 0 }
+            names = ["a": 100, "b": 200]
+            rows = [[1], [100, 200]]
+        }
+        "/array" => { grow(xs) }
+        "/passed" => { pass(xs) }
+        "/field" => { pass(box.items) }
+        "/element" => { pass(rows[1]) }
+        "/map" => { growMap(names) }
+        _ => {
+            // Blocks of every size a freed one could have, so a stale pointer reads these.
+            let mut all: Array<Array<Int64>> = []
+            for i in 0..60 {
+                let mut a: Array<Int64> = []
+                for j in 0..i { a.push(7777) }
+                all.push(a)
+            }
+        }
+    }
+    let mut m = 0
+    for k in names { m += names[k] ?? 0 }
+    let arrays = "\{sum(xs)} \{sum(box.items)} \{sum(rows[1])}"
+    return Response.text(200, "text/plain", "\{arrays} \{m}")
+}
+import { panic } from "std/assert"
+import { Request, Response } from "std/http"
+"#;
+    for s in servers(src) {
+        for (path, left) in [
+            ("/array", "378 300 300 300"),
+            ("/passed", "378 300 300 300"),
+            ("/field", "300 378 300 300"),
+            ("/element", "300 300 378 300"),
+            ("/map", "300 300 300 378"),
+        ] {
+            assert_eq!(get(s.server.port, "/fill").1, "300 300 300 300");
+            let (status, _) = get(s.server.port, path);
+            assert_eq!(status, "HTTP/1.1 500 Internal Server Error", "{path}");
+            for _ in 0..3 {
+                assert_eq!(get(s.server.port, "/state").1, left, "{path}");
+            }
+        }
     }
 }
 
@@ -1246,6 +1399,28 @@ import { Request, Response } from "std/http"
     assert!(said.iter().all(|b| *b == said[0]), "{said:?}");
 }
 
+/// The transactions of SQLite that run are the state of one worker, and end in the request.
+#[test]
+fn workers_take_a_handle_with_a_transaction_of_sqlite() {
+    let s = start_server_on(
+        r#"
+fn kept() -> Result<Int64, SqlError> {
+    let db = Sqlite.open(":memory:")?
+    return db.transaction(tx -> tx.query(sql"SELECT 7")?.value<Int64>())
+}
+
+fn handle(req: Request) -> Response {
+    return Response.text(200, "text/plain", "\{kept() ?? 0}")
+}
+import { Database, SqlError, sql } from "std/database/sql"
+import { Sqlite } from "std/database/sqlite"
+import { Request, Response } from "std/http"
+"#,
+        &["--workers", "2"],
+    );
+    assert_eq!(get(s.server.port, "/").1, "7");
+}
+
 /// A socket is not in the memory each worker starts from a copy of.
 #[test]
 fn workers_are_refused_when_main_leaves_a_connection_open() {
@@ -1359,7 +1534,72 @@ fn the_response_header_map_reaches_the_wire() {
     assert_eq!(status, "HTTP/1.1 200 OK", "{raw}");
     assert!(raw.contains("\r\nETag: \"abc\"\r\n"), "{raw}");
     assert!(raw.contains("\r\nCache-Control: max-age=60\r\n"), "{raw}");
-    assert!(raw.contains("\r\nContent-Type: text/plain\r\n"), "{raw}");
+    assert!(
+        raw.contains("\r\nContent-Type: text/plain; charset=utf-8\r\n"),
+        "{raw}"
+    );
+}
+
+/// Every answer says when it was made (RFC 9110, section 6.6.1): a handler's, a refusal
+/// and a stream's.
+#[test]
+fn every_answer_has_its_date() {
+    let s = start_server_on(SSE_SRC, &[]);
+    for (ask, status) in [
+        ("GET /steps HTTP/1.1\r\nHost: localhost", "200"),
+        ("GET /empty HTTP/1.1\r\nHost: localhost", "204"),
+        ("HEAD /live HTTP/1.1\r\nHost: localhost", "200"),
+        ("GET /steps HTTP/1.1\r\nHost: evil.example", "403"),
+        ("GET", "400"),
+    ] {
+        let (line, raw) = request_raw(
+            s.server.port,
+            &format!("{ask}\r\nConnection: close\r\n\r\n"),
+        );
+        assert!(line.contains(status), "{raw}");
+        let dates: Vec<&str> = raw.lines().filter(|l| l.starts_with("Date: ")).collect();
+        assert_eq!(dates.len(), 1, "{raw}");
+        assert!(dates[0].ends_with(" GMT"), "{raw}");
+    }
+}
+
+/// A client waits for another answer after a status below 200, and reads the body as the
+/// start of it. Such a status, and one that is no three digits, is the handler's fault.
+#[test]
+fn a_status_that_ends_no_request_is_a_500() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    let code = Int64.parse(req.query) ?? 200
+    return Response.text(code, "text/plain", "hello")
+}
+import { Request, Response } from "std/http"
+"#;
+    let s = start_server_on(src, &[]);
+    for (code, status) in [
+        ("100", "500"),
+        ("101", "500"),
+        ("103", "500"),
+        ("0", "500"),
+        ("-7", "500"),
+        ("1000", "500"),
+        ("99999", "500"),
+        ("200", "200"),
+        ("999", "999"),
+    ] {
+        let (line, body) = get(s.server.port, &format!("/?{code}"));
+        assert!(
+            line.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{code}: {line}"
+        );
+        let wanted = if status == "500" {
+            "internal error"
+        } else {
+            "hello"
+        };
+        assert_eq!(body, wanted, "{code}");
+    }
+    let wanted = "GET /?100 -> 500 (the handler answered with status 100)";
+    wait_for(&s.stderr, wanted, Duration::from_secs(5));
 }
 
 #[test]
@@ -1499,12 +1739,18 @@ fn production_stops(port: u16) {
 /// passes, and returns the connection still open. The deadline keeps an endless
 /// stream from hanging the suite.
 fn open_stream(port: u16, path: &str, want: usize) -> (TcpStream, String) {
+    open_stream_as("GET", port, path, want)
+}
+
+fn open_stream_as(method: &str, port: u16, path: &str, want: usize) -> (TcpStream, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
     stream
         .write_all(
-            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n")
-                .as_bytes(),
+            format!(
+                "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n"
+            )
+            .as_bytes(),
         )
         .expect("write request");
     stream.flush().ok();
@@ -1551,6 +1797,34 @@ fn a_stream_answers_with_frames_and_no_content_length() {
             "and the second:\n{after}"
         );
         drop(live);
+    }
+}
+
+/// A `HEAD` of an endless stream is its head (RFC 9110, section 9.3.2), and the producer
+/// stops after the frame that decides the status.
+#[test]
+fn a_head_of_a_stream_is_answered_with_its_head() {
+    for s in servers(SSE_SRC) {
+        let ask = |path: &str| {
+            let (_, raw) = open_stream_as("HEAD", s.server.port, path, 1 << 16);
+            raw
+        };
+        let live = ask("/live");
+        assert!(live.starts_with("HTTP/1.1 200 OK\r\n"), "{live}");
+        assert!(live.ends_with("\r\n\r\n"), "a body after the head:\n{live}");
+        let (_, steps) = get(s.server.port, "/steps");
+        assert_eq!(steps, "1", "steps of the feed");
+        assert!(ask("/empty").starts_with("HTTP/1.1 204 "));
+        wait_for(
+            &s.stderr,
+            "HEAD /live -> 200 (stream)",
+            Duration::from_secs(5),
+        );
+        wait_for(
+            &s.stderr,
+            "HEAD /empty -> 204 (stream)",
+            Duration::from_secs(5),
+        );
     }
 }
 

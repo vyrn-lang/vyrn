@@ -74,6 +74,8 @@ enum {
     VYRN_TRAY_CHOSEN  /* words: 1 the entry's place, 2 whether it is checked */
 };
 int32_t vyrn_window_next(int64_t wait, int64_t* words, int64_t n, double* at, int64_t m);
+/* Nothing, on another thread: its answer tells the program's clock that time went by. */
+void vyrn_window_woke(void);
 /* The text of the event `vyrn_window_next` gave last. */
 const char* vyrn_window_text(void);
 

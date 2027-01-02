@@ -342,6 +342,29 @@ try {
           await press(key);
           assert.equal(await shown(`${root} [role=menu]`), false, why);
         }
+        await focus(`${root} [aria-haspopup=menu]`);
+        await press("ArrowDown");
+        await settled();
+        await press("o");
+        await press(" ");
+        assert.deepEqual([await shown(`${root} [role=menu]`), await run("location.hash")], [false, "#first"], "Space follows a link");
+        await run('history.replaceState(null, "", "/")');
+      });
+
+      await test(`std/${kit}: a menu item that is off does nothing`, async () => {
+        await goto(url);
+        await run(`(() => {
+          window.ran = 0;
+          for (const item of document.querySelectorAll("${root} [role=menu]:first-of-type > [role=menuitem]")) {
+            item.setAttribute("aria-disabled", "true");
+            item.addEventListener("click", () => (window.ran += 1));
+          }
+        })()`);
+        await focus(`${root} [aria-haspopup=menu]`);
+        await press("ArrowDown");
+        await settled();
+        for (const key of ["Enter", "o", "Enter", " "]) await press(key);
+        assert.deepEqual([await shown(`${root} [role=menu]`), await focused(), await run("window.ran"), await run("location.hash")], [true, "Open source", 0, ""]);
       });
 
       await test(`std/${kit}: a list inside a menu is worked with the keyboard`, async () => {
@@ -810,6 +833,12 @@ try {
       assert.equal(await run('document.querySelector("#day").validationMessage'), "This day is taken.");
     });
 
+    await test("a calendar of a page whose lang is no language tag speaks the browser's", async () => {
+      await goto(url);
+      for (const lang of ["de", "en_US"]) await run(`document.documentElement.lang = "${lang}"; document.dispatchEvent(new Event("vyrn:nav-end"))`);
+      assert.equal(await run('document.querySelector("[data-kit=components] [data-dates] h2").textContent'), "December 2026");
+    });
+
     await test("a date picker opens on its day, fills its field and gives the focus back", async () => {
       await goto(url);
       await focus("[popovertarget=due-calendar]");
@@ -867,6 +896,11 @@ try {
       assert.equal(await run('document.querySelector("[name=view]:checked").value'), "a");
     });
 
+    await test("a select whose value is no choice is empty, and a required one is not sent", async () => {
+      await goto(url);
+      assert.deepEqual(await run('(({ value, validity, selectedOptions: [o] }) => [value, validity.valueMissing, o.hidden])(document.querySelector("#plan-gone"))'), ["", true, true]);
+    });
+
     await test("a code is one field, held to its length and its digits", async () => {
       await goto(url);
       await focus("#code");
@@ -918,6 +952,19 @@ try {
         look();
       })`);
       assert.equal(said, true);
+      await goto(url);
+      await run('window.icon = document.querySelector("[data-copy]").appendChild(document.createElement("i"))');
+      await click("[data-copy]");
+      const back = await run(`new Promise((done) => {
+        const button = document.querySelector("[data-copy]");
+        let gone = false;
+        const look = () => {
+          gone ||= !window.icon.isConnected;
+          return (gone && !button.dataset.state) ? done(window.icon.isConnected) : requestAnimationFrame(look);
+        };
+        look();
+      })`);
+      assert.equal(back, true, "what stood in the button comes back");
     });
 
     await test("the list of sections marks the one being read", async () => {

@@ -558,6 +558,8 @@ bool vyrn_window_cursor(int32_t shape) {
     return ok(made[shape] && SDL_SetCursor(made[shape]));
 }
 
+void vyrn_window_woke(void) {}
+
 bool vyrn_window_dark(void) { return SDL_GetSystemTheme() == SDL_SYSTEM_THEME_DARK; }
 
 bool vyrn_window_copy(const char* text) { return ok(SDL_SetClipboardText(text)); }

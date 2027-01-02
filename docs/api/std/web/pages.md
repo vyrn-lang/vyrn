@@ -22,7 +22,7 @@ fn handle(req: Request) -> Response {
 A page module exports what the `Page` contract below allows. A page with
 `[bracket]` segments exports `type Params`, whose field names must equal the
 segments; a segment that does not parse as its type is a 404 before user
-code runs. The router module exports `route(req: Request) -> Response`,
+code runs. A page answers GET and HEAD, and any other method is a 405. The router module exports `route(req: Request) -> Response`,
 `type RoutePath` (the regex of every route), and a typed URL helper per
 route. A Params mismatch, an unsupported param type or a route collision
 fails the load with a report at the page module.

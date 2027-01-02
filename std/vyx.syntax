@@ -46,8 +46,9 @@ VyxElem = !'</' '<' tag:VyxTagName tagGap many attrs:VyxAttr until ('>' / '/>' /
 VyxTagName = tagName fail ^NoTag
 VyxKids = '>' comments (nodes:VyxNode comments)* close:VyxClose?
 VyxClose = '</' name:closeName closeRest
-VyxAttr = (evt:'@' / dyn:':')? name:VyxAttrName blank
-          ('=' blank (value:attrValue / ^AttrUnquoted@name))? tagGap
+VyxAttr = (&('@' / ':' / 'v-') (evt:'@' / dyn:':')? name:VyxAttrName blank
+           ('=' blank (value:(codeString / codeChars) / ^AttrUnquoted@name))?
+          / name:VyxAttrName blank ('=' blank (value:(textString / textChars) / ^AttrUnquoted@name))?) tagGap
 VyxAttrName = attrName fail ^AttrName
 
 anyPart = (!'<script>' !'<template>' .)*
@@ -60,14 +61,19 @@ scriptPart = '<script>' code '</script>'?
 // A script: a string or a comment hides a close tag.
 code = (codeString / '//' (!'\n' .)* / '/*' (!'*/' .)* '*/'? / !'</script>' .)*
 codeString = '"' ('\\' . / [^"])* '"'?
+codeChars = '\'' ('\\' . / [^'])* '\''?
 
 // A template's extent: a comment or a tag hides a close tag, a nested template has its
-// own, and `<` in text opens a tag.
+// own, and `<` in text opens a tag. A quote ends the text of an attribute, and in code a
+// backslash keeps one.
 markup = ([^<] / '<!--' (!'-->' .)* '-->'? / nested / !'</template>' tagSkip)*
 nested = '<template' &([ \t\r\n>/] / eof) openRest markup '</template>'?
-openRest = (!'/>' !'>' (quoted / .))* '>'
-tagSkip = '<' (quoted / [^>])* '>'?
-quoted = '"' ('\\' . / [^"])* '"'? / '\'' ('\\' . / [^'])* '\''?
+openRest = (!'/>' !'>' (plain / quoted / .))* '>'
+tagSkip = '<' (plain / quoted / [^>])* '>'?
+plain = [ \t\r\n] !'v-' attrName blank '=' blank (textString / textChars)
+quoted = codeString / codeChars
+textString = '"' [^"]* '"'?
+textChars = '\'' [^']* '\''?
 
 // A style block's extent: a comment or a string hides a close tag. Its rules: a
 // rule's selector is the text before its `{`, an at-rule's block holds rules or
@@ -98,7 +104,6 @@ tagName = [A-Za-z0-9_-]+ ('.' [A-Za-z0-9_-]+)?
 closeName = [A-Za-z0-9_.-]*
 closeRest = [^>]* '>'?
 attrName = [A-Za-z0-9_-]+
-attrValue = '"' ('\\' . / [^"])* ('"' / eof) / '\'' ('\\' . / [^'])* ('\'' / eof)
 
 // What the text before a cursor leaves open: the tag a cursor completes in, and the word
 // typed there. It refuses nothing, because text being typed is broken.

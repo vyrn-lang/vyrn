@@ -38,8 +38,9 @@ fn csrfToken(key: CsrfKey, session: String, time: Duration) -> String
 ```
 
 A token for `session`, valid for `time`. `session` is what names the
-user's session on every request, such as the session cookie's value. Its
-characters are letters, digits, `-` and `_`, so it needs no escape in HTML
+user's session on every request, such as the session cookie's value. Give no token to a
+visitor without a session: one for `""`, or for any text that two visitors share, lets
+each of them send a form as the other. The token's characters are letters, digits, `-` and `_`, so it needs no escape in HTML
 or a URL.
 
 ## csrfValid
@@ -49,4 +50,5 @@ fn csrfValid(key: CsrfKey, session: String, token: String) -> Bool
 ```
 
 Whether `token` is one `csrfToken` made with `key` for `session` and its time
-has not run out.
+has not run out. An empty `session` has no valid token: it names every visitor
+without a session, so one visitor's token would serve for all.

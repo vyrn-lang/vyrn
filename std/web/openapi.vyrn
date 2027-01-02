@@ -14,7 +14,8 @@
 /// `rpcServer(module)`: `/rpc/add`.
 ///
 /// The document holds one `POST` path per procedure in declaration
-/// order, with a `200` response and the `422` Issues shape `std/web/rpc` returns, and
+/// order, with the responses `std/web/rpc` gives: a `200` with the result or a `204` without
+/// one, and a `422` with the issues of a request, `RpcIssues`, if the procedure takes one. It has
 /// one `components/schemas` entry per type in the reachable closure,
 /// sorted by name. Each schema body is a runtime `jsonSchema()` call, because
 /// `moduleInterface` carries only a scalar's shallow bounds; each is a compile-time
@@ -87,17 +88,23 @@ fn oaIsNamedType(spelling: String, iface: ModuleInterface) -> Bool {
     return false
 }
 
-/// The JSON Schema of the `{ issues: [{ key, path, message }] }` body `std/web/rpc` returns on a 422.
-fn oaIssuesSchema() -> String {
-    return "{\"type\":\"object\",\"properties\":{\"issues\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"message\":{\"type\":\"string\"}},\"required\":[\"key\",\"path\",\"message\"]}}},\"required\":[\"issues\"]}"
+/// The component of the body `std/web/rpc` returns on a 422. No type of the api has this
+/// name, because the router declares it too.
+fn oaIssuesName() -> String {
+    return "RpcIssues"
 }
 
-/// A `$ref` to the named return type's component, `{"type":"null"}` for a `Unit`
-/// return, or `{}` for a bare type.
-fn oaResponseSchema(f: FnInfo, iface: ModuleInterface) -> String {
-    if f.ret == "" {
-        return "{\"type\":\"null\"}"
+/// Whether `t` may have a rule that calls a function. `jsonSchema` refuses such a type on
+/// its own, and states it as a part of another.
+fn oaMayCall(t: TypeInfo) -> Bool {
+    return match t.source.indexOf(" where ") {
+        Some(at) => t.source.substring(at, t.source.byteLength).contains("("),
+        None => false,
     }
+}
+
+/// A `$ref` to the named return type's component, or `{}` for a bare type.
+fn oaResponseSchema(f: FnInfo, iface: ModuleInterface) -> String {
     if oaIsNamedType(f.ret, iface) {
         return "{\"$ref\":\"#/components/schemas/" + f.ret + "\"}"
     }
@@ -124,11 +131,17 @@ fn oaPathValue(op: RpcOperation, iface: ModuleInterface) -> String {
     }
     body = body + "\"responses\":{"
     body = body
-        + "\"200\":{\"description\":\"success\",\"content\":{\"application/json\":{\"schema\":"
-        + oaResponseSchema(f, iface) + "}}},"
-    body = body
-        + "\"422\":{\"description\":\"request validation failed\",\"content\":{\"application/json\":{\"schema\":"
-        + oaIssuesSchema() + "}}}"
+        + (if f.ret == "" {
+            "\"204\":{\"description\":\"success, with no body\"}"
+        } else {
+            "\"200\":{\"description\":\"success\",\"content\":{\"application/json\":{\"schema\":"
+                + oaResponseSchema(f, iface) + "}}}"
+        })
+    if f.params.length == 1 {
+        body = body
+            + ",\"422\":{\"description\":\"request validation failed\",\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/"
+            + oaIssuesName() + "\"}}}}"
+    }
     body = body + "}}}"
     return body
 }
@@ -164,9 +177,28 @@ gen fn oaModule(source: String, mounted: RpcMounted) -> Code {
         let mut schemas: Array<JsonField> = []
 
         """
-    for n in oaSorted(oaTypeNames(iface)) {
+    let mut names = oaTypeNames(iface)
+    if mounted.operations.any(op -> op.procedure.params.length == 1) {
+        names.push(oaIssuesName())
+    }
+    let mut decls = vyrn"""
+
+        type OaIssues = { issues: Array<Issue> }
+        """
+    for n in oaSorted(names) {
+        let mut schema = vyrn"oaSchema(\{n}, jsonSchema<\{name(n)}>())"
+        if n == oaIssuesName() {
+            schema = vyrn"oaSchema(\{n}, jsonSchema<OaIssues>())"
+        } else if iface.types.any(t -> t.name == n && oaMayCall(t)) {
+            let holder = name("OaHolds" + n)
+            decls = decls + vyrn"""
+
+                type \{holder} = { held: \{name(n)} }
+                """
+            schema = vyrn"oaHeldSchema(\{n}, jsonSchema<\{holder}>())"
+        }
         body = body + vyrn"""
-            schemas.push(JsonField { key: \{n}, value: oaSchema(\{n}, jsonSchema<\{name(n)}>()) })
+            schemas.push(JsonField { key: \{n}, value: \{schema} })
 
             """
     }
@@ -185,7 +217,7 @@ gen fn oaModule(source: String, mounted: RpcMounted) -> Code {
     // every arm: a return is owned, so returning a `read` parameter would hand
     // back a borrow. The document is built once per process: it is constant,
     // and callers ask for it per HTTP request.
-    return importBlock(iface, "", []) + vyrn"""
+    return importBlock(iface, "", []) + decls + vyrn"""
 
         import { Json, JsonField, emitPretty, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
         import { parseJson } from "std/json/reader"
@@ -216,6 +248,41 @@ gen fn oaModule(source: String, mounted: RpcMounted) -> Code {
         }
         fn oaSchema(id: String, schema: String) -> Json {
             return oaWithId(id, oaNode(schema))
+        }
+        fn oaPart(j: Json, key: String) -> Json {
+            return match j {
+                JObj(fs) => oaPartIn(fs, key),
+                JNull => JNull,
+                JBool(b) => JNull,
+                JNum(n) => JNull,
+                JStr(s) => JNull,
+                JArr(a) => JNull,
+            }
+        }
+        fn oaPartIn(fs: Array<JsonField>, key: String) -> Json {
+            for f in fs {
+                if f.key == key {
+                    return f.value.copy()
+                }
+            }
+            return JNull
+        }
+        /// The schema of the type `id` out of the schema of a record that holds it.
+        fn oaHeldSchema(id: String, schema: String) -> Json {
+            let whole = oaNode(schema)
+            let defs = oaPart(whole, "$defs")
+            let mut out: Array<JsonField> = [JsonField { key: "$schema", value: oaPart(whole, "$schema") }]
+            if let JObj(own) = oaPart(defs, id) {
+                for f in consume own {
+                    out.push(f)
+                }
+            }
+            // The holder refers to the type once; a second time is the type itself.
+            let inside = schema.split("#/$defs/").length > 2
+            if inside {
+                out.push(JsonField { key: "$defs", value: defs })
+            }
+            return oaObjWithId(id, out)
         }
         let mut oaDocCache: String = ""
         /// The OpenAPI 3.1 document of these procedures (deterministic, byte-stable).

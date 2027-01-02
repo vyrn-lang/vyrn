@@ -261,11 +261,11 @@ fn the_base_path_comes_from_the_stem_and_the_codec_is_the_rpc_one() {
         "{src}"
     );
     // `Id` is `Int64`-based, so the captured segment is passed as a NUMBER.
-    assert!(src.contains("httpInput(ps, req.body, [\"id\"])"), "{src}");
+    assert!(src.contains("httpInput(ps, req, [\"id\"])"), "{src}");
     // Decode and encode are the RPC surface's, verbatim: one codec, one 422.
     assert!(src.contains("fromJson<IdReq>(httpInput"), "{src}");
     assert!(
-        src.contains("Invalid(issues) => Some(Response.text(422, \"application/json\", toJson(HttpIssues { issues: issues })))"),
+        src.contains("Invalid(issues) => Some(HttpWireResponse.text(422, \"application/json\", toJson(HttpIssues { issues: issues })))"),
         "{src}"
     );
 }
@@ -288,7 +288,7 @@ fn a_projection_beside_the_procedures_is_not_mounted_as_one() {
     );
     let src = String::from_utf8_lossy(&out.stdout);
     assert!(
-        src.contains("fn rpcHandleUsersById(body: String) -> Response {"),
+        src.contains("fn rpcHandleUsersById(body: String) -> RpcHttpResponse {"),
         "the derived surface is intact:\n{src}"
     );
     // No procedure namespace for it, and no route to its `routes()` export.

@@ -39,7 +39,7 @@ its function one whose queries belong to the transaction.
 ## Postgres.at
 
 ```vyrn
-fn Postgres.at(address: String, most: Int64 where value >= 1 = 10, roots: String = "") -> Postgres
+fn Postgres.at(address: String, most: Int64 where value >= 1 = 10, roots: Option<String> = None) -> Postgres
 ```
 
 The database at `address`, such as

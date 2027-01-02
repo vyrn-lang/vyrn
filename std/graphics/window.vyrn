@@ -64,6 +64,7 @@ extern "window" fn vyrn_window_next(
     words: modify Array<Int64>,
     at: modify Array<Float64>,
 ) -> Int32
+extern "window" fn vyrn_window_woke() effects waits
 extern "window" fn vyrn_window_text() -> Array<UInt8>
 extern "window" fn vyrn_window_path(i: Int64) -> Array<UInt8>
 extern "window" fn vyrn_window_pads() -> Bool
@@ -361,6 +362,7 @@ impl Window {
         high: Int64 where value > 0,
         resizable: Bool = true,
     ) -> Result<Window, WindowError> {
+        whole(title)?
         let ready = vyrn_window_start()
         if ready == 0 {
             return Err(NoWindowLibrary {})
@@ -393,7 +395,9 @@ impl Window {
         return vyrn_window_show(self.at, pixels, Int32(wide), Int32(pixels.length / wide))
     }
 
-    fn setTitle(self, title: String) -> Bool { return vyrn_window_title(self.at, title) }
+    fn setTitle(self, title: String) -> Bool {
+        return whole(title).isSuccess() && vyrn_window_title(self.at, title)
+    }
 
     /// Gives the window the whole screen, or takes it back.
     fn setFullScreen(self, on: Bool) -> Bool { return vyrn_window_full(self.at, on) }
@@ -416,22 +420,31 @@ impl Window {
     /// the answer is the event `FilesChosen` of this window. `kinds` may be empty, and `from` is a
     /// path the dialog begins at.
     fn askFiles(self, kinds: Array<FileKind>, many: Bool = false, from: String = "") -> Bool {
-        return vyrn_window_ask(self.at, 0, listed(kinds), from, many)
+        return whole(from).isSuccess() && vyrn_window_ask(self.at, 0, listed(kinds), from, many)
     }
 
     /// Asks the user where to save a file. `from` may name it.
     fn askSave(self, kinds: Array<FileKind>, from: String = "") -> Bool {
-        return vyrn_window_ask(self.at, 1, listed(kinds), from, false)
+        return whole(from).isSuccess() && vyrn_window_ask(self.at, 1, listed(kinds), from, false)
     }
 
     /// Asks the user for a folder.
     fn askFolder(self, from: String = "") -> Bool {
-        return vyrn_window_ask(self.at, 2, "", from, false)
+        return whole(from).isSuccess() && vyrn_window_ask(self.at, 2, "", from, false)
+    }
+}
+
+/// Refuses a text that C would end at a NUL.
+fn whole(text: String) -> Result<Bool, WindowError> {
+    return if text.contains("\u{0}") { Err(WindowRefused { why: "a text holds a NUL" }) } else {
+        Ok(true)
     }
 }
 
 /// `text` on one line, as `window.h` lists it.
-fn flat(text: String) -> String { return text.replace("\n", " ").replace("\t", " ") }
+fn flat(text: String) -> String {
+    return text.replace("\n", " ").replace("\t", " ").replace("\u{0}", " ")
+}
 
 fn listed(kinds: Array<FileKind>) -> String {
     let mut out = ""
@@ -476,6 +489,7 @@ impl Tray {
         tip: String,
         entries: Array<TrayEntry>,
     ) -> Result<Tray, WindowError> {
+        whole(tip)?
         let ready = vyrn_window_start()
         if ready == 0 {
             return Err(NoWindowLibrary {})
@@ -513,6 +527,13 @@ export fn rumble(pad: Int64, heavy: Float64, light: Float64, time: Duration) -> 
 /// without motion sensors.
 export fn setMotion(pad: Int64, on: Bool) -> Bool {
     return vyrn_window_start() == 1 && vyrn_window_tilts(pad, on)
+}
+
+/// Moves the clock of `sleep` to now, after `windowEvents` waited. That clock stands while the
+/// program computes, and the host takes a wait for an event for that: without this a `sleep`
+/// that follows is over at once. The answer of another thread moves it.
+export to "std/desktop" fn windowsWoke() {
+    await vyrn_window_woke()
 }
 
 /// What happened in the program's windows since the last call. If nothing did, it waits for up
@@ -718,7 +739,7 @@ export fn isDark() -> Bool {
 
 /// Puts `text` on the clipboard.
 export fn copyText(text: String) -> Bool {
-    return vyrn_window_start() == 1 && vyrn_window_copy(text)
+    return whole(text).isSuccess() && vyrn_window_start() == 1 && vyrn_window_copy(text)
 }
 
 /// The text on the clipboard, empty if it holds none.
@@ -746,6 +767,16 @@ test "a gamepad, a dialog and the tray arrive as events" {
     assertEq("\{inputOf(21, [0, 3, 1, 0], none)}", "PadTurned { pad: 3, x: 0.0, y: 0.0, z: 0.0 }")
     assertEq("\{inputOf(22, [2, -1, 0, 0], none)}", "NoFileDialog")
     assertEq("\{inputOf(23, [0, 3, 1, 0], none)}", "TrayChosen { entry: 3, on: true }")
+}
+
+test "a text with a NUL is refused, and the program goes on" {
+    let said = match Window.open("a\u{0}b", 1, 1) {
+        Ok(_) => "a window",
+        Err(e) => e.toString(),
+    }
+    assertEq(said, "the system refused it: a text holds a NUL")
+    assertEq(copyText("a\u{0}b"), false)
+    assertEq(listed([FileKind { name: "a\u{0}b", endings: ["png"] }]), "a b\tpng\n")
 }
 
 test "names with a tab or an end of line stay one entry" {

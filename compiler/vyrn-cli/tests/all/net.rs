@@ -127,3 +127,338 @@ done
 "
     );
 }
+
+/// Runs `src` on both hosts, which have to say `want`.
+fn both_say(name: &str, src: &str, want: &str) {
+    let dir = scratch(name);
+    std::fs::write(dir.join("p.vyrn"), src).expect("write the program");
+    let said = on_both_engines(&dir, "p.vyrn");
+    assert_eq!(said, format!("exit Some(0)\n{want}"));
+}
+
+/// A port outside 0 to 65535 and a host that is not plain digits reach nobody, and a name that
+/// is an address in an odd form is looked up as the address it means.
+#[test]
+fn an_address_is_digits_and_a_port_that_exists() {
+    both_say(
+        "net-addresses",
+        r#"import { print } from "std/io"
+import { Datagrams, NetError, lookupHost } from "std/sockets"
+import { Duration } from "std/time/duration"
+fn run() -> Result<Bool, NetError> {
+    for h in ["2130706433", "0177.0.0.1", "127.1", "::ffff:127.0.0.1", "127.0.0.1"] {
+        print(await lookupHost(h)?)
+    }
+    let a = await Datagrams.open("127.0.0.1", 0)?
+    for (host, port) in [
+        ("127.0.0.1", a.port + 65536),
+        ("127.0.0.1", a.port - 65536),
+        ("2130706433", a.port),
+        ("127.0.0.1", a.port),
+    ] {
+        let sent = match await a.send(host, port, bytes("x")) {
+            Ok(_) => true,
+            Err(_) => false,
+        }
+        let came = match await a.receiveWithin(Duration.millis(100))? {
+            Some(_) => true,
+            None => false,
+        }
+        print("\{sent} \{came}")
+    }
+    return Ok(true)
+}
+fn main() -> Int64 {
+    print("\{await run() ?? false}")
+    return 0
+}
+"#,
+        "[127.0.0.1]\n[127.0.0.1]\n[127.0.0.1]\n[127.0.0.1]\n[127.0.0.1]
+false false\nfalse false\nfalse false\ntrue true\ntrue\n",
+    );
+}
+
+/// A Unix socket is a file: a path that names none is refused.
+#[cfg(unix)]
+#[test]
+fn a_path_that_names_no_file_takes_no_connections() {
+    both_say(
+        "net-paths",
+        r#"import { print } from "std/io"
+import { Listener } from "std/sockets"
+fn main() -> Int64 {
+    for path in ["", "\u{0}hidden", "cut\u{0}.sock", "x".repeat(200), "a.sock"] {
+        match await Listener.openPath(path) {
+            Ok(_) => print("listens"),
+            Err(_) => print("refused"),
+        }
+    }
+    return 0
+}
+"#,
+        "refused\nrefused\nrefused\nrefused\nlistens\n",
+    );
+}
+
+/// A connection that the program closed is read on for a while, and a peer that sends into it
+/// without end holds up no timer.
+#[test]
+fn a_flood_into_a_closed_connection_stops_no_timer() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a port");
+    let port = l.local_addr().expect("the bound port").port();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            std::thread::spawn(move || while s.write_all(&[b'x'; 1 << 20]).is_ok() {});
+        }
+    });
+    let src = r#"import { print } from "std/io"
+import { Connection, NetError } from "std/sockets"
+import { sleep } from "std/task"
+import { monotonic } from "std/time"
+import { Duration } from "std/time/duration"
+fn closed() -> Result<Bool, NetError> {
+    for _ in 0..8 {
+        await Connection.open("127.0.0.1", PORT)?
+    }
+    return Ok(true)
+}
+fn main() -> Int64 {
+    print("\{await closed() ?? false}")
+    let mut longest = Duration.millis(0)
+    for _ in 0..300 {
+        let from = monotonic()
+        await sleep(Duration.millis(1))
+        let took = monotonic() - from
+        longest = if took > longest { took } else { longest }
+    }
+    print(if longest < Duration.millis(100) { "in time" } else { "late by \{longest}" })
+    return 0
+}
+"#;
+    both_say(
+        "net-flood",
+        &src.replace("PORT", &port.to_string()),
+        "true\nin time\n",
+    );
+}
+
+/// A connection that a cancelled accept took keeps its client's address for the next accept,
+/// though the client left: an empty one says that the connection came by a Unix socket.
+#[test]
+fn a_connection_given_back_keeps_the_address_of_its_client() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a port");
+    let port = l.local_addr().expect("the bound port").port();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut b = [0; 16];
+            let n = s.read(&mut b).expect("the port");
+            let own: u16 = std::str::from_utf8(&b[..n]).unwrap().parse().unwrap();
+            let client = std::net::TcpStream::connect(("127.0.0.1", own)).expect("connect");
+            s.write_all(b"1").expect("say that it did");
+            let _ = s.read(&mut b);
+            let now = Some(std::time::Duration::ZERO);
+            (socket2::SockRef::from(&client).set_linger(now)).expect("a reset");
+            drop(client);
+            let _ = s.write_all(b"2");
+        }
+    });
+    let src = r#"import { print } from "std/io"
+import { Connection, Listener, NetError, Socket } from "std/sockets"
+import { cancel } from "std/task"
+let mut doors: Array<Listener> = []
+fn taken() -> String {
+    return match await doors[0].accept() {
+        Ok(c) => "from \{c.peerHost}",
+        Err(e) => "\{e}",
+    }
+}
+fn run() -> Result<Bool, NetError> {
+    doors.push(await Listener.open("127.0.0.1", 0)?)
+    let c = await Connection.open("127.0.0.1", PORT)?
+    await c.write(bytes(doors[0].port.toString()))?
+    await c.read(1)?
+    let t = fork taken()
+    cancel(t)
+    await c.write(bytes("x"))?
+    await c.read(1)?
+    print(await taken())
+    return Ok(true)
+}
+fn main() -> Int64 {
+    print("\{await run() ?? false}")
+    return 0
+}
+"#;
+    both_say(
+        "net-given-back",
+        &src.replace("PORT", &port.to_string()),
+        "from 127.0.0.1\ntrue\n",
+    );
+}
+
+/// A port of this machine where nothing listens takes no connection, though the system may give a
+/// socket that asks for it that very port. Linux gives even ones to a connection.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_connection_is_never_with_itself() {
+    both_say(
+        "net-itself",
+        r#"import { print } from "std/io"
+import { Connection, Listener, NetError } from "std/sockets"
+fn free() -> Int64 {
+    for port in 20000..30000 {
+        if let Ok(l) = await Listener.open("127.0.0.1", 2 * port) {
+            return l.port
+        }
+    }
+    return 0
+}
+fn main() -> Int64 {
+    let port = await free()
+    let mut open = 0
+    for _ in 0..80000 {
+        if let Ok(_) = await Connection.open("127.0.0.1", port) {
+            open = open + 1
+        }
+    }
+    print("\{open}")
+    return 0
+}
+"#,
+        "0\n",
+    );
+}
+
+/// `finish` comes after the writes that wait: the other side reads them whole, then the end.
+#[test]
+fn a_finish_cuts_no_write_off() {
+    both_say(
+        "net-finish",
+        r#"import { print } from "std/io"
+import { Connection, Listener, NetError, Socket } from "std/sockets"
+import { join, sleep } from "std/task"
+import { Duration } from "std/time/duration"
+let mut ends: Array<Connection> = []
+fn write(n: Int64) -> String {
+    return match await ends[0].write(bytes("w".repeat(n))) {
+        Ok(_) => "written",
+        Err(e) => "\{e}",
+    }
+}
+fn finish() -> String {
+    return match await ends[0].finish() {
+        Ok(_) => "finished",
+        Err(e) => "\{e}",
+    }
+}
+fn run() -> Result<Bool, NetError> {
+    let l = await Listener.open("127.0.0.1", 0)?
+    ends.push(await Connection.open("127.0.0.1", l.port)?)
+    let far = await l.accept()?
+    let w = fork write(30000000)
+    await sleep(Duration.millis(20))
+    let f = fork finish()
+    print((await far.readExactly(30000000)?).length)
+    print((await far.read(1)?).length)
+    print("\{await join(w)}, \{await join(f)}")
+    return Ok(true)
+}
+fn main() -> Int64 {
+    match await run() {
+        Ok(_) => print("done"),
+        Err(e) => print("\{e}"),
+    }
+    return 0
+}
+"#,
+        "30000000\n0\nwritten, finished\ndone\n",
+    );
+}
+
+/// A TLS 1.2 server of openssl behind a door. After the client's line `go` the server asks for a
+/// new handshake and says `payday`, and for three seconds the door lets nothing more in.
+#[cfg(unix)]
+fn asks_again(dir: &std::path::Path) -> Option<u16> {
+    use std::process::{Command, Stdio};
+    let fetch = net_dir().join("../fetch");
+    Command::new("openssl").arg("version").output().ok()?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a port");
+    let port = listener.local_addr().expect("the bound port").port();
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        for (k, mut client) in listener.incoming().flatten().enumerate() {
+            let name = format!("{k}.sock");
+            let path = dir.join(&name);
+            // openssl prints the path it listens at, and refuses one over 31 bytes.
+            let mut server = Command::new("openssl")
+                .current_dir(&dir)
+                .args(["s_server", "-tls1_2", "-naccept", "1", "-unix", &name])
+                .args(["-certform", "DER", "-keyform", "DER", "-cert"])
+                .arg(fetch.join("server.der"))
+                .arg("-key")
+                .arg(fetch.join("server.key.der"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("start openssl");
+            let mut inner = loop {
+                match std::os::unix::net::UnixStream::connect(&path) {
+                    Ok(s) => break s,
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                }
+            };
+            let (mut from, mut to) = (inner.try_clone().unwrap(), client.try_clone().unwrap());
+            std::thread::spawn(move || std::io::copy(&mut from, &mut to));
+            let (shut, shuts) = std::sync::mpsc::channel();
+            let mut tell = server.stdin.take().expect("its input");
+            let mut said = server.stdout.take().expect("its output");
+            std::thread::spawn(move || {
+                let (mut all, mut b) = (Vec::new(), [0]);
+                while !all.ends_with(b"go\n") {
+                    said.read_exact(&mut b).expect("the line");
+                    all.push(b[0]);
+                }
+                shut.send(()).expect("shut the door");
+                tell.write_all(b"r\n").expect("ask again");
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                tell.write_all(b"payday\n").expect("say it");
+                let _ = std::io::copy(&mut said, &mut std::io::sink());
+            });
+            let mut b = [0; 65536];
+            while let Ok(n @ 1..) = client.read(&mut b) {
+                if inner.write_all(&b[..n]).is_err() {
+                    break;
+                }
+                if shuts
+                    .recv_timeout(std::time::Duration::from_millis(1))
+                    .is_ok()
+                {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                }
+            }
+            let _ = (server.kill(), server.wait());
+        }
+    });
+    Some(port)
+}
+
+/// A read that gives up keeps what came with a request for a new handshake, whose refusal waits
+/// behind a write that the server does not take.
+#[cfg(unix)]
+#[test]
+fn a_tls_read_waits_for_no_write_on_both_engines() {
+    let dir = scratch("net-tls-again");
+    let Some(port) = asks_again(&dir) else {
+        eprintln!("NOTE: no openssl, so a request for a new handshake is unverified here");
+        return;
+    };
+    let src = std::fs::read_to_string(net_dir().join("asked-again.vyrn")).expect("the program");
+    let root = include_str!("../fetch/root.pem")
+        .replace('\r', "")
+        .replace('\n', "\\n");
+    let src = (src.replace("return 1\n", &format!("return {port}\n"))).replace("PEM", &root);
+    std::fs::write(dir.join("asked-again.vyrn"), src).expect("write the program");
+    let said = on_both_engines(&dir, "asked-again.vyrn");
+    assert_eq!(said, "exit Some(0)\nheard payday\n");
+}

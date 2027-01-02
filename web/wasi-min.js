@@ -57,6 +57,10 @@
 // as a caveat. A module with no section is refused by name rather than guessed
 // at — `vyrn build --target wasm` writes one for every extern.
 
+/// The longest time a browser's timer takes, in milliseconds: 24.8 days. It takes a longer one
+/// for none at all.
+export const LONGEST_TIMER = 2 ** 31 - 1;
+
 const ERRNO_SUCCESS = 0;
 const ERRNO_BADF = 8;
 const ERRNO_NOENT = 44; // no filesystem in a page: every path_open fails
@@ -300,10 +304,9 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       const view = new DataView(memory.buffer);
       let ns;
       if (clockId === 0) {
-        ns =
-          typeof hooks.fixedTime === "number" || typeof hooks.fixedTime === "bigint"
-            ? BigInt(hooks.fixedTime) * 1000000n // ms -> ns
-            : BigInt(Math.round(Date.now() * 1e6));
+        // ms -> ns as a BigInt: above 2^53 a Number rounds into the millisecond before.
+        const fixed = typeof hooks.fixedTime === "number" || typeof hooks.fixedTime === "bigint";
+        ns = BigInt(fixed ? hooks.fixedTime : Date.now()) * 1000000n;
       } else {
         ns = BigInt(Math.round(performance.now() * 1e6));
       }
@@ -483,8 +486,12 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     sleep: (ms) => {
       const id = nextWait++;
       const at = now + Math.max(0, Number(ms));
-      const handle = setTimeout(() => deliverThrough(at, id), Math.max(0, at - real()));
-      due.set(id, { at, handle });
+      const arm = () => {
+        const left = Math.max(0, at - real());
+        const fire = left > LONGEST_TIMER ? arm : () => deliverThrough(at, id);
+        due.set(id, { at, handle: setTimeout(fire, Math.min(left, LONGEST_TIMER)) });
+      };
+      arm();
       return id;
     },
     // A request: the packed fields at `at`, `len` bytes, are copied now and

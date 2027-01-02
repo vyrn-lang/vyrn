@@ -1604,3 +1604,248 @@ fn the_router_serves_and_links_the_component_sheet() {
     assert!(!text.contains("/vyx.css"), "{text}");
     assert!(text.contains("sheet:404:"), "{text}");
 }
+
+/// The output of `app` beside the page files `pages`, each a path and its text.
+fn run_pages(tag: &str, pages: &[(&str, &str)], app: &str) -> String {
+    let dir = scratch(tag);
+    for (path, body) in pages {
+        write(&dir.join("pages").join(path), body);
+    }
+    write(&dir.join("app.vyrn"), app);
+    let out = vyrn()
+        .arg("run")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
+/// A soft navigation shows the page a reload shows, and the page's `data` runs once.
+#[test]
+fn a_soft_navigation_asks_for_the_page_a_reload_shows() {
+    let out = run_pages(
+        "soft",
+        &[
+            (
+                "about.vyrn",
+                "import { el, text, Html } from \"std/html\"\n\
+                 export fn page() -> Html {\n    return el(\"main\", [], [text(\"about\")])\n}\n",
+            ),
+            (
+                "[slug].vyx",
+                "<script>\nimport { ParamQuery, paramQuery } from \"std/web/pages\"\n\
+                 import { print } from \"std/io\"\nparams { slug: String }\n\
+                 type D = { export s: String }\n\
+                 export fn data() -> ParamQuery<Params, D> {\n    return paramQuery(fetch)\n}\n\
+                 fn fetch(p: Params) -> D {\n    print(\"data of \\{p.slug}\")\n    return D { s: p.slug.copy() }\n}\n\
+                 </script>\n<template><main>{{ data.s }}</main></template>\n",
+            ),
+            (
+                "tag/[name].vyx",
+                "<script>\nparams { name: String }\n</script>\n<template><main>tag {{ name }}</main></template>\n",
+            ),
+        ],
+        "import { pages, pagesClient } from \"std/web/pages\"\n\
+         import { route } from pages(\"./pages\")\n\
+         import { renderPage, resolvePage } from pagesClient(\"./pages\")\n\
+         import { Request } from \"std/http\"\nimport { print } from \"std/io\"\n\
+         fn soft(path: String) -> String {\n\
+         let r = route(Request { method: \"GET\", path: path.copy(), query: \"\", headers: [\"accept\": \"application/json\"], body: [] })\n\
+         return r.bodyText() ?? \"\"\n}\n\
+         fn main() -> Int64 {\n\
+         print(soft(\"/about\").contains(\"<main>about</main>\").toString())\n\
+         print(soft(\"/x\"))\n\
+         print(resolvePage(\"/about\"))\n\
+         print(resolvePage(\"/tag/y\"))\n\
+         print(renderPage(soft(\"/tag/y\")))\n\
+         return 0\n}\n",
+    );
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            "true",
+            "data of x",
+            r#"{"page":"/:slug","title":"/:slug","props":{"s":"x"},"params":{"slug":"x"}}"#,
+            r#"{"found":false,"hasData":false,"lazy":false,"page":"","title":""}"#,
+            r#"{"found":true,"hasData":true,"lazy":false,"page":"/tag/:name","title":""}"#,
+            r#"{"El":["main",[],[{"Text":"tag "},{"Text":"y"}]]}"#,
+        ]
+    );
+}
+
+/// A page is read: a write to its address is a 405 that runs none of it, and a write
+/// elsewhere is the 404.
+#[test]
+fn a_write_to_a_page_is_a_405() {
+    let out = run_pages(
+        "writes",
+        &[(
+            "[slug].vyx",
+            "<script>\nimport { ParamQuery, paramQuery } from \"std/web/pages\"\n\
+             import { print } from \"std/io\"\nparams { slug: String }\n\
+             type D = { export s: String }\n\
+             export fn data() -> ParamQuery<Params, D> {\n    return paramQuery(fetch)\n}\n\
+             fn fetch(p: Params) -> D {\n    print(\"data of \\{p.slug}\")\n    return D { s: p.slug.copy() }\n}\n\
+             </script>\n<template><main>{{ data.s }}</main></template>\n\
+             <style>main { color: red }</style>\n",
+        )],
+        "import { pages } from \"std/web/pages\"\nimport { route } from pages(\"./pages\")\n\
+         import { Request } from \"std/http\"\nimport { print } from \"std/io\"\n\
+         fn ask(method: String, path: String) {\n\
+         let r = route(Request { method: method.copy(), path: path.copy(), query: \"\", headers: [\"accept\": \"application/json\"], body: [] })\n\
+         print(\"\\{method} \\{path} \\{r.status} \\{r.header(\"Allow\") ?? \"-\"}\")\n}\n\
+         fn main() -> Int64 {\n\
+         for m in [\"GET\", \"HEAD\", \"POST\", \"DELETE\"] {\n ask(m, \"/x\")\n }\n\
+         ask(\"POST\", \"/x/y\")\nask(\"HEAD\", \"/vyx.css\")\nreturn 0\n}\n",
+    );
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            "data of x",
+            "GET /x 200 -",
+            "data of x",
+            "HEAD /x 200 -",
+            "POST /x 405 GET, HEAD",
+            "DELETE /x 405 GET, HEAD",
+            "POST /x/y 404 -",
+            "HEAD /vyx.css 200 -",
+        ]
+    );
+}
+
+/// The `head` of a `.vyrn` page is read as that of a `.vyx` page is, with what it takes.
+#[test]
+fn the_head_of_a_vyrn_page_is_read() {
+    let page = |given: &str, title: &str, view: &str| {
+        format!(
+            "import {{ empty, Html }} from \"std/html\"\n\
+             import {{ Head, noHead, withTitle, ParamQuery, paramQuery }} from \"std/web/pages\"\n\
+             export fn head({given}) -> Head {{\n    return withTitle(noHead(), \"{title}\")\n}}\n{view}"
+        )
+    };
+    let data = "export type Params = { id: Int64 }\nexport type D = { s: String }\n\
+         export fn data() -> ParamQuery<Params, D> {\n    return paramQuery(fetch)\n}\n\
+         fn fetch(p: Params) -> D {\n    return D { s: \"user\" }\n}\n\
+         export fn page(p: Params, d: D) -> Html {\n    return empty()\n}\n";
+    let out = run_pages(
+        "vyrnhead",
+        &[
+            (
+                "index.vyrn",
+                &page("", "home", "export fn page() -> Html {\n    return empty()\n}\n"),
+            ),
+            ("a/[id].vyrn", &page("d: D", "\\{d.s}", data)),
+            (
+                "b/[id].vyrn",
+                &page("p: Params, d: D", "\\{d.s} \\{p.id}", data),
+            ),
+            (
+                "c/[id].vyrn",
+                &page(
+                    "p: Params",
+                    "c \\{p.id}",
+                    "export type Params = { id: Int64 }\n\
+                     export fn page(p: Params) -> Html {\n    return empty()\n}\n",
+                ),
+            ),
+        ],
+        "import { pages } from \"std/web/pages\"\nimport { route } from pages(\"./pages\")\n\
+         import { Request } from \"std/http\"\nimport { print } from \"std/io\"\n\
+         fn main() -> Int64 {\n\
+         for path in [\"/\", \"/a/7\", \"/b/7\", \"/c/7\"] {\n\
+         let r = route(Request { method: \"GET\", path: path.copy(), query: \"\", headers: [:], body: [] })\n\
+         for l in (r.bodyText() ?? \"\").split(\"\\n\") {\n if l.startsWith(\"<title>\") { print(l) }\n }\n }\n\
+         return 0\n}\n",
+    );
+    let titles = ["home", "user", "user 7", "c 7"].map(|t| format!("<title>{t}</title>"));
+    assert_eq!(out.lines().collect::<Vec<_>>(), titles);
+}
+
+#[test]
+fn a_head_of_a_vyrn_page_that_nothing_can_call_is_reported() {
+    for (given, view, want) in [
+        (
+            "d: String",
+            "fn page() -> Html {\n    return empty()\n}\n",
+            "`head` takes what the page does not have",
+        ),
+        (
+            "",
+            "fn respond() -> Response {\n    return Response.text(200, \"text/plain\", \"\")\n}\n",
+            "both `respond` and `head`",
+        ),
+    ] {
+        let dir = scratch("vyrnheadbad");
+        write(
+            &dir.join("pages/index.vyrn"),
+            &format!(
+                "import {{ empty, Html }} from \"std/html\"\nimport {{ Response }} from \"std/http\"\n\
+                 import {{ Head, noHead }} from \"std/web/pages\"\n\
+                 export fn head({given}) -> Head {{\n    return noHead()\n}}\nexport {view}"
+            ),
+        );
+        write(&dir.join("app.vyrn"), APP);
+        let out = vyrn()
+            .arg("run")
+            .arg(dir.join("app.vyrn"))
+            .output()
+            .expect("run");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && err.contains(want),
+            "{want}:\n{err}"
+        );
+    }
+}
+
+/// A failure shows the nearest `error.vyx`, by a click as by a reload.
+#[test]
+fn a_click_shows_the_nearest_error_page() {
+    let gone = "<script>\nimport { ParamQuery, paramQuery, PageError, notFound } from \"std/web/pages\"\n\
+         params { id: String }\n\
+         export fn data() -> ParamQuery<Params, Result<String, PageError>> {\n    return paramQuery(fetch)\n}\n\
+         fn fetch(p: Params) -> Result<String, PageError> {\n    return Err(notFound(\"no \\{p.id}\"))\n}\n\
+         </script>\n<template><main>{{ data }}</main></template>\n";
+    let out = run_pages(
+        "nearest",
+        &[
+            ("area/[id].vyx", gone),
+            (
+                "area/error.vyx",
+                "<template><main>area {{ error.message }}</main></template>\n",
+            ),
+            ("other/[id].vyx", gone),
+            (
+                "error.vyx",
+                "<template><main>root {{ error.message }}</main></template>\n",
+            ),
+        ],
+        "import { pages, pagesClient } from \"std/web/pages\"\n\
+         import { route } from pages(\"./pages\")\n\
+         import { renderPage } from pagesClient(\"./pages\")\n\
+         import { Request } from \"std/http\"\nimport { print } from \"std/io\"\n\
+         fn ask(path: String, accept: String) -> String {\n\
+         let r = route(Request { method: \"GET\", path: path.copy(), query: \"\", headers: [\"accept\": accept.copy()], body: [] })\n\
+         return r.bodyText() ?? \"\"\n}\n\
+         fn main() -> Int64 {\n\
+         for path in [\"/area/1\", \"/other/2\", \"/missing\"] {\n\
+         let whole = ask(path, \"text/html\")\n\
+         let soft = renderPage(ask(path, \"application/json\"))\n\
+         for name in [\"area \", \"root \"] {\n\
+         print(\"\\{path} \\{name}\\{whole.contains(\"<main>\" + name)} \\{soft.contains(name)}\")\n}\n}\n\
+         return 0\n}\n",
+    );
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            "/area/1 area true true",
+            "/area/1 root false false",
+            "/other/2 area false false",
+            "/other/2 root true true",
+            "/missing area false false",
+            "/missing root true true",
+        ]
+    );
+}

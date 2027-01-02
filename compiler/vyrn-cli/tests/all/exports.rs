@@ -3,6 +3,7 @@
 //!
 //! The generator cache is disabled so a stale entry never masks a regression.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -179,12 +180,12 @@ fn emit_gen_connect_server_shows_the_router_and_dispatchers() {
         "unimplemented:\n{src}"
     );
     assert!(
-        src.contains("fn connectDispatchGetUser(body: String) -> Response"),
+        src.contains("fn connectDispatchGetUser(body: String) -> ConnectHttpResponse"),
         "{src}"
     );
     assert!(
         src.contains(
-            "Valid(input) => Response.text(200, \"application/json\", toJson(getUser(input)))"
+            "Valid(input) => ConnectHttpResponse.text(200, \"application/json\", toJson(getUser(input)))"
         ),
         "{src}"
     );
@@ -193,7 +194,9 @@ fn emit_gen_connect_server_shows_the_router_and_dispatchers() {
         "{src}"
     );
     assert!(
-        src.contains("export fn connectHandle(req: Request) -> Option<Response>"),
+        src.contains(
+            "export fn connectHandle(req: ConnectHttpRequest) -> Option<ConnectHttpResponse>"
+        ),
         "{src}"
     );
     assert!(
@@ -212,7 +215,7 @@ fn emit_gen_connect_server_shows_the_router_and_dispatchers() {
         "unknown-proc prefix:\n{src}"
     );
     assert!(
-        src.contains("fn connectDispatchListTally(body: String) -> Response"),
+        src.contains("fn connectDispatchListTally(body: String) -> ConnectHttpResponse"),
         "{src}"
     );
 }
@@ -243,7 +246,10 @@ fn emit_gen_connect_client_shows_stubs_dispatchers_and_unify() {
         src.contains("if status == 200 { return fromJson<UserResult>(body) }"),
         "{src}"
     );
-    assert!(src.contains("Valid(err) => Invalid(err.details)"), "{src}");
+    assert!(
+        src.contains("Valid(err) => Invalid(consume err.details)"),
+        "{src}"
+    );
     assert!(src.contains("procedure `getUser` is unreachable"), "{src}");
 }
 
@@ -310,17 +316,7 @@ fn openapi_document_is_wellformed_and_deterministic() {
         .and_then(|r| r.as_str());
     assert_eq!(req_ref, Some("#/components/schemas/IdReq"));
     assert_eq!(ref_of(op, "200"), "#/components/schemas/UserResult");
-    assert!(
-        op.get("responses")
-            .and_then(|r| r.get("422"))
-            .and_then(|c| c.get("content"))
-            .and_then(|c| c.get("application/json"))
-            .and_then(|c| c.get("schema"))
-            .and_then(|s| s.get("properties"))
-            .and_then(|p| p.get("issues"))
-            .is_some(),
-        "422 Issues shape"
-    );
+    assert_eq!(ref_of(op, "422"), "#/components/schemas/RpcIssues");
     let schemas = v
         .get("components")
         .and_then(|c| c.get("schemas"))
@@ -827,13 +823,16 @@ export type Record = One | Two
 export type Circle = { radius: Int64 }
 export type Square = { side: Int64 }
 export type Shape = Circle | Square
-export type Order = { pay: Pay, parts: Array<Pay>, record: Record, shape: Shape }
+export type Dot = {}
+export type Mark = Circle | Dot
+export type Order = { pay: Pay, parts: Array<Pay>, record: Record, shape: Shape, marks: Array<Mark> }
 export fn order() -> Order {
     return Order {
         pay: Card { kind: "card", last4: "4242" },
         parts: [Cash { kind: "cash", amount: 7 }, Card { kind: "card", last4: "1" }],
         record: Two { version: 2, next: Cash { kind: "cash", amount: 8 } },
         shape: Circle { radius: 3 },
+        marks: [Dot {}, Circle { radius: 4 }],
     }
 }
 "#,
@@ -849,7 +848,8 @@ fn main() -> Int64 {
     let parts = "parts { Card { kind } Cash { amount } }"
     let record = "record { One { old } Two { next { Cash { amount } } } }"
     let shape = "shape { Circle { radius } Square { side } }"
-    let asked = "{ order { pay { Card { last4 } Cash { amount } } \{parts} \{record} \{shape} } }"
+    let marks = "marks { Dot Circle { radius } }"
+    let asked = "{ order { pay { Card { last4 } Cash { amount } } \{parts} \{record} \{shape} \{marks} } }"
     let req = Request { method: "POST", path: "/graphql", query: "", headers: [:], body: bytes(asked) }
     let Some(r) = graphqlHandle(req) else { return 1 }
     print(r.bodyText() ?? "")
@@ -859,8 +859,52 @@ fn main() -> Int64 {
     );
     assert_eq!(
         run(&dir.join("ask.vyrn")).trim_end(),
-        r#"{"data":{"order":{"pay":{"Card":{"last4":"4242"},"Cash":null},"parts":[{"Card":null,"Cash":{"amount":7}},{"Card":{"kind":"card"},"Cash":null}],"record":{"One":null,"Two":{"next":{"Cash":{"amount":8}}}},"shape":{"Circle":{"radius":3},"Square":null}}}}"#
+        r#"{"data":{"order":{"pay":{"Card":{"last4":"4242"},"Cash":null},"parts":[{"Card":null,"Cash":{"amount":7}},{"Card":{"kind":"card"},"Cash":null}],"record":{"One":null,"Two":{"next":{"Cash":{"amount":8}}}},"shape":{"Circle":{"radius":3},"Square":null},"marks":[{"Dot":true,"Circle":null},{"Dot":null,"Circle":{"radius":4}}]}}}"#
     );
+}
+
+/// Each form a type may have in a contract, in an answer and in a parameter.
+#[test]
+fn a_graphql_document_names_only_types_it_defines() {
+    let dir = gql_fixture(
+        r#"import { panic } from "std/assert"
+export type Card = { kind: "card", last4: String }
+export type Cash = { kind: "cash", amount: Int64 }
+export type Pay = Card | Cash
+export type Circle = { radius: Int64 }
+export type Square = { side: Int64 }
+export type Dot = {}
+export type Shape = Circle | Square
+export type Mark = Circle | Dot
+export type Done = Result<Circle, Square>
+export type Box<T> = { held: T }
+export type Each = {
+    size: "S" | "M",
+    sizes: Array<"S" | "M">,
+    step: Option<1 | 2>,
+    pay: Pay,
+    shape: Shape,
+    shapes: Array<Shape>,
+    mark: Mark,
+    done: Done,
+    inline: Circle | Square,
+    box: Box<Int64>,
+    picked: Pick<Card, "last4">,
+}
+export fn each(req: Each) -> Each { return panic("only its document is read") }
+"#,
+    );
+    let sdl = run(&dir.join("gql.vyrn"));
+    sdl_definitions_are_valid(&sdl);
+    for line in [
+        "  kind: String!\n  last4",
+        "  step: Int\n",
+        "input ShapeInput {\n  Circle: CircleInput\n  Square: SquareInput\n}",
+        "  shapes: [ShapeInput!]!\n",
+        "  pay: JSON!\n",
+    ] {
+        assert!(sdl.contains(line), "{line} missing:\n{sdl}");
+    }
 }
 
 /// A fixture directory holding just `contract.vyrn` and the SDL root.
@@ -956,19 +1000,21 @@ fn graphql_sdl_answers_the_awkward_contract_instead_of_emitting_an_invalid_docum
     );
 
     // 5. A name reserved by the target grammar: `__` is the introspection prefix.
-    let text = gql_refusal(
-        "export type __Secret = { a: Int64 }\n\
-         export fn getSecret() -> __Secret { return __Secret { a: 1 } }\n",
-    );
-    assert!(
-        text.contains("reserved for introspection"),
-        "the reserved prefix is not reported:\n{text}"
-    );
-    assert_eq!(
-        text.matches("reserved for introspection").count(),
-        1,
-        "one mistake, one diagnostic:\n{text}"
-    );
+    for (ty, field, procedure) in [
+        ("__Secret", "a", "getSecret"),
+        ("Secret", "__a", "getSecret"),
+        ("Secret", "a", "__getSecret"),
+    ] {
+        let text = gql_refusal(&format!(
+            "export type {ty} = {{ {field}: Int64 }}\n\
+             export fn {procedure}() -> {ty} {{ return {ty} {{ {field}: 1 }} }}\n",
+        ));
+        assert_eq!(
+            text.matches("reserved for introspection").count(),
+            1,
+            "one mistake, one diagnostic:\n{text}"
+        );
+    }
 
     // 6. Names differing only by case are distinct in GraphQL: the check is a
     //    collision check, not a similarity check.
@@ -1024,9 +1070,9 @@ fn sdl_without_descriptions(sdl: &str) -> String {
     out
 }
 
-/// Checks the two rules balanced braces cannot see: no definition has an empty
-/// body, and no name is defined twice. Type references and the rest of the
-/// grammar are not checked; a `graphql-js` parse would subsume this.
+/// Checks the rules balanced braces cannot see: no definition has an empty body, no
+/// name is defined twice, and each reference names a definition that may stand there.
+/// The rest of the grammar is not checked; a `graphql-js` parse would subsume this.
 fn sdl_definitions_are_valid(sdl: &str) {
     let body = sdl_without_descriptions(sdl).replace("\r\n", "\n");
     assert!(
@@ -1049,4 +1095,118 @@ fn sdl_definitions_are_valid(sdl: &str) {
         seen.push(name);
     }
     assert!(seen.len() >= 2, "no definitions found in:\n{sdl}");
+    sdl_references_are_valid(&body);
+}
+
+/// Checks that each field's type is a built-in scalar or a definition, and that an
+/// input position names no `type` and an output position no `input`.
+fn sdl_references_are_valid(body: &str) {
+    let mut kinds: HashMap<&str, &str> = ["Int", "Float", "String", "Boolean", "ID"]
+        .map(|n| (n, "scalar"))
+        .into();
+    for line in body.lines() {
+        let mut words = line.split_whitespace();
+        if let (false, Some(kind), Some(name)) = (line.starts_with(' '), words.next(), words.next())
+        {
+            kinds.insert(name, kind);
+        }
+    }
+    let mut within = "";
+    for line in body.lines() {
+        let Some(field) = line.strip_prefix("  ") else {
+            within = line.split(' ').next().unwrap_or("");
+            continue;
+        };
+        if within == "enum" {
+            continue;
+        }
+        let (input, output) = match field.split_once("): ") {
+            Some((args, ret)) => (args.split_once(": ").map(|a| a.1), Some(ret)),
+            None => {
+                let of = field.split_once(": ").map(|a| a.1);
+                if within == "input" {
+                    (of, None)
+                } else {
+                    (None, of)
+                }
+            }
+        };
+        for (of, wrong) in [(input, "type"), (output, "input")] {
+            let Some(of) = of else { continue };
+            let name = of.trim_matches(['[', ']', '!']);
+            let kind = kinds.get(name).copied();
+            assert!(
+                kind.is_some_and(|k| k != wrong),
+                "`{}`: `{name}` is {kind:?}:\n{body}",
+                line.trim()
+            );
+        }
+    }
+}
+
+/// Each procedure has the responses its router gives, and a rule that calls a function is a
+/// comment in its schema, not an error.
+#[test]
+fn an_openapi_document_says_what_the_router_answers() {
+    let dir = fixture();
+    write(
+        &dir.join("a.vyrn"),
+        r#"fn prime(n: Int64) -> Bool {
+    return n == 2 || n == 3
+}
+
+export type Prime = Int64 where isPrime: prime(value)
+
+export type Book = { export p: Prime }
+
+export fn add(req: Book) -> Book {
+    return req.copy()
+}
+
+export mut fn reset() {}
+"#,
+    );
+    write(
+        &dir.join("t.vyrn"),
+        r#"import { openapi } from "std/web/openapi"
+import { rpcServer } from "std/web/rpc"
+import { openapiJson } from openapi("./a")
+import { rpcHandle } from rpcServer("./a")
+import { Request } from "std/http"
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    print(openapiJson())
+    for path in ["/rpc/add", "/rpc/reset"] {
+        let asked = Request {
+            method: "POST",
+            path: path.copy(),
+            query: "",
+            headers: [:],
+            body: bytes("{\"p\":\"x\"}"),
+        }
+        if let Some(r) = rpcHandle(asked) {
+            print("\{r.status} \{r.bodyText() ?? ""}")
+        }
+    }
+    return 0
+}
+"#,
+    );
+    let out = run(&dir.join("t.vyrn"));
+    let mut said = out.lines().rev();
+    assert_eq!(said.next(), Some("204 "));
+    let refused = said.next().expect("the refusal");
+    for field in ["\"issues\"", "\"path\"", "\"rule\"", "\"values\""] {
+        assert!(refused.contains(field) && out.contains(field), "{refused}");
+    }
+    let doc: String = out.split_whitespace().collect();
+    for want in [
+        r#""/rpc/reset":{"post":{"operationId":"reset","responses":{"204":{"description":"success,withnobody"}}}}"#,
+        r##""422":{"description":"requestvalidationfailed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/RpcIssues"}}}}"##,
+        r#""required":["path","rule","values"]"#,
+        r#""Prime":{"$id":"Prime","$schema":"https://json-schema.org/draft/2020-12/schema","type":"integer","$comment":"constrainedby:prime(..)"}"#,
+    ] {
+        assert!(doc.contains(want), "{want}\n{out}");
+    }
 }

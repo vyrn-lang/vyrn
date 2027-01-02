@@ -42,9 +42,10 @@ is rewritten to match:
   `.row:hover` becomes `.row[data-v-<id>]:hover`.
 - The root of a child component also carries its caller's id. The caller styles that root
   and nothing inside it.
-- `:global(s)` is written as `s`, and the selector has no scope from there on.
-- The rules inside `@media` and `@supports` are scoped. Every other at-rule, such as
-  `@keyframes`, is copied as written.
+- `:global(s)` is written as `s`, and the selector has no scope from there on. Inside brackets,
+  as in `.row:has(:global(.icon))`, only the part in it has none.
+- The rules inside `@media`, `@supports`, `@container`, `@layer` and `@starting-style` are
+  scoped. Every other at-rule, such as `@keyframes`, is copied as written.
 - A CSS syntax error is refused at its line and column.
 
 The compiler checks the classes of a component with a `<style>` block. It warns of a class
@@ -53,7 +54,7 @@ in the template that no source defines: the block, a sheet a layout links or a
 class the template does not name, unless a `:class` builds classes at run time.
 
 Every written module exports `vyxCss() -> Array<String>`: one chunk of scoped
-rules per component with a block, in directory order, then the chunks of each
+rules per component with a block, in directory order, after the chunks of each
 components module its scripts import. `std/web/pages`'s router serves the
 chunks of every page, layout and error page it routes, each once, at
 `/vyx.css` from `route` (the `routes()` mount tree holds pages only), and links that sheet first in every document's head when it holds a
@@ -71,8 +72,8 @@ Template grammar (Vue-flavored):
 | `v-if="c"`, `v-else-if="c"`, `v-else` | One branch of the chain, or nothing. Each `v-else-if` and `v-else` is the next sibling element. Whitespace and comments may stand between. |
 | `v-for="x in expr"` | A loop, with a required `:key="expr"`. A `<template>` takes neither a `v-for` nor a `v-if`, because a browser does not show it. |
 | `:name="expr"` | An attribute from an expression, `:class` and `:value` included: the text of any `std/html/attributes:AttrText`, and no attribute for `None`. A `Bool` for an attribute that HTML reads by presence, such as `disabled`, adds or omits it. |
-| `name="..."` | A fixed attribute. `class` is checked if the module is themed. |
-| `<Card :p="e" q="s" r/>`, `<Card>...</Card>` | A component call. A prop is given by its name, and a bare one is `true`. A `class`, an `@event` and a hyphenated attribute that is no prop go to the root element of the component. |
+| `name="..."` | A fixed attribute. `class` is checked if the module is themed, and joins a `:class` of the same tag. Any other name twice is refused. |
+| `<Card :p="e" q="s" r/>`, `<Card>...</Card>` | A component call. A prop is given by its name, and a bare one is `true`. A `class`, an `@event` and a hyphenated attribute that is no prop go to the root element of the component. There `@focus` and `@blur` hear each element it holds. |
 | `<msg.accept :count="n"><a slot="terms" href="/terms"></a></msg.accept>` | A call of a function of the imported namespace `msg`, such as a message of `std/i18n`. An attribute and a child with a `slot` are each the argument of that name. The child is a tag of the message, whose text goes after the child's own content, or to the `<slot/>` of a component. A child that closes itself (`<Icon slot="icon"/>`) is a tag without text. |
 | `<List @select="open(event)"/>` | The prop `onSelect: fn(T)` of the component. The code reads the argument of the call as `event`. A prop of type `fn()` has no `event`. |
 | `@click="remove(item.id)"` | `On(event, handler)`: the code runs on the event and reads it as `event`, for example `event.key` (`std/html/events`). It may use the props, the loop variables and the names of the script. It changes state through a function. |
@@ -108,9 +109,10 @@ twice is one copy; `popup_at(place, ...)` takes the place that tells two apart.
 The view of a component with state reads module state, which
 `vyrn serve --workers` refuses.
 
-Whitespace: an all-whitespace run that spans a newline is dropped; a
-same-line whitespace run is one space; other runs collapse to single spaces.
-`<!-- ... -->` comments are inert, and a lone `{` in text is literal. The grammar
+Whitespace: a run is one space, and a run with a line break between two elements, or at
+an end of an element, is dropped. A `<pre>` and a `<textarea>` keep each space and line.
+`<!-- ... -->` comments are inert, and a lone `{` in text is literal. A reference to a
+character, such as `&nbsp;`, is refused: the character itself stands there. The grammar
 is `std/vyx.syntax`, and each of its rows has its sentence in `std/vyx.errors`.
 
 Every generation failure is a `std/generator/diagnostics` report at the `.vyx` line it came

@@ -60,8 +60,8 @@ import { Handle, Slots } from "std/collections/slots"
 import { args } from "std/env"
 import { Request, Response } from "std/http"
 import {
-    CloseCode, RequestHead, Refused, fromElsewhere, headEnd, headLimit, headTooLarge, malformed,
-    misnamed, parseHead, part, responseBytes, streamBytes,
+    CloseCode, RequestHead, Refused, fromElsewhere, headEnd, headLimit, headTooLarge, isLoopback,
+    malformed, misnamed, parseHead, part, pastLines, responseBytes, streamBytes,
 } from "std/web/http-messages"
 import { NetError, askSocket, lookupHost, netReply } from "std/sockets"
 import { Fields, field, fieldBytes, fieldIs, fieldText } from "std/runtime/host-fields"
@@ -77,7 +77,7 @@ import { cancel, race, runningTask, settled, sleep, stopTask, timeout } from "st
 import { print, printError } from "std/io"
 import { stringFromBytes } from "std/text"
 import { cli, wantsHelp } from "std/cli"
-import { monotonic } from "std/time"
+import { formatHttp, monotonic, now } from "std/time"
 
 /// Where to listen. `host` is an address of this machine: `127.0.0.1` reaches
 /// it from this machine alone, `0.0.0.0` from the network. Port 0 takes a free
@@ -92,6 +92,10 @@ export type Listen = { export host: String, export port: Int64 where 0 <= value 
 ///
 /// A larger body is refused with 413 on its announced length, before a byte of
 /// it is read. A connection that waits costs no thread.
+///
+/// `request` is the time for the head and the start of the body, and starts again with
+/// each mebibyte of body, so a long upload needs a steady client and not a fast one. A
+/// client that takes longer is answered with 408.
 ///
 /// A client that takes a long answer slowly is not cut: `write` starts again each
 /// time the system could send on, about every 64 KB that the client takes.
@@ -196,6 +200,22 @@ let mut requests: Int64 = 0
 /// The task that asks silent WebSocket clients whether they are there, 0 while
 /// no socket is open.
 let mut beating: Int64 = 0
+
+/// The second since 1970 that `dated` names in the form of a `Date` header. One text serves
+/// every answer of its second.
+let mut second: Int64 = -1
+
+let mut dated = ""
+
+/// The time of an answer, which every one carries (RFC 9110, section 6.6.1).
+fn today() -> String {
+    let at = now()
+    if second != at / 1000 {
+        second = at / 1000
+        dated = formatHttp(at)
+    }
+    return dated.copy()
+}
 
 /// How many requests each status answered.
 let mut answered: Map<Int64, Int64> = [:]
@@ -322,7 +342,7 @@ fn answerAll(
     limits: Limits,
     on: Fields,
 ) {
-    let local = at.host.startsWith("127.") || at.host == "::1" || at.host == "localhost"
+    let local = isLoopback(at.host)
     let front = fieldText(on, 3) == "front"
     let s = servers.length
     servers.push(Server {
@@ -493,7 +513,7 @@ fn connection(s: Int64, c: consume String, client: consume ClientAddress) {
             dropOpening(held[h].talk)
             answers(a.line, r.status, "")
             let stays = a.keeps && !stopping
-            open = await send(c, responseBytes(r, a.bare, stays)) && stays
+            open = await send(c, responseBytes(r, today(), a.bare, stays)) && stays
             sent = consume a.rest
             limit = servers[s].limits.idle.copy()
         }
@@ -535,6 +555,7 @@ fn converse(
     let mut wait = exchanging(c, limit)
     let idle = exchanging(c, servers[s].limits.idle)
     while !stopping {
+        first.at = pastLines(first.bytes, first.at)
         if first.at == first.bytes.length {
             held[h].idle = true
             first = Input { bytes: await exchange(wait, line, out), at: 0 }
@@ -543,7 +564,11 @@ fn converse(
                 return
             }
             wait = idle.copy()
-        } else if out.length > 0 {
+            out = []
+            line = ""
+            continue
+        }
+        if out.length > 0 {
             printError(line)
             if !await send(c, out) {
                 return
@@ -578,11 +603,9 @@ fn converse(
                 }
             },
             Err(why) => {
-                if let Refused(status, text, method, target) = why {
-                    answers("\{method} \{target} ->", status, "")
-                    let r = Response.text(status, "text/plain", text)
-                    await send(c, responseBytes(r, false, false))
-                }
+                answers("\{why.method} \{why.target} ->", why.status, "")
+                let r = Response.text(why.status, "text/plain", why.why)
+                await send(c, responseBytes(r, today(), false, false))
                 return
             },
         }
@@ -597,11 +620,10 @@ fn converse(
 /// and what came after it.
 type Whole = { request: Request, target: String, keeps: Bool, rest: Input }
 
-/// The client took longer to send a request than it may.
-type TooSlow = {}
-
-/// Why a request has no handler.
-type NoRequest = Refused | TooSlow
+/// The bytes of body that a client has the time of a whole request for.
+fn stride() -> Int64 {
+    return 1048576
+}
 
 /// The next bytes of a request on connection `c`, which the client began to send
 /// at `from`, the first time this is called for it. A client that stops before the end
@@ -610,7 +632,7 @@ fn more(
     s: Int64,
     c: String,
     from: modify Option<Duration>,
-) -> Result<Array<UInt8>, NoRequest> {
+) -> Result<Array<UInt8>, Refused> {
     let now = monotonic()
     let began = from ?? now
     from = Some(began)
@@ -618,17 +640,23 @@ fn more(
     if let Some(b) = await timeout(left, fork receive(c.copy())) {
         return if b.length == 0 { Err(malformed()) } else { Ok(b) }
     }
-    return Err(TooSlow)
+    return Err(Refused { status: 408, why: "request too slow", method: "-", target: "-" })
 }
 
 /// Reads one request off connection `c`, which starts with `sent`: its
 /// head, then the bytes of body the head announces.
-fn readRequest(s: Int64, c: String, sent: consume Input) -> Result<Whole, NoRequest> {
+fn readRequest(s: Int64, c: String, sent: consume Input) -> Result<Whole, Refused> {
     let mut at = sent.at
     let mut b = consume sent.bytes
     let mut began: Option<Duration> = None
     let mut from = at
     while true {
+        // An empty line may come in two pieces, and the first is no end of one.
+        let start = pastLines(b, at)
+        if start > at {
+            at = start
+            from = start
+        }
         if let Some(end) = headEnd(b, from) {
             if end - at > headLimit() {
                 return Err(headTooLarge())
@@ -668,7 +696,7 @@ fn readRest(
     b: consume Array<UInt8>,
     at: Int64,
     from: consume Option<Duration>,
-) -> Result<Whole, NoRequest> {
+) -> Result<Whole, Refused> {
     let end = if b.length - at < head.length { b.length } else { at + head.length }
     let mut body = part(b, at, end)
     let mut rest = if end < b.length { Input { bytes: b, at: end } } else { nothing() }
@@ -680,8 +708,20 @@ fn readRest(
         await send(c, bytes("HTTP/1.1 100 Continue\r\n\r\n"))
     }
     while body.length < head.length {
-        let more = await more(s, c, began)?
+        let came = await more(s, c, began)
+        if let Err(r) = came {
+            return Err(Refused {
+                status: r.status,
+                why: r.why.copy(),
+                method: head.method.copy(),
+                target: head.target.copy(),
+            })
+        }
+        let more = came?
         let left = head.length - body.length
+        if (body.length + more.length) / stride() > body.length / stride() {
+            began = None
+        }
         if more.length > left {
             body.append(part(more, 0, left))
             rest = Input { bytes: more, at: left }
@@ -752,7 +792,11 @@ fn respond(
     if let Some(why) = await unwelcome(s, req) {
         let said = counted(line, 403, " (\{why})")
         let r = Response.text(403, "text/plain", "cross-origin request refused")
-        return Some(Answered { bytes: responseBytes(r, bare, keeps), line: said, rest: rest })
+        return Some(Answered {
+            bytes: responseBytes(r, today(), bare, keeps),
+            line: said,
+            rest: rest,
+        })
     }
     if servers[s].front {
         let f = await askSocket(field("front") + field(c) + field(req.method), bytes(target))
@@ -767,7 +811,7 @@ fn respond(
             )
             return Some(Answered {
                 line: counted(line, r.status, " (static)"),
-                bytes: responseBytes(tailed(r, servers[s].tail), bare, keeps),
+                bytes: responseBytes(tailed(r, servers[s].tail), today(), bare, keeps),
                 rest: rest,
             })
         }
@@ -795,24 +839,45 @@ fn respond(
     }
     let mut was = mine
     let by = runningTask()
-    if r.status == 101 && asksSocket(by) {
+    let sockets = asksSocket(by)
+    if !endsRequest(r.status) && !(r.status == 101 && sockets) {
+        dropOpening(by)
+        answerEnd(id)
+        return Some(Answered {
+            line: counted(was.line, 500, " (the handler answered with status \{r.status})"),
+            bytes: responseBytes(
+                Response.text(500, "text/plain", "internal error"),
+                today(),
+                bare,
+                keeps,
+            ),
+            rest: consume was.rest,
+        })
+    }
+    if sockets && r.status == 101 {
         answers(was.line, 101, " (socket)")
         await socket(s, h, id, by, r)
         return None
     }
     dropOpening(by)
     if answerStreams(id) {
-        answers(was.line, r.status, " (stream)")
-        await stream(c, id, r)
+        await stream(c, id, r, was.line, bare)
         return None
     }
     answerEnd(id)
     let stays = keeps && !stopping
     return Some(Answered {
         line: counted(was.line, r.status, ""),
-        bytes: responseBytes(tailed(r, servers[s].tail), bare, stays),
+        bytes: responseBytes(tailed(r, servers[s].tail), today(), bare, stays),
         rest: consume was.rest,
     })
+}
+
+/// Whether `status` is one that a client takes as the end of its request. After one below
+/// 200 it waits for another answer, and one of more digits than three is none (RFC 9110,
+/// section 15).
+fn endsRequest(status: Int64) -> Bool {
+    return 200 <= status && status <= 999
 }
 
 /// Why server `s` refuses `req` before its handler runs, or `None`.
@@ -857,12 +922,17 @@ fn validates(name: String) -> Bool {
     return n == "etag" || n == "last-modified"
 }
 
-/// Writes the head `r` and each frame of request `id`'s stream. One with no
-/// frame answers 204, which tells an `EventSource` not to connect again (HTML
-/// standard, section 9.2.5).
-fn stream(c: String, id: Int64, r: Response) {
+/// Writes the head `r` and each frame of request `id`'s stream, whose line on standard
+/// error is `line`. One with no frame answers 204, which tells an `EventSource` not to
+/// connect again (HTML standard, section 9.2.5). A `bare` answer is the head alone.
+fn stream(c: String, id: Int64, r: Response, line: String, bare: Bool) {
     if let Some(first) = answerNext(id) {
-        let mut b = streamBytes(r)
+        answers(line, r.status, " (stream)")
+        let mut b = streamBytes(r, today(), bare)
+        if bare {
+            await send(c, b)
+            return
+        }
         b.append(bytes(first))
         while await send(c, b) && !stopping {
             if let Some(next) = answerNext(id) {
@@ -872,7 +942,8 @@ fn stream(c: String, id: Int64, r: Response) {
             }
         }
     } else {
-        await send(c, responseBytes(Response.bytes(204, "", []), false, false))
+        answers(line, 204, " (stream)")
+        await send(c, responseBytes(Response.bytes(204, "", []), today(), false, false))
     }
 }
 
@@ -885,7 +956,7 @@ fn socket(s: Int64, h: Handle<Held>, id: Int64, by: Int64, r: Response) {
     let limits = String.fromBytesOr(r.body, "").split(" ")
     let code = CloseCode?(Int64.parse(limits[0]) ?? 0) ?? 1000
     let most = if limits.length > 1 { Int64.parse(limits[1]) ?? 0 } else { 0 }
-    if !await send(c, streamBytes(r)) {
+    if !await send(c, streamBytes(r, today(), false)) {
         dropOpening(by)
         return
     }

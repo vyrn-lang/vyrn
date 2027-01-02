@@ -16,8 +16,9 @@ fn main() -> Int64 {
 ```
 
 A property, a value or a selector outside that part is never skipped in silence:
-`sheet.refused` has a line for each. A value that comes through `var(..)` is read when an element
-uses it, so its line is there after `styleOf`.
+`sheet.refused` has a line for each that `read` found. From the first `styleOf` on it has those that
+an element asked for, so a kit may hold rules for a page that no view here needs. A value that comes
+through `var(..)` is read when an element uses it.
 
 ## Length
 
@@ -54,11 +55,31 @@ What a view is shown on, for `@media`, `vw` and `vh`.
 ## Style
 
 ```vyrn
-type Style = { display: String, direction: String, wrap: Bool, grow: Float64, shrink: Float64, basis: Option<Length>, rowGap: Length, columnGap: Length, items: String, own: String, justify: String, width: Option<Length>, height: Option<Length>, minWidth: Option<Length>, minHeight: Option<Length>, maxWidth: Option<Length>, maxHeight: Option<Length>, borderBox: Bool, margin: Array<Option<Length>>, padding: Array<Length>, border: Array<Float64>, borderColor: Color, radius: Length, position: String, inset: Array<Option<Length>>, overflow: String, back: Color, ink: Color, opacity: Float64, shadows: Array<Shadow>, visible: Bool, outline: Float64, outlineColor: Color, outlineOffset: Float64, size: Float64, weight: Int64, family: String, line: Float64, align: String, underline: Bool, strike: Bool, nowrap: Bool, cursor: String, touchable: Bool, fit: String, variables: Map<String, String> }
+type Style = { display: String, direction: String, wrap: Bool, grow: Float64, shrink: Float64, basis: Option<Length>, rowGap: Length, columnGap: Length, items: String, own: String, justify: String, width: Option<Length>, height: Option<Length>, minWidth: Option<Length>, minHeight: Option<Length>, maxWidth: Option<Length>, maxHeight: Option<Length>, borderBox: Bool, margin: Array<Option<Length>>, padding: Array<Length>, border: Array<Float64>, borderColor: Color, radius: Length, position: String, inset: Array<Option<Length>>, overflow: String, back: Color, ink: Color, opacity: Float64, shadows: Array<Shadow>, visible: Bool, outline: Float64, outlineColor: Color, outlineOffset: Float64, size: Float64, weight: Int64, family: String, line: Float64, align: String, underline: Bool, strike: Bool, nowrap: Bool, cursor: String, touchable: Bool, fit: String, edges: Array<Color>, lined: Array<Bool>, leading: Float64, rem: Float64, dark: Bool, variables: Map<String, String> }
 ```
 
 The style of an element. The four sides are the top, the right, the bottom and the left. A
 size of `None` is `auto`, and as a greatest size `none`.
+
+### `borderColor: Color`
+
+The color of the top border. `edge` has that of each side.
+
+### `lined: Array<Bool>`
+
+Which sides have a line, without which a width is nothing.
+
+### `leading: Float64`
+
+The line height that a child gets, or -1 if it gets the factor `line`.
+
+### `rem: Float64`
+
+What a `rem` is.
+
+### `dark: Bool`
+
+Which color of `light-dark(..)` it has.
 
 ## Style.of
 
@@ -67,6 +88,20 @@ fn Style.of() -> Style
 ```
 
 The style an element starts from: a box with text of 16 units in black.
+
+## Style.edge
+
+```vyrn
+fn Style.edge(self: Style, side: Int64) -> Color
+```
+
+The color of the border at `side`.
+
+## Style.paint
+
+```vyrn
+fn Style.paint(modify self: Style, sides: Array<Int64>, color: Color) -> Unit
+```
 
 ## Style.settle
 
@@ -104,10 +139,15 @@ The element `tag` with `attrs`, whose `class` gives its classes.
 ## Sheet
 
 ```vyrn
-type Sheet = { rules: Array<Rule>, refused: Array<String> }
+type Sheet = { rules: Array<Rule>, by: Map<String, Int64>, lists: Array<Array<Int64>>, always: Array<String>, told: Map<String, Bool>, used: Bool, refused: Array<String> }
 ```
 
-The rules of an app.
+The rules of an app. Before the first view `refused` has a line for each part of the rules that a
+window cannot show. From then on it has a line for each that an element of a view asked for.
+
+`always` are those that no element stands for, such as an `@font-face`. `by` names a list of
+`lists` for what the last compound of a selector asks for, a class with its dot, or else a tag, or
+`*`: the rules in order that have such a selector.
 
 ## Sheet.read
 
@@ -125,18 +165,35 @@ fn Sheet.refuse(modify self: Sheet, what: String) -> Unit
 
 Adds a line to `refused`, once.
 
+## Sheet.bar
+
+```vyrn
+fn Sheet.bar(modify self: Sheet, what: String) -> Unit
+```
+
+Adds a line that no element stands for.
+
+## Sheet.use
+
+```vyrn
+fn Sheet.use(modify self: Sheet) -> Unit
+```
+
+Starts `refused` anew, for the elements of a first view.
+
 ## Sheet.block
 
 ```vyrn
-fn Sheet.block(modify self: Sheet, css: String, only: Array<String>) -> Unit
+fn Sheet.block(modify self: Sheet, css: String, only: Array<String>, fault: String) -> Unit
 ```
 
-The rules in `css`, which hold where every query of `only` does.
+The rules in `css`, which hold where every query of `only` does. In a block that a window does not
+know, which is then `fault`, they only say which elements it is for.
 
 ## Sheet.rule
 
 ```vyrn
-fn Sheet.rule(modify self: Sheet, head: String, body: String, only: Array<String>) -> Unit
+fn Sheet.rule(modify self: Sheet, head: String, body: String, only: Array<String>, fault: String) -> Unit
 ```
 
 ## Sheet.styleOf

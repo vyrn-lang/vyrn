@@ -14,7 +14,7 @@
 ///
 /// fn keep(photos: S3, name: String, photo: Array<UInt8>) -> Result<String, S3Error> {
 ///     await photos.put(name, photo, "image/jpeg")?
-///     return Ok(photos.link(name, Duration.hours(1)))
+///     return photos.link(name, Duration.hours(1))
 /// }
 /// ```
 ///
@@ -31,8 +31,8 @@ import {
     Untrusted, fetchOnce,
 } from "std/fetch"
 import { Header, HeaderValue, Response, headerOf } from "std/http"
-import { Listener, NetError } from "std/sockets"
-import { join, sleep } from "std/task"
+import { Listener, Socket } from "std/sockets"
+import { sleep, timeout } from "std/task"
 import { stringFromBytes } from "std/text"
 import { Instant, formatIso, fromMillis, now, toMillis } from "std/time"
 
@@ -157,12 +157,10 @@ impl S3 {
             // A certificate stands for one name before the host's, and a dot
             // would make two.
             let whole = name.contains(".")
+            // A `/`, `?`, `#` or `:` would end the host's name before Amazon's part.
+            let amazon = "s3.\{urlEncode(zone)}.amazonaws.com"
             return S3 {
-                host: if whole {
-                    "s3.\{zone}.amazonaws.com"
-                } else {
-                    "\{name}.s3.\{zone}.amazonaws.com"
-                },
+                host: if whole { amazon } else { "\{urlEncode(name)}.\{amazon}" },
                 scheme: "https",
                 base: if whole { "/\{pathOf(name)}" } else { "" },
                 keys: keys,
@@ -207,6 +205,11 @@ impl S3 {
         return hexEncode(sealed(key, text))
     }
 
+    /// The path of the bucket itself on the host.
+    fn root(self) -> String {
+        return if self.base == "" { "/" } else { self.base.copy() }
+    }
+
     /// The path of `key` on the host.
     fn place(self, key: String) -> String {
         return "\{self.base}/\{pathOf(key)}"
@@ -227,12 +230,13 @@ impl S3 {
     fn request(self, a: Wanted, at: Instant) -> Result<FetchRequest, S3Error> {
         let stamp = stampOf(at)
         let sum = hex(a.body)
-        let typed = a.kind != ""
+        let kind = oneSpaced(a.kind)
+        let typed = kind != ""
         let ask = Ask {
             method: a.method.copy(),
             path: a.path.copy(),
             query: a.query.copy(),
-            headers: "\{if typed { "content-type:\{a.kind}\n" } else { "" }}host:\{self.host}\nx-amz-content-sha256:\{sum}\nx-amz-date:\{stamp}\n",
+            headers: "\{if typed { "content-type:\{kind}\n" } else { "" }}host:\{self.host}\nx-amz-content-sha256:\{sum}\nx-amz-date:\{stamp}\n",
             signed: "\{if typed { "content-type;" } else { "" }}host;x-amz-content-sha256;x-amz-date",
             body: sum.copy(),
         }
@@ -243,7 +247,7 @@ impl S3 {
         addHeader(headers, "x-amz-date", stamp)?
         addHeader(headers, "authorization", proof)?
         if typed {
-            addHeader(headers, "content-type", a.kind)?
+            addHeader(headers, "content-type", kind)?
         }
         let mark = if a.query == "" { "" } else { "?" }
         return Ok(FetchRequest {
@@ -272,8 +276,10 @@ impl S3 {
                     match e {
                         Unreachable => {}
                         BadUrl => {
+                            // A name and a password may stand before an `@`.
+                            let host = self.host.substring((self.host.lastIndexOf("@") ?? -1) + 1)
                             return Err(S3Offline(
-                                "the endpoint `\{self.scheme}://\{self.host}` is no address",
+                                "the endpoint at `\{host}` is no address such as `https://host:9000`",
                             ))
                         }
                         Untrusted => {
@@ -336,14 +342,24 @@ impl S3 {
     fn info(self, key: String) -> Result<Option<S3Info>, S3Error> {
         let r = await self.sent(self.about("HEAD", key)?)?
         if r.status == 404 {
-            return Ok(None)
+            // The answer to a `HEAD` has no body to say what is missing.
+            let bucket = await self.sent(wanted("HEAD", self.root(), ""))?
+            return if bucket.status == 404 {
+                Err(S3Refused {
+                    status: 404,
+                    code: "NoSuchBucket",
+                    why: "the bucket does not exist",
+                })
+            } else {
+                Ok(None)
+            }
         }
         if r.status != 200 {
             return Err(refusal(r))
         }
         return Ok(Some(S3Info {
             key: key.copy(),
-            size: Int64.parse(headerIn(r, "content-length")) ?? 0,
+            size: sizeIn(headerIn(r, "content-length"))?,
             etag: headerIn(r, "etag").replace("\"", ""),
             changed: headerIn(r, "last-modified"),
         }))
@@ -381,32 +397,36 @@ impl S3 {
         asks.push(Asked { name: "encoding-type", value: "url" })
         asks.push(Asked { name: "list-type", value: "2" })
         asks.push(Asked { name: "prefix", value: prefix.copy() })
-        let r = await self.sent(wanted(
-            "GET",
-            if self.base == "" { "/" } else { self.base.copy() },
-            queryOf(asks),
-        ))?
+        let r = await self.sent(wanted("GET", self.root(), queryOf(asks)))?
         if r.status != 200 {
             return Err(refusal(r))
         }
-        return Ok(listing(String.fromBytesOr(r.body, "")))
+        return listing(String.fromBytesOr(r.body, ""), from)
     }
 
-    /// An address where anyone reads the file `key` for the next `time`,
-    /// a second to a week, with no key of their own. With `PUT` as the `method` they
-    /// write it. The program stops if `key` is empty, because that address would
-    /// list the whole bucket.
-    fn link(
-        self,
-        key: String where value.byteLength > 0,
-        time: Duration,
-        method: String = "GET"
-    ) -> String {
+    /// An address where anyone reads the file `key` for the next `time` with no key of
+    /// their own. With `PUT` as the `method` they write it. An error if `time` is less
+    /// than a second or more than a week, which no store takes, or if `key` is empty,
+    /// because that address would list the whole bucket.
+    fn link(self, key: String, time: Duration, method: String = "GET") -> Result<String, S3Error> {
         return self.linkAt(key, time, method, now())
     }
 
-    fn linkAt(self, key: String, time: Duration, method: String, at: Instant) -> String {
-        let seconds: LinkSeconds = time.toSeconds()
+    fn linkAt(
+        self,
+        key: String,
+        time: Duration,
+        method: String,
+        at: Instant
+    ) -> Result<String, S3Error> {
+        let mut file = self.about(method, key)?
+        let Some(seconds) = LinkSeconds?(time.toSeconds()) else {
+            return Err(S3Refused {
+                status: 0,
+                code: "",
+                why: "a link works for a second to a week, and not for \{time}",
+            })
+        }
         let stamp = stampOf(at)
         let query = queryOf([
             Asked { name: "X-Amz-Algorithm", value: "AWS4-HMAC-SHA256" },
@@ -416,14 +436,16 @@ impl S3 {
             Asked { name: "X-Amz-SignedHeaders", value: "host" },
         ])
         let ask = Ask {
-            method: method.copy(),
-            path: self.place(key),
+            method: consume file.method,
+            path: consume file.path,
             query: query.copy(),
             headers: "host:\{self.host}\n",
             signed: "host",
             body: "UNSIGNED-PAYLOAD",
         }
-        return "\{self.scheme}://\{self.host}\{ask.path}?\{query}&X-Amz-Signature=\{self.signature(ask, stamp)}"
+        return Ok(
+            "\{self.scheme}://\{self.host}\{ask.path}?\{query}&X-Amz-Signature=\{self.signature(ask, stamp)}",
+        )
     }
 }
 
@@ -447,6 +469,12 @@ fn addHeader(headers: modify Array<Header>, name: String, value: String) -> Resu
     }
     headers.push(h)
     return Ok(true)
+}
+
+/// `s` with one space for each run of spaces and tabs, and none at its ends. A store
+/// signs the value of a header so.
+fn oneSpaced(s: String) -> String {
+    return String.join(s.replace("\t", " ").split(" ").filter(p -> p != ""), " ")
 }
 
 /// Whether a status says to ask again later.
@@ -479,16 +507,24 @@ fn plain(s: String) -> String {
     return s.replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&#34;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x9;", "\t")
+        .replace("&#xA;", "\n")
+        .replace("&#xD;", "\r")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&amp;", "&")
 }
 
-/// The region that the store names for the bucket, or "". A signature is valid for
-/// one host and one region, so a request is not sent on to another.
-fn regionIn(r: Response, xml: String) -> String {
+/// The region that the store names because the request went to another, or "". A
+/// signature is valid for one host and one region, so a request is not sent on.
+fn regionIn(r: Response, xml: String, code: String) -> String {
     let moved = r.status == 301 || r.status == 302 || r.status == 307 || r.status == 308
-    let named = if moved { headerIn(r, "x-amz-bucket-region") } else { "" }
+    // MinIO names its region in every refusal.
+    if !moved && code != "AuthorizationHeaderMalformed" {
+        return ""
+    }
+    let named = headerIn(r, "x-amz-bucket-region")
     return if named == "" { plain(inside(xml, "Region")) } else { named }
 }
 
@@ -496,7 +532,7 @@ fn regionIn(r: Response, xml: String) -> String {
 fn refusal(r: Response) -> S3Refused {
     let xml = String.fromBytesOr(r.body, "")
     let code = plain(inside(xml, "Code"))
-    let zone = regionIn(r, xml)
+    let zone = regionIn(r, xml, code)
     if zone != "" {
         return S3Refused {
             status: r.status,
@@ -517,21 +553,60 @@ fn done(r: consume Result<Response, S3Error>) -> Result<Bool, S3Error> {
     return if answer.status >= 200 && answer.status < 300 { Ok(true) } else { Err(refusal(answer)) }
 }
 
-fn listing(xml: String) -> S3Listing {
+/// An answer with a good status that is not what the request asks for.
+fn unclear(why: String) -> S3Error {
+    return S3Refused { status: 200, code: "", why: "the store's answer \{why}" }
+}
+
+/// The files in `xml`, the answer to the request for those after `from`. An answer
+/// that is cut off, or that is no listing, is an error: a program that takes it for
+/// an empty bucket may delete its own copy.
+fn listing(xml: String, from: String) -> Result<S3Listing, S3Error> {
+    if !xml.contains("</ListBucketResult>") {
+        return Err(unclear("is no whole listing"))
+    }
+    let coded = inside(xml, "EncodingType") == "url"
     let mut files: Array<S3Info> = []
     let parts = xml.split("<Contents>")
     for i in 1..parts.length {
         let raw = plain(inside(parts[i], "Key"))
+        // The store writes a space as `+`, and a `+` as `%2B`.
+        let Some(key) = if coded {
+            urlDecode(raw.replace("+", "%20"))
+        } else {
+            Some(raw.copy())
+        } else {
+            return Err(unclear("holds the key `\{raw}`, which does not decode"))
+        }
         files.push(S3Info {
-            // The store writes a space as `+`, and a `+` as `%2B`.
-            key: urlDecode(raw.replace("+", "%20")) ?? raw,
-            size: Int64.parse(inside(parts[i], "Size")) ?? 0,
+            key: key,
+            size: sizeIn(inside(parts[i], "Size"))?,
             etag: plain(inside(parts[i], "ETag")).replace("\"", ""),
             changed: inside(parts[i], "LastModified"),
         })
     }
     let next = plain(inside(xml, "NextContinuationToken"))
-    return S3Listing { files: files, next: if next == "" { None } else { Some(next) } }
+    if next == "" {
+        return if inside(xml, "IsTruncated") == "true" {
+            Err(unclear("leaves out files and does not say where they start"))
+        } else {
+            Ok(S3Listing { files: files, next: None })
+        }
+    }
+    if next == from {
+        return Err(unclear("leads back to itself"))
+    }
+    return Ok(S3Listing { files: files, next: Some(next) })
+}
+
+type FileSize = Int64 where value >= 0
+
+/// The size of a file as the store writes it.
+fn sizeIn(text: String) -> Result<Int64, S3Error> {
+    let Some(n) = FileSize?(Int64.parse(text) ?? -1) else {
+        return Err(unclear("gives the size of a file as `\{text}`"))
+    }
+    return Ok(n)
 }
 
 /// The bucket of the examples in Amazon's guide to signatures.
@@ -574,13 +649,36 @@ test "a request is signed as Amazon's guide shows" {
     assert(written.endsWith(
         "Signature=8bcc311f22dc724f031e3b537436333d4413bbd24a0c972b889dcb9b3653e572",
     ))
-    let link = example().linkAt("test.txt", Duration.days(1), "GET", at)
+    let Ok(link) = example().linkAt("test.txt", Duration.days(1), "GET", at) else {
+        panic("no link")
+    }
     assert(link.startsWith(
         "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&",
     ))
     assert(link.endsWith(
         "&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404",
     ))
+}
+
+test "a content type is signed as a store reads it" {
+    let at = fromMillis(1369353600000)
+    let mut proofs: Array<String> = []
+    for kind in ["text/plain; a=b", "  text/plain; \t a=b\t"] {
+        let mut a = wanted("PUT", "/x", "")
+        a.kind = kind
+        let Ok(r) = example().request(a, at) else {
+            panic("no request")
+        }
+        assertEq(r.headers[3].value, "text/plain; a=b")
+        proofs.push(r.headers[2].value.copy())
+    }
+    assertEq(proofs[0], proofs[1])
+    let mut broken = wanted("PUT", "/x", "")
+    broken.kind = "text/plain\r\nx-amz-acl: public-read"
+    assert(match example().request(broken, at) {
+        Ok(_) => false,
+        Err(_) => true,
+    })
 }
 
 fn homeOf(name: String, endpoint: String) -> String {
@@ -608,17 +706,28 @@ test "a file has an address in each kind of store" {
     assertEq(homeOf("photos", "store.example"), "https://store.example/photos/a%20b/%C3%A9%2B.txt")
 }
 
+test "a bucket or a region cannot name another host" {
+    for name in ["evil.example/x?y=", "localhost:1/x?y=", "k@localhost/", "a#", "a\\b"] {
+        for zone in ["eu-central-1", "evil.example/#", "evil.example:1/"] {
+            let s = S3.at(name, S3Keys { id: "k", secret: "s" }, zone)
+            assert(s.host =~ "[a-zA-Z0-9%.-]+\\.amazonaws\\.com")
+        }
+    }
+}
+
 test "a listing and a refusal are read" {
-    let l = listing(
-        "<R><Contents><Key>a+b%2Bc%26.txt</Key><LastModified>2024</LastModified><ETag>&quot;e1&quot;</ETag><Size>7</Size></Contents><Contents><Key>z</Key><Size>0</Size></Contents><NextContinuationToken>t&amp;1</NextContinuationToken></R>",
-    )
+    let Ok(l) = listing(
+        "<ListBucketResult><EncodingType>url</EncodingType><Contents><Key>a+b%2Bc%26.txt</Key><LastModified>2024</LastModified><ETag>&quot;e1&quot;</ETag><Size>7</Size></Contents><Contents><Key>z</Key><Size>0</Size></Contents><NextContinuationToken>t&amp;1</NextContinuationToken></ListBucketResult>",
+        "",
+    ) else {
+        panic("no listing")
+    }
     assertEq(l.files.length, 2)
     assertEq(
         "\{l.files[0].key} \{l.files[0].size} \{l.files[0].etag} \{l.files[0].changed}",
         "a b+c&.txt 7 e1 2024",
     )
     assertEq(l.next ?? "", "t&1")
-    assertEq(listing("<R></R>").files.length, 0)
     let r = Response.text(
         403,
         "application/xml",
@@ -642,11 +751,122 @@ test "a listing and a refusal are read" {
     )
     let wrong: S3Error = refusal(w)
     assertEq(wrong.toString(), "\{elsewhere} (400 AuthorizationHeaderMalformed)")
+    let denied: S3Error = refusal(Response.text(
+        403,
+        "application/xml",
+        "<Error><Code>AccessDenied</Code><Message>No</Message><Region>eu-west-1</Region></Error>",
+    ))
+    assertEq(denied.toString(), "No (403 AccessDenied)")
 }
 
 test "the time of a signature has no part of a second" {
     assertEq(stampOf(fromMillis(1369353600000)), "20130524T000000Z")
     assertEq(stampOf(fromMillis(1369353600740)), "20130524T000000Z")
+}
+
+/// What is read from a listing that holds `body`, asked for from `t`.
+fn listed(body: String) -> String {
+    return match listing("<ListBucketResult>\{body}</ListBucketResult>", "t") {
+        Ok(l) => "\{String.join(l.files.map(f -> "[\{f.key}]\{f.size} "), "")}then \{l.next ?? "no more"}",
+        Err(e) => e.toString(),
+    }
+}
+
+test "an answer that is no whole listing is no empty bucket" {
+    let said = "the store's answer is no whole listing"
+    let whole = "<ListBucketResult><Contents><Key>a</Key><Size>1</Size></Contents>"
+    for xml in ["", "<html>Sign in</html>", whole] {
+        assertEq(match listing(xml, "") {
+            Ok(_) => "a listing",
+            Err(e) => e.toString(),
+        }, said)
+    }
+    assertEq(listed(""), "then no more")
+}
+
+test "a listing goes on until the store says it ends" {
+    let more = "<IsTruncated>true</IsTruncated>"
+    assertEq(
+        listed("\{more}<NextMarker>a</NextMarker>"),
+        "the store's answer leaves out files and does not say where they start",
+    )
+    assertEq(
+        listed("\{more}<NextContinuationToken>t</NextContinuationToken>"),
+        "the store's answer leads back to itself",
+    )
+    assertEq(
+        listed("\{more}<NextContinuationToken>it&#39;s&#xA;&amp;#39;</NextContinuationToken>"),
+        "then it's\n&#39;",
+    )
+}
+
+test "a key is decoded only if the store says it is encoded" {
+    let file = "<Contents><Key>a+b%25</Key><Size>1</Size></Contents>"
+    assertEq(listed(file), "[a+b%25]1 then no more")
+    assertEq(listed("\{file}<EncodingType>url</EncodingType>"), "[a b%]1 then no more")
+    assertEq(
+        listed("<EncodingType>url</EncodingType><Contents><Key>%ff</Key><Size>1</Size></Contents>"),
+        "the store's answer holds the key `%ff`, which does not decode",
+    )
+}
+
+test "a size that is no size is not 0" {
+    for size in ["", "-5", "x", "99999999999999999999"] {
+        let said = "the store's answer gives the size of a file as `\{size}`"
+        assertEq(listed("<Contents><Key>a</Key><Size>\{size}</Size></Contents>"), said)
+    }
+    let said = await informed(["HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"])
+    assertEq(said, "the store's answer gives the size of a file as ``: HEAD /b/x HTTP/1.1")
+}
+
+/// A store that gives each of `answers` to one request, and the first line of each
+/// request it saw.
+fn played(l: Listener, answers: Array<String>) -> Array<String> {
+    let mut seen: Array<String> = []
+    for a in answers {
+        let Ok(c) = await l.accept() else { return seen }
+        let Ok(b) = await c.read(65536) else { return seen }
+        let head = String.fromBytesOr(b, "")
+        seen.push(head.substring(0, head.indexOf("\r\n") ?? 0))
+        let _ = await c.write(bytes(a))
+    }
+    return seen
+}
+
+/// A whole answer with the status line `status` and the body `body`.
+fn answer(status: String, body: String = "") -> String {
+    return "HTTP/1.1 \{status}\r\nConnection: close\r\nContent-Length: \{body.byteLength}\r\n\r\n\{body}"
+}
+
+/// The bucket `b` of the store at `port`.
+fn local(port: Int64) -> S3 {
+    return S3.at("b", S3Keys { id: "k", secret: "s" }, "us-east-1", "http://127.0.0.1:\{port}")
+}
+
+/// What `info` says if the store gives each of `answers` in turn.
+fn informed(answers: Array<String>) -> String {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        panic("no port")
+    }
+    let port = l.port
+    let store = fork played(l, answers.copy())
+    let said = match await local(port).info("x") {
+        Ok(Some(f)) => "\{f.size}",
+        Ok(None) => "no file",
+        Err(e) => e.toString(),
+    }
+    return "\{said}: \{String.join(await timeout(Duration.seconds(5), store) ?? [], ", ")}"
+}
+
+test "a file in no bucket is not a missing file" {
+    let missing = answer("404 Not Found")
+    let asked = "HEAD /b/x HTTP/1.1, HEAD /b HTTP/1.1"
+    assertEq(
+        await informed([missing.copy(), missing.copy()]),
+        "the bucket does not exist (404 NoSuchBucket): \{asked}",
+    )
+    assertEq(await informed([missing.copy(), answer("200 OK")]), "no file: \{asked}")
+    assertEq(await informed([missing.copy(), answer("403 Forbidden")]), "no file: \{asked}")
 }
 
 test "an empty key is refused before a request is sent" {
@@ -661,6 +881,36 @@ test "an empty key is refused before a request is sent" {
         panic("no request")
     }
     assertEq(a.path, "/a.txt")
+}
+
+/// What `link` says to `key` and `time`, without the address.
+fn linked(key: String, time: Duration) -> String {
+    return match example().link(key, time) {
+        Ok(_) => "a link",
+        Err(e) => e.toString(),
+    }
+}
+
+test "a link that no store takes is an error" {
+    assertEq(linked("a", Duration.days(7)), "a link")
+    assertEq(linked("a", Duration.seconds(1)), "a link")
+    assertEq(
+        linked("a", Duration.days(8)),
+        "a link works for a second to a week, and not for 691200 s",
+    )
+    assertEq(
+        linked("a", Duration.millis(999)),
+        "a link works for a second to a week, and not for 999 ms",
+    )
+    assertEq(linked("", Duration.days(1)), "the key of a file is empty")
+}
+
+test "the error of an endpoint with a password does not hold it" {
+    let s = S3.at("b", S3Keys { id: "k", secret: "s" }, "us-east-1", "http://user:hunter2@h:1")
+    assertEq(match await s.get("x") {
+        Ok(_) => "",
+        Err(e) => e.toString(),
+    }, "the endpoint at `h:1` is no address such as `https://host:9000`")
 }
 
 test "printed keys hold no secret" {

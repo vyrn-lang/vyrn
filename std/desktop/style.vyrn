@@ -14,8 +14,9 @@
 /// ```
 ///
 /// A property, a value or a selector outside that part is never skipped in silence:
-/// `sheet.refused` has a line for each. A value that comes through `var(..)` is read when an element
-/// uses it, so its line is there after `styleOf`.
+/// `sheet.refused` has a line for each that `read` found. From the first `styleOf` on it has those that
+/// an element asked for, so a kit may hold rules for a page that no view here needs. A value that comes
+/// through `var(..)` is read when an element uses it.
 
 import { assertEq } from "std/assert"
 import { Color } from "std/graphics/draw"
@@ -64,6 +65,7 @@ export type Style = {
     export margin: Array<Option<Length>>,
     export padding: Array<Length>,
     export border: Array<Float64>,
+    /// The color of the top border. [`edge`] has that of each side.
     export borderColor: Color,
     export radius: Length,
     export position: String,
@@ -88,6 +90,15 @@ export type Style = {
     export cursor: String,
     export touchable: Bool,
     export fit: String,
+    edges: Array<Color>,
+    /// Which sides have a line, without which a width is nothing.
+    lined: Array<Bool>,
+    /// The line height that a child gets, or -1 if it gets the factor `line`.
+    leading: Float64,
+    /// What a `rem` is.
+    rem: Float64,
+    /// Which color of `light-dark(..)` it has.
+    dark: Bool,
     variables: Map<String, String>,
 }
 
@@ -144,8 +155,23 @@ impl Style {
             cursor: "default",
             touchable: true,
             fit: "fill",
+            edges: [Color.of(0), Color.of(0), Color.of(0), Color.of(0)],
+            lined: [false, false, false, false],
+            leading: -1.0,
+            rem: 16.0,
+            dark: false,
             variables: [:],
         }
+    }
+
+    /// The color of the border at `side`.
+    fn edge(self, side: Int64) -> Color { return self.edges[side] }
+
+    fn paint(modify self, sides: Array<Int64>, color: Color) {
+        for i in sides {
+            self.edges[i] = color
+        }
+        self.borderColor = self.edges[0]
     }
 
     /// Drops what only the elements below need, once they have their styles.
@@ -159,6 +185,9 @@ impl Style {
         s.weight = self.weight
         s.family = self.family.copy()
         s.line = self.line
+        s.leading = self.leading
+        s.rem = self.rem
+        s.dark = self.dark
         s.align = self.align.copy()
         s.nowrap = self.nowrap
         s.underline = self.underline
@@ -209,22 +238,39 @@ type Compound = {
 
 type Wanted = { name: String, value: Option<String> }
 
-/// `:is(..)` or, if `against`, `:not(..)`.
-type Group = { against: Bool, picks: Array<Compound> }
+/// `:is(..)`, `:where(..)` if it is `light`, or `:not(..)` if it is `against`.
+type Group = { against: Bool, light: Bool, picks: Array<Compound> }
 
 type Declared = { name: String, value: String, urgent: Bool }
 
-/// `head` is the rule's selectors as they are written.
+/// A selector of a rule. One that this module cannot match has its words in `fault`, and `picks` are what
+/// is left of it without the parts that are not known: they fit each element that the whole would.
+type Way = { picks: Array<Compound>, weight: Int64, fault: String }
+
+/// `head` is the rule's selectors as they are written, and `faults` what of it a window cannot show.
 type Rule = {
     head: String,
-    picks: Array<Compound>,
-    weight: Int64,
+    ways: Array<Way>,
     only: Array<String>,
     declared: Array<Declared>,
+    faults: Array<String>,
 }
 
-/// The rules of an app.
-export type Sheet = { rules: Array<Rule>, export refused: Array<String> }
+/// The rules of an app. Before the first view `refused` has a line for each part of the rules that a
+/// window cannot show. From then on it has a line for each that an element of a view asked for.
+///
+/// `always` are those that no element stands for, such as an `@font-face`. `by` names a list of
+/// `lists` for what the last compound of a selector asks for, a class with its dot, or else a tag, or
+/// `*`: the rules in order that have such a selector.
+export type Sheet = {
+    rules: Array<Rule>,
+    by: Map<String, Int64>,
+    lists: Array<Array<Int64>>,
+    always: Array<String>,
+    told: Map<String, Bool>,
+    used: Bool,
+    export refused: Array<String>,
+}
 
 fn part(text: String, from: Int64, to: Int64) -> String { return text.slice(from, to) ?? "" }
 
@@ -234,19 +280,15 @@ fn pieces(text: String, mark: UInt8) -> Array<String> {
     let raw = text.bytes()
     let mut from = 0
     let mut deep = 0
-    let mut quote: UInt8 = 0
-    for i in 0..raw.length + 1 {
-        let b = if i < raw.length { raw[i] } else { mark }
+    let mut i = 0
+    while i <= raw.length {
         let end = i == raw.length
-        if !end && quote != 0 {
-            if b == quote {
-                quote = 0
-            }
+        let after = if end { i } else { past(raw, i) }
+        if after > i {
+            i = after
             continue
         }
-        if !end && (b == '"' || b == '\'') {
-            quote = b
-        }
+        let b = if end { mark } else { raw[i] }
         if b == '(' || b == '[' {
             deep += 1
         }
@@ -260,8 +302,35 @@ fn pieces(text: String, mark: UInt8) -> Array<String> {
             }
             from = i + 1
         }
+        i += 1
     }
     return out
+}
+
+/// Where the string or the escape that starts at `at` ends, or `at` if none starts there. A string ends
+/// at the end of its line too.
+fn past(raw: Array<UInt8>, at: Int64) -> Int64 {
+    if raw[at] == '\\' {
+        return if at + 2 < raw.length { at + 2 } else { raw.length }
+    }
+    if raw[at] != '"' && raw[at] != '\'' {
+        return at
+    }
+    let mut i = at + 1
+    while i < raw.length && raw[i] != raw[at] && raw[i] != '\n' {
+        i += if raw[i] == '\\' { 2 } else { 1 }
+    }
+    return if i < raw.length { i + 1 } else { raw.length }
+}
+
+/// What `text` says, without the quotes around it if it is a string.
+fn said(text: String) -> String {
+    let n = text.byteLength
+    return if n > 1 && past(text.bytes(), 0) == n && text.bytes()[0] != '\\' {
+        part(text, 1, n - 1)
+    } else {
+        text.copy()
+    }
 }
 
 /// `css` without its comments, with every white space as a space.
@@ -277,10 +346,14 @@ fn plain(css: String) -> String {
             }
             i += 2
             out.push(' ')
-        } else {
-            out.push(if raw[i] < 32 { ' ' } else { raw[i] })
-            i += 1
+            continue
         }
+        let end = past(raw, i)
+        for k in i..(if end == i { i + 1 } else { end }) {
+            // The line's end that closes a string stays, for the next reader.
+            out.push(if raw[k] < 32 && (k + 1 < end || end == i) { ' ' } else { raw[k] })
+        }
+        i = if end == i { i + 1 } else { end }
     }
     return String.fromBytesOr(out, "")
 }
@@ -288,7 +361,13 @@ fn plain(css: String) -> String {
 /// Where the block that opens at `open` ends.
 fn closing(raw: Array<UInt8>, open: Int64) -> Int64 {
     let mut deep = 0
-    for i in open..raw.length {
+    let mut i = open
+    while i < raw.length {
+        let end = past(raw, i)
+        if end > i {
+            i = end
+            continue
+        }
         if raw[i] == '{' {
             deep += 1
         }
@@ -298,6 +377,7 @@ fn closing(raw: Array<UInt8>, open: Int64) -> Int64 {
                 return i
             }
         }
+        i += 1
     }
     return raw.length
 }
@@ -314,39 +394,95 @@ fn names(b: UInt8) -> Bool {
 
 /// Whether `name` is a pseudo-class that an app can answer.
 fn known(name: String) -> Bool {
-    return name =~ "hover|active|focus|focus-visible|focus-within|disabled|enabled|checked|root|first-child|last-child|only-child|empty|placeholder-shown"
+    return match name {
+        "hover"
+            | "active"
+            | "focus"
+            | "focus-visible"
+            | "focus-within"
+            | "disabled"
+            | "enabled"
+            | "checked"
+            | "root"
+            | "first-child"
+            | "last-child"
+            | "only-child"
+            | "empty"
+            | "placeholder-shown" => true,
+        _ => false,
+    }
+}
+
+/// Whether the block `head` shows nothing by itself: a property that names it does, and is refused.
+fn aside(head: String) -> Bool {
+    let words = head.split(" ")
+    return match words[0].replace("-webkit-", "") {
+        "@keyframes" | "@property" | "@position-try" | "@counter-style" | "@view-transition" =>
+            true,
+        _ => false,
+    }
 }
 
 impl Sheet {
     /// The rules of `chunks` in order, such as the `vyxCss()` of a components module.
     fn read(chunks: Array<String>) -> Sheet {
-        let mut sheet = Sheet { rules: [], refused: [] }
+        let mut sheet = Sheet {
+            rules: [],
+            by: [:],
+            lists: [],
+            always: [],
+            told: [:],
+            used: false,
+            refused: [],
+        }
         for c in chunks {
-            sheet.block(plain(c), [])
+            sheet.block(plain(c), [], "")
         }
         return sheet
     }
 
     /// Adds a line to `refused`, once.
     fn refuse(modify self, what: String) {
-        if self.refused.indexOf(what) == None {
+        if self.told[what] == None {
+            self.told[what.copy()] = true
             self.refused.push(what.copy())
         }
     }
 
-    /// The rules in `css`, which hold where every query of `only` does.
-    fn block(modify self, css: String, only: Array<String>) {
+    /// Adds a line that no element stands for.
+    fn bar(modify self, what: String) {
+        self.refuse(what)
+        self.always.push(what.copy())
+    }
+
+    /// Starts `refused` anew, for the elements of a first view.
+    fn use(modify self) {
+        if self.used {
+            return
+        }
+        self.used = true
+        self.refused = []
+        self.told = [:]
+        for what in self.always.copy() {
+            self.refuse(what)
+        }
+    }
+
+    /// The rules in `css`, which hold where every query of `only` does. In a block that a window does not
+    /// know, which is then `fault`, they only say which elements it is for.
+    fn block(modify self, css: String, only: Array<String>, fault: String) {
         let raw = css.bytes()
         let mut at = 0
         while at < raw.length {
             let mut open = at
             while open < raw.length && raw[open] != '{' && raw[open] != ';' {
-                open += 1
+                let end = past(raw, open)
+                open = if end == open { open + 1 } else { end }
             }
             let head = part(css, at, open).trim()
             if open == raw.length || raw[open] == ';' {
                 if head != "" {
-                    self.refuse("`\{head}`")
+                    self.bar("`\{head}`")
                 }
                 at = open + 1
                 continue
@@ -357,24 +493,36 @@ impl Sheet {
             if head.startsWith("@media") {
                 let mut inner = only.copy()
                 let query = part(head, 6, head.byteLength).trim()
-                if judged(query, Screen { wide: 0.0, high: 0.0, dark: false }) == None {
+                if only.length > 32 {
+                    self.bar("`@media \{query}`")
+                } else if judged(query, Screen { wide: 0.0, high: 0.0, dark: false }) == None {
                     self.refuse("`@media \{query}`")
+                    self.block(body, only, if fault == "" { "`@media \{query}`" } else { fault })
+                } else {
+                    inner.push(query)
+                    self.block(body, inner, fault)
                 }
-                inner.push(query)
-                self.block(body, inner)
-            } else if head.startsWith("@") {
+            } else if aside(head) {
                 self.refuse("`\{head}`")
+            } else if head.startsWith("@") && body.contains("{") && only.length <= 32 {
+                self.refuse("`\{head}`")
+                let mut inner = only.copy()
+                inner.push("all")
+                self.block(body, inner, if fault == "" { "`\{head}`" } else { fault })
+            } else if head.startsWith("@") {
+                self.bar("`\{head}`")
             } else {
-                self.rule(head, body, only)
+                self.rule(head, body, only, fault)
             }
         }
     }
 
-    fn rule(modify self, head: String, body: String, only: Array<String>) {
+    fn rule(modify self, head: String, body: String, only: Array<String>, fault: String) {
         let mut declared: Array<Declared> = []
-        for d in pieces(body, ';') {
+        let mut faults: Array<String> = []
+        for d in pieces(if fault == "" { body } else { "" }, ';') {
             let Some(colon) = d.indexOf(":") else {
-                self.refuse("`\{d}` in `\{head}`")
+                faults.push("`\{d}` in `\{head}`")
                 continue
             }
             let raw = part(d, 0, colon).trim()
@@ -396,28 +544,58 @@ impl Sheet {
                         value,
                         Screen { wide: 0.0, high: 0.0, dark: false },
                     ) {
-                self.refuse("`\{name}: \{value}` in `\{head}`")
+                faults.push("`\{name}: \{value}` in `\{head}`")
             } else {
                 declared.push(Declared { name: name.copy(), value: value, urgent: urgent })
             }
         }
+        for what in faults {
+            self.refuse(what)
+        }
+        if fault != "" {
+            faults.push(fault.copy())
+        }
+        let mut ways: Array<Way> = []
         for one in pieces(head, ',') {
-            if let Some(picks) = chain(one) {
-                let mut weight = 0
-                for p in picks {
-                    weight += heft(p)
+            let what = "the selector `\{one}`"
+            if let Some((picks, weight)) = chain(one, false) {
+                ways.push(Way { picks: picks, weight: weight, fault: "" })
+            } else if let Some((picks, _)) = chain(one, true) {
+                if fault == "" {
+                    self.refuse(what)
                 }
-                self.rules.push(Rule {
-                    head: head.copy(),
+                ways.push(Way {
                     picks: picks,
-                    weight: weight,
-                    only: only.copy(),
-                    declared: declared.copy(),
+                    weight: 0,
+                    fault: if fault == "" { what } else { fault.copy() },
                 })
             } else {
-                self.refuse("the selector `\{one}`")
+                self.bar(what)
             }
         }
+        for w in ways {
+            let last = w.picks[w.picks.length - 1].copy()
+            let key = if last.classes.length > 0 {
+                ".\{last.classes[0]}"
+            } else if last.tag != "" {
+                last.tag.copy()
+            } else {
+                "*"
+            }
+            let list = self.by[key] ?? self.lists.length
+            if list == self.lists.length {
+                self.by[key] = list
+                self.lists.push([])
+            }
+            self.lists[list].push(self.rules.length)
+        }
+        self.rules.push(Rule {
+            head: head.copy(),
+            ways: ways,
+            only: only.copy(),
+            declared: declared,
+            faults: faults,
+        })
     }
 
     /// The style of the last element of `path`, which leads to it from the root. `around` is its
@@ -426,8 +604,42 @@ impl Sheet {
     fn styleOf(modify self, path: Array<Styled>, around: Style, screen: Screen) -> Style {
         // By weight, and among equals in order. An `!important` one is heavier than any other.
         let mut found: Array<(Int64, Int64, Int64)> = []
-        for r in 0..self.rules.length {
-            if !fits(self.rules[r].picks, self.rules[r].picks.length - 1, path, path.length - 1) {
+        self.use()
+        let mut near: Array<Int64> = []
+        if path.length > 0 {
+            let mut keys = path[path.length - 1].classes.map(c -> ".\{c}")
+            keys.append(["*", path[path.length - 1].tag.copy()])
+            for key in keys {
+                if let Some(list) = self.by[key] {
+                    near.append(self.lists[list].copy())
+                }
+            }
+        }
+        let mut before = -1
+        for r in near.sortBy(r -> r) {
+            if r == before {
+                continue
+            }
+            before = r
+            let mut heaviest = -1
+            let mut faults: Array<String> = []
+            for w in 0..self.rules[r].ways.length {
+                if leads(
+                    self.rules[r].ways[w].picks,
+                    self.rules[r].ways[w].picks.length - 1,
+                    path,
+                    path.length - 1,
+                )
+                        != Some(true) {
+                    continue
+                }
+                if self.rules[r].ways[w].fault != "" {
+                    faults.push(self.rules[r].ways[w].fault.copy())
+                } else if self.rules[r].ways[w].weight > heaviest {
+                    heaviest = self.rules[r].ways[w].weight
+                }
+            }
+            if heaviest < 0 && faults.length == 0 {
                 continue
             }
             let mut holds = true
@@ -439,8 +651,20 @@ impl Sheet {
             if !holds {
                 continue
             }
+            for what in faults {
+                self.refuse(what)
+            }
+            if heaviest < 0 {
+                continue
+            }
+            if self.rules[r].faults.length > 0 {
+                for what in self.rules[r].faults.copy() {
+                    self.refuse(what)
+                }
+                self.rules[r].faults = []
+            }
             for d in 0..self.rules[r].declared.length {
-                let weight = self.rules[r].weight + (if self.rules[r].declared[d].urgent {
+                let weight = heaviest + (if self.rules[r].declared[d].urgent {
                     1000000000
                 } else {
                     0
@@ -455,18 +679,31 @@ impl Sheet {
             }
         }
         let mut style = around.below()
+        let mut own: Map<String, String> = [:]
         for (_, r, d) in found {
             if self.rules[r].declared[d].name.startsWith("--") {
-                style.variables[
-                    self.rules[r].declared[d].name.copy()
-                ] = self.rules[r].declared[d].value.copy()
+                own[self.rules[r].declared[d].name.copy()] = self.rules[r].declared[d].value.copy()
             }
         }
-        // `em` in every other property is measured by the element's own size of text.
-        for first in [true, false] {
+        // A variable is filled in where it is declared, so a child gets the value and no other variable.
+        let declared = own.keys()
+        for name in declared {
+            style.variables.remove(name)
+        }
+        for name in declared {
+            ready(name, own, style.variables, 0)
+        }
+        // `em` in every other property is measured by the element's own size of text, and a color
+        // that is not given is that of its text. Before both stands which color `light-dark(..)` is.
+        for turn in 0..3 {
             for (_, r, d) in found {
                 let name = self.rules[r].declared[d].name.copy()
-                if name.startsWith("--") || (name == "font-size" || name == "font") != first {
+                let own = match name {
+                    "color-scheme" => 0,
+                    "font-size" | "font" | "color" => 1,
+                    _ => 2,
+                }
+                if name.startsWith("--") || own != turn {
                     continue
                 }
                 let written = self.rules[r].declared[d].value.copy()
@@ -474,7 +711,8 @@ impl Sheet {
                     applied(style, around, name, written, screen)
                     continue
                 }
-                if let Some(value) = filled(written, style.variables, 0) {
+                let mut none: Map<String, String> = [:]
+                if let Some(value) = filled(written, none, style.variables, 0) {
                     let mut next = style.copy()
                     if applied(next, around, name, value, screen) {
                         style = next
@@ -483,57 +721,116 @@ impl Sheet {
                             "`\{name}: \{value}` of `\{written}` in `\{self.rules[r].head}`",
                         )
                     }
+                } else {
+                    self.refuse("`\{name}: \{written}` without a value in `\{self.rules[r].head}`")
                 }
+            }
+            if turn == 1 {
+                style.paint([0, 1, 2, 3], style.ink)
+                style.outlineColor = style.ink
+                if path.length == 1 {
+                    style.rem = style.size
+                }
+            }
+        }
+        if style.leading >= 0.0 && style.size > 0.0 {
+            style.line = style.leading / style.size
+        }
+        if style.line * style.size > most(style.line * style.size) {
+            style.line = most(style.line * style.size) / style.size
+        }
+        for i in 0..4 {
+            if !style.lined[i] {
+                style.border[i] = 0.0
             }
         }
         return style
     }
 }
 
-/// `value` with each `var(..)` replaced, or `None` if one has no value.
-fn filled(value: String, variables: Map<String, String>, deep: Int64) -> Option<String> {
-    let Some(at) = value.indexOf("var(") else { return Some(value.copy()) }
-    if deep > 32 {
+/// Moves the variable `name` from `own`, as it is written, to `known`, where it is filled in. One that
+/// has no value is in neither.
+fn ready(
+    name: String,
+    own: modify Map<String, String>,
+    known: modify Map<String, String>,
+    deep: Int64,
+) {
+    let Some(written) = own[name].copy() else { return }
+    own.remove(name)
+    if let Some(value) = filled(written, own, known, deep) {
+        known[name.copy()] = value
+    }
+}
+
+/// `value` with each `var(..)` replaced, or `None` if one has no value. A variable of `known` has no
+/// other in it, and one of `own` is filled in first. `deep` counts those that wait for this one.
+fn filled(
+    value: String,
+    own: modify Map<String, String>,
+    known: modify Map<String, String>,
+    deep: Int64,
+) -> Option<String> {
+    if deep > 200 {
         return None
     }
     let raw = value.bytes()
-    let mut end = at + 4
-    let mut open = 1
-    while end < raw.length && open > 0 {
-        if raw[end] == '(' {
-            open += 1
+    let mut out = ""
+    let mut from = 0
+    while let Some(next) = part(value, from, raw.length).indexOf("var(") {
+        let at = from + next
+        let mut end = at + 4
+        let mut open = 1
+        while end < raw.length && open > 0 {
+            if raw[end] == '(' {
+                open += 1
+            }
+            if raw[end] == ')' {
+                open -= 1
+            }
+            end += 1
         }
-        if raw[end] == ')' {
-            open -= 1
+        let inner = part(value, at + 4, if open == 0 { end - 1 } else { end })
+        let comma = inner.indexOf(",") ?? inner.byteLength
+        let name = part(inner, 0, comma).trim()
+        ready(name, own, known, deep + 1)
+        out += part(value, from, at)
+        if let Some(v) = known[name] {
+            out += v
+        } else {
+            if comma == inner.byteLength {
+                return None
+            }
+            let Some(v) = filled(
+                part(inner, comma + 1, inner.byteLength).trim(),
+                own,
+                known,
+                deep + 1,
+            ) else {
+                return None
+            }
+            out += v
         }
-        end += 1
+        // Variables that hold others twice grow without end.
+        if out.byteLength > 65536 {
+            return None
+        }
+        from = end
     }
-    let inner = part(value, at + 4, end - 1)
-    let comma = inner.indexOf(",") ?? inner.byteLength
-    let name = part(inner, 0, comma).trim()
-    let mut put = if comma < inner.byteLength {
-        Some(part(inner, comma + 1, inner.byteLength).trim())
-    } else {
-        None
-    }
-    if let Some(v) = variables[name] {
-        put = Some(v.copy())
-    }
-    let Some(text) = put else { return None }
-    return filled(
-        part(value, 0, at) + text + part(value, end, value.byteLength),
-        variables,
-        deep + 1,
-    )
+    return Some(out + part(value, from, raw.length))
 }
 
 /// Whether the media query `query` holds, or `None` for one this module cannot answer.
 fn judged(query: String, screen: Screen) -> Option<Bool> {
     if query.startsWith("not ") {
-        if let Some(b) = judged(part(query, 4, query.byteLength).trim(), screen) {
-            return Some(!b)
+        let rest = part(query, 4, query.byteLength).trim()
+        if rest.startsWith("not ") {
+            return None
         }
-        return None
+        return match judged(rest, screen) {
+            Some(b) => Some(!b),
+            None => None,
+        }
     }
     let mut all = true
     for one in query.split(" and ") {
@@ -566,7 +863,7 @@ fn judged(query: String, screen: Screen) -> Option<Bool> {
                 all = all && value == "no-preference"
             }
             _ => {
-                let Some(l) = length(value, 16.0, screen) else { return None }
+                let Some(l) = length(value, 16.0, 16.0, screen) else { return None }
                 match name {
                     "min-width" => {
                         all = all && screen.wide >= l.px
@@ -590,26 +887,71 @@ fn judged(query: String, screen: Screen) -> Option<Bool> {
     return Some(all)
 }
 
-/// The compounds of the selector `text`, or `None` for one this module cannot match.
-fn chain(text: String) -> Option<Array<Compound>> {
+/// The compounds of the selector `text` and how much they weigh, or `None` for one this module cannot match. If `loose`, what is
+/// left of it without the parts that are not known, or `None` if it is for what is around a view.
+fn chain(text: String, loose: Bool) -> Option<(Array<Compound>, Int64)> {
     let mut out: Array<Compound> = []
     let mut child = false
-    for step in pieces(text.replace(">", " > "), ' ') {
+    let raw = text.bytes()
+    let mut apart: Array<UInt8> = []
+    let mut i = 0
+    while i < raw.length {
+        let end = past(raw, i)
+        if end == i && (raw[i] == '>' || raw[i] == '+' || raw[i] == '~') {
+            apart.append([' ', raw[i], ' '])
+        } else {
+            for k in i..(if end == i { i + 1 } else { end }) {
+                apart.push(raw[k])
+            }
+        }
+        i = if end == i { i + 1 } else { end }
+    }
+    for step in pieces(String.fromBytesOr(apart, ""), ' ') {
         if step == ">" {
             child = true
             continue
         }
-        let Some(p) = compound(step, child) else { return None }
+        if step == "+" || step == "~" {
+            if !loose {
+                return None
+            }
+            // The element beside hangs on what this one hangs on.
+            if let Some(beside) = out.pop() {
+                child = beside.child
+            }
+            continue
+        }
+        let Some(p) = compound(step, child, loose) else { return None }
         out.push(p)
         child = false
     }
     if out.length == 0 || child {
         return None
     }
-    return Some(out)
+    let mut weight = 0
+    for p in out {
+        weight += heft(p)
+    }
+    // The `html` and the `body` of a page are around every view, and are no element of it.
+    let mut inside: Array<Compound> = []
+    for k in 0..out.length {
+        let around = (out[k].tag == "html" || out[k].tag == "body")
+        let plain = k + 1 < out.length && !out[k + 1].child && heft(out[k]) == 1
+        if around && (k + 1 == out.length || !(plain || loose)) {
+            return None
+        }
+        if !around {
+            inside.push(out[k].copy())
+        }
+    }
+    return Some((inside, weight))
 }
 
-fn compound(text: String, child: Bool) -> Option<Compound> {
+/// The simple selectors of `text`, or `None` if one is not known. If `loose`, without those.
+fn compound(text: String, child: Bool, loose: Bool, deep: Int64 = 0) -> Option<Compound> {
+    if deep > 32 {
+        return None
+    }
     let raw = text.bytes()
     let mut p = Compound { child: child, tag: "", classes: [], attrs: [], states: [], groups: [] }
     let mut i = 0
@@ -620,19 +962,27 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
             continue
         }
         if mark == '[' {
-            let end = i + (part(text, i, raw.length).indexOf("]") ?? raw.length - i)
+            let mut end = i
+            while end < raw.length && raw[end] != ']' {
+                let after = past(raw, end)
+                end = if after > end { after } else { end + 1 }
+            }
             let inner = part(text, i + 1, end)
             let equals = inner.indexOf("=") ?? inner.byteLength
             let name = part(inner, 0, equals).trim()
-            for b in name.bytes() {
-                if !names(b) {
+            let written = part(inner, equals + 1, inner.byteLength).trim()
+            let value = said(written)
+            // A mark after the value, such as `i`, or an escape in it.
+            if value.contains("\\")
+                    || (value == written
+                        && value.bytes().any(b -> b == ' ' || b == '"' || b == '\''))
+                    || name.bytes().any(b -> !names(b)) {
+                if !loose {
                     return None
                 }
+                i = end + 1
+                continue
             }
-            let value = part(inner, equals + 1, inner.byteLength)
-                .trim()
-                .replace("\"", "")
-                .replace("'", "")
             p.attrs.push(Wanted {
                 name: name,
                 value: if equals < inner.byteLength { Some(value) } else { None },
@@ -646,7 +996,11 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
             to += 1
         }
         if to == from {
-            return None
+            if !loose {
+                return None
+            }
+            i += 1
+            continue
         }
         let name = part(text, from, to)
         i = to
@@ -658,11 +1012,10 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
                 p.attrs.push(Wanted { name: "id", value: Some(name) })
             }
             ':' => {
-                if (name == "is" || name == "where" || name == "not")
-                        && i < raw.length
-                        && raw[i] == '(' {
-                    let mut end = i + 1
+                let mut end = i
+                if i < raw.length && raw[i] == '(' {
                     let mut open = 1
+                    end += 1
                     while end < raw.length && open > 0 {
                         if raw[end] == '(' {
                             open += 1
@@ -672,18 +1025,32 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
                         }
                         end += 1
                     }
+                }
+                let mut all = end > i && ["is", "where", "not"].includes(name)
+                if all {
                     let mut picks: Array<Compound> = []
                     for one in pieces(part(text, i + 1, end - 1), ',') {
-                        let Some(inner) = compound(one, false) else { return None }
-                        picks.push(inner)
+                        if let Some(inner) = compound(one, false, false, deep + 1) {
+                            picks.push(inner)
+                        } else {
+                            all = false
+                        }
                     }
-                    p.groups.push(Group { against: name == "not", picks: picks })
-                    i = end
-                } else if known(name) {
+                    if all {
+                        p.groups.push(Group {
+                            against: name == "not",
+                            light: name == "where",
+                            picks: picks,
+                        })
+                    }
+                } else if end == i && known(name) {
                     p.states.push(name)
-                } else {
+                    all = true
+                }
+                if !all && !loose {
                     return None
                 }
+                i = end
             }
             _ => { p.tag = name.toLower() }
         }
@@ -691,7 +1058,7 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
     return Some(p)
 }
 
-/// How much a compound weighs: ids over classes over tags.
+/// How much a compound weighs: ids over classes over tags. A `:where(..)` weighs nothing.
 fn heft(p: Compound) -> Int64 {
     let mut w = (p.classes.length + p.attrs.length + p.states.length) * 1000
         + (if p.tag == "" { 0 } else { 1 })
@@ -703,7 +1070,7 @@ fn heft(p: Compound) -> Int64 {
     for g in p.groups {
         let mut most = 0
         for one in g.picks {
-            if heft(one) > most {
+            if !g.light && heft(one) > most {
                 most = heft(one)
             }
         }
@@ -754,23 +1121,53 @@ fn has(p: Compound, e: Styled) -> Bool {
     return true
 }
 
-/// Whether the compounds up to `k` lead to the element `at` of `path`.
-fn fits(picks: Array<Compound>, k: Int64, path: Array<Styled>, at: Int64) -> Bool {
-    if at < 0 || !has(picks[k], path[at]) {
-        return false
+/// Whether the compounds up to `k` lead to the element `at` of `path`, or `None` if they lead to none
+/// above it either.
+fn leads(picks: Array<Compound>, k: Int64, path: Array<Styled>, at: Int64) -> Option<Bool> {
+    if at < 0 {
+        return None
+    }
+    if !has(picks[k], path[at]) {
+        return Some(false)
     }
     if k == 0 {
-        return true
+        return Some(true)
     }
     if picks[k].child {
-        return fits(picks, k - 1, path, at - 1)
+        return leads(picks, k - 1, path, at - 1)
     }
+    // The nearest one that fits has the most above it, so one that finds none there ends the search.
     for up in 0..at {
-        if fits(picks, k - 1, path, at - 1 - up) {
-            return true
+        match leads(picks, k - 1, path, at - 1 - up) {
+            Some(true) => { return Some(true) }
+            None => { return None }
+            Some(false) => {},
         }
     }
-    return false
+    return None
+}
+
+/// `x`, or the largest size of Chrome, which is that of a layout without rounding, if it is beyond.
+fn most(x: Float64) -> Float64 {
+    return if x > 33554428.0 {
+        33554428.0
+    } else if x < -33554428.0 {
+        -33554428.0
+    } else {
+        x
+    }
+}
+
+/// The length `text` of a size, which is not below 0: a sum below it is 0, as in CSS.
+fn sized(text: String, em: Float64, rem: Float64, screen: Screen) -> Option<Length> {
+    let Some(l) = length(text, em, rem, screen) else { return None }
+    if l.px >= 0.0 && l.part >= 0.0 {
+        return Some(l)
+    }
+    if !text.trim().endsWith(")") {
+        return None
+    }
+    return Some(if l.part == 0.0 { none() } else { l })
 }
 
 /// A number and where its unit starts.
@@ -795,21 +1192,27 @@ fn number(text: String) -> Option<(Float64, String)> {
         digits = "0" + digits
     }
     let Some(n) = Float64.parse(digits) else { return None }
-    return Some((if under { 0.0 - n } else { n }, part(text, i, raw.length)))
+    return Some((most(if under { 0.0 - n } else { n }), part(text, i, raw.length)))
 }
 
-/// The length `text`, where an `em` is `em` units.
-fn length(text: String, em: Float64, screen: Screen) -> Option<Length> {
+/// The length `text`, where an `em` is `em` units and a `rem` is `rem`.
+fn length(
+    text: String,
+    em: Float64,
+    rem: Float64,
+    screen: Screen,
+    deep: Int64 = 0,
+) -> Option<Length> {
     let t = text.trim()
     for f in ["calc", "min", "max"] {
         if t.startsWith(f + "(") && t.endsWith(")") {
             let inner = part(t, f.byteLength + 1, t.byteLength - 1)
             if f == "calc" {
-                return sum(inner, em, screen)
+                return sum(inner, em, rem, screen, deep + 1)
             }
             let mut best: Option<Length> = None
             for one in pieces(inner, ',') {
-                let Some(l) = sum(one, em, screen) else { return None }
+                let Some(l) = sum(one, em, rem, screen, deep + 1) else { return None }
                 if let Some(b) = best {
                     // Which of two is less is known only if both are measured alike.
                     if l.part != b.part {
@@ -834,7 +1237,7 @@ fn length(text: String, em: Float64, screen: Screen) -> Option<Length> {
     }
     let per = match unit {
         "px" | "" => 1.0,
-        "rem" => 16.0,
+        "rem" => rem,
         "em" => em,
         "ch" => em / 2.0,
         "vw" => screen.wide / 100.0,
@@ -842,12 +1245,21 @@ fn length(text: String, em: Float64, screen: Screen) -> Option<Length> {
         "pt" => 4.0 / 3.0,
         _ => -1.0,
     }
-    return if per < 0.0 { None } else { Some(Length { px: n * per, part: 0.0 }) }
+    return if per < 0.0 { None } else { Some(Length { px: most(n * per), part: 0.0 }) }
 }
 
 /// The terms of a `calc`, from left to right: `+` and `-` between spaces, `*` and `/` inside
-/// a term.
-fn sum(text: String, em: Float64, screen: Screen) -> Option<Length> {
+/// a term. `deep` counts the parentheses around it.
+fn sum(
+    text: String,
+    em: Float64,
+    rem: Float64,
+    screen: Screen,
+    deep: Int64 = 0,
+) -> Option<Length> {
+    if deep > 32 {
+        return None
+    }
     let mut total = none()
     let mut sign = 1.0
     let mut term: Option<Length> = None
@@ -867,18 +1279,26 @@ fn sum(text: String, em: Float64, screen: Screen) -> Option<Length> {
                 return None
             }
             let m = if by == "/" { 1.0 / n } else { n }
-            term = Some(Length { px: t.px * m, part: t.part * m })
+            term = Some(Length { px: most(t.px * m), part: most(t.part * m) })
             by = ""
+        } else if term != None {
+            return None
         } else if w.startsWith("(") && w.endsWith(")") {
-            term = sum(part(w, 1, w.byteLength - 1), em, screen)
+            term = sum(part(w, 1, w.byteLength - 1), em, rem, screen, deep + 1)
+            if term == None {
+                return None
+            }
         } else {
-            term = length(w, em, screen)
+            term = length(w, em, rem, screen, deep)
             if term == None {
                 return None
             }
         }
     }
     let Some(t) = term else { return None }
+    if by != "" {
+        return None
+    }
     return Some(Length { px: total.px + sign * t.px, part: total.part + sign * t.part })
 }
 
@@ -1037,7 +1457,9 @@ fn named(name: String) -> Int64 {
     }
 }
 
-fn color(text: String, ink: Color) -> Option<Color> {
+/// The color `text`. `ink` is that of the element's text, and `dark` says which one of `light-dark(..)`
+/// it has.
+fn color(text: String, ink: Color, dark: Bool, deep: Int64 = 0) -> Option<Color> {
     let t = text.trim().toLower()
     if t == "transparent" {
         return Some(clear())
@@ -1070,6 +1492,15 @@ fn color(text: String, ink: Color) -> Option<Color> {
         }
         let c = Color.of(d[0] << 20 | d[1] << 16 | d[2] << 12 | d[3] << 8 | d[4] << 4 | d[5])
         return Some(if d.length == 8 { c.faded(Float64(d[6] * 16 + d[7]) / 255.0) } else { c })
+    }
+    if t.startsWith("light-dark(") && t.endsWith(")") {
+        let two = pieces(part(t, 11, t.byteLength - 1), ',')
+        if two.length != 2 || deep > 32 {
+            return None
+        }
+        let Some(light) = color(two[0], ink, dark, deep + 1) else { return None }
+        let Some(other) = color(two[1], ink, dark, deep + 1) else { return None }
+        return Some(if dark { other } else { light })
     }
     for f in ["rgb(", "rgba("] {
         if t.startsWith(f) && t.endsWith(")") {
@@ -1162,6 +1593,7 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
         ("inset", ""),
         ("border", ""),
         ("border", "-width"),
+        ("border", "-color"),
     ] {
         if !name.endsWith(end) {
             continue
@@ -1179,14 +1611,19 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
                     s.inset[i] = around.inset[i].copy()
                 }
                 _ => {
-                    s.border[i] = around.border[i]
+                    if end != "-color" {
+                        s.border[i] = around.border[i]
+                    }
+                    if end == "" {
+                        s.lined[i] = around.lined[i]
+                    }
+                    if end != "-width" {
+                        s.paint([i], around.edges[i])
+                    }
                 }
             }
         }
         if sides.length > 0 {
-            if group == "border" && end == "" {
-                s.borderColor = around.borderColor
-            }
             return true
         }
     }
@@ -1222,9 +1659,6 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
         "background" | "background-color" => {
             s.back = around.back
         }
-        "border-color" => {
-            s.borderColor = around.borderColor
-        }
         "outline-color" => {
             s.outlineColor = around.outlineColor
         }
@@ -1252,11 +1686,13 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
         }
         "line-height" => {
             s.line = around.line
+            s.leading = around.leading
         }
         "font" => {
             s.size = around.size
             s.weight = around.weight
             s.line = around.line
+            s.leading = around.leading
             s.family = around.family.copy()
         }
         "text-align" => {
@@ -1329,6 +1765,9 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
         "pointer-events" => {
             s.touchable = around.touchable
         }
+        "color-scheme" => {
+            s.dark = around.dark
+        }
         "object-fit" => {
             s.fit = around.fit.copy()
         }
@@ -1347,6 +1786,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         return inherited(s, around, name)
     }
     let em = s.size
+    let rem = s.rem
     let words = pieces(value, ' ')
     let first = if words.length > 0 { words[0].copy() } else { "" }
 
@@ -1359,7 +1799,11 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                 return false
             }
             for i in 0..sides.length {
-                let l = length(each[i], em, screen)
+                let l = if group == "padding" {
+                    sized(each[i], em, rem, screen)
+                } else {
+                    length(each[i], em, rem, screen)
+                }
                 let auto = each[i] == "auto" && group != "padding"
                 if l == None && !auto {
                     return false
@@ -1377,17 +1821,17 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
     }
     let at = ["top", "right", "bottom", "left"].indexOf(name) ?? -1
     if at >= 0 {
-        if value != "auto" && length(value, em, screen) == None {
+        if value != "auto" && length(value, em, rem, screen) == None {
             return false
         }
-        s.inset[at] = length(value, em, screen)
+        s.inset[at] = length(value, em, rem, screen)
         return true
     }
     let sizes = [
         "width", "height", "min-width", "min-height", "max-width", "max-height", "flex-basis",
     ].indexOf(name) ?? -1
     if sizes >= 0 {
-        let l = length(value, em, screen)
+        let l = sized(value, em, rem, screen)
         if l == None && !oneOf(value, ["auto", "none", "fit-content"]) {
             return false
         }
@@ -1420,26 +1864,36 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
     }
     let edges = sideOf(name, "border")
     if edges.length > 0 {
-        let mut wide = 0.0
+        let mut wide = 3.0
+        let mut line = false
         let mut tint = s.ink
         for w in words {
-            if w == "solid" {
-                if wide == 0.0 {
-                    wide = 3.0
-                }
-            } else if w == "none" {
-                wide = 0.0
-            } else if let Some(l) = length(w, em, screen) {
+            if w == "solid" || w == "none" {
+                line = w == "solid"
+            } else if let Some(l) = sized(w, em, rem, screen) {
                 wide = l.px
             } else {
-                let Some(c) = color(w, s.ink) else { return false }
+                let Some(c) = color(w, s.ink, s.dark) else { return false }
                 tint = c
             }
         }
         for i in edges {
             s.border[i] = wide
+            s.lined[i] = line
         }
-        s.borderColor = tint
+        s.paint(edges, tint)
+        return true
+    }
+    if name.startsWith("border-") && name.endsWith("-color") {
+        let sides = sideOf(part(name, 0, name.byteLength - 6), "border")
+        let each = spread(words, sides.length)
+        if each.length == 0 {
+            return false
+        }
+        for i in 0..sides.length {
+            let Some(c) = color(each[i], s.ink, s.dark) else { return false }
+            s.paint([sides[i]], c)
+        }
         return true
     }
     if name.startsWith("border-") && name.endsWith("-width") {
@@ -1449,7 +1903,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             return false
         }
         for i in 0..sides.length {
-            let Some(l) = length(each[i], em, screen) else { return false }
+            let Some(l) = sized(each[i], em, rem, screen) else { return false }
             s.border[sides[i]] = l.px
         }
         return true
@@ -1458,11 +1912,10 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         "color",
         "background",
         "background-color",
-        "border-color",
         "outline-color",
     ].indexOf(name) ?? -1
     if marks >= 0 {
-        let mut c = color(value, s.ink)
+        let mut c = color(value, if marks == 0 { around.ink } else { s.ink }, s.dark)
         if value == "none" && marks == 1 {
             c = Some(clear())
         }
@@ -1471,8 +1924,6 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             s.ink = tint
         } else if marks < 3 {
             s.back = tint
-        } else if marks == 3 {
-            s.borderColor = tint
         } else {
             s.outlineColor = tint
         }
@@ -1480,28 +1931,29 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
     }
     match name {
         "border-radius" => {
-            let Some(l) = length(first, em, screen) else { return false }
+            let Some(l) = sized(first, em, rem, screen) else { return false }
             s.radius = l
             return words.length == 1
         }
         "outline" => {
-            let mut wide = 0.0
+            let mut wide = 3.0
+            let mut line = false
             for w in words {
-                if w == "none" {
-                    wide = 0.0
-                } else if let Some(l) = length(w, em, screen) {
+                if w == "solid" || w == "none" {
+                    line = w == "solid"
+                } else if let Some(l) = sized(w, em, rem, screen) {
                     wide = l.px
-                } else if let Some(c) = color(w, s.ink) {
+                } else if let Some(c) = color(w, s.ink, s.dark) {
                     s.outlineColor = c
-                } else if w != "solid" {
+                } else {
                     return false
                 }
             }
-            s.outline = wide
+            s.outline = if line { wide } else { 0.0 }
             return true
         }
         "outline-offset" => {
-            let Some(l) = length(value, em, screen) else { return false }
+            let Some(l) = length(value, em, rem, screen) else { return false }
             s.outlineOffset = l.px
             return true
         }
@@ -1514,15 +1966,15 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                 let mut at: Array<Float64> = []
                 let mut tint = s.ink
                 for w in pieces(one, ' ') {
-                    if let Some(l) = length(w, em, screen) {
+                    if let Some(l) = length(w, em, rem, screen) {
                         at.push(l.px)
-                    } else if let Some(c) = color(w, s.ink) {
+                    } else if let Some(c) = color(w, s.ink, s.dark) {
                         tint = c
                     } else {
                         return false
                     }
                 }
-                if at.length < 2 || at.length > 4 {
+                if at.length < 2 || at.length > 4 || (at.length > 2 && at[2] < 0.0) {
                     return false
                 }
                 s.shadows.push(Shadow {
@@ -1537,7 +1989,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         }
         // Text.
         "font-size" => {
-            let Some(l) = length(value, around.size, screen) else { return false }
+            let Some(l) = sized(value, around.size, rem, screen) else { return false }
             s.size = l.within(around.size)
             return true
         }
@@ -1550,23 +2002,32 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                 Int64.parse(value)
             }
             s.weight = w ?? s.weight
-            return w != None
+            return w != None && s.weight >= 1 && s.weight <= 1000
         }
         "font-family" => {
-            s.family = first.replace("\"", "").replace(",", "")
+            let all = pieces(value, ',')
+            s.family = if all.length > 0 { said(all[0]) } else { "" }
+            if s.family.startsWith("\"") || s.family.startsWith("'") {
+                return false
+            }
             return true
         }
         "line-height" => {
             if value == "normal" {
                 s.line = 1.25
+                s.leading = -1.0
                 return true
             }
             let Some((n, unit)) = number(value) else { return false }
+            if unit == "" && n < 0.0 {
+                return false
+            }
             if unit == "" {
                 s.line = n
+                s.leading = -1.0
             } else {
-                let Some(l) = length(value, em, screen) else { return false }
-                s.line = if em > 0.0 { l.within(em) / em } else { 1.0 }
+                let Some(l) = sized(value, em, rem, screen) else { return false }
+                s.leading = l.within(em)
             }
             return true
         }
@@ -1603,7 +2064,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             } else {
                 s.shrink = n
             }
-            return unit == ""
+            return unit == "" && n >= 0.0
         }
         "flex" => {
             s.grow = 0.0
@@ -1628,6 +2089,9 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                         Some((v, _)) => v,
                         None => 0.0,
                     }
+                    if n < 0.0 {
+                        return false
+                    }
                     if seen == 0 {
                         s.grow = n
                     } else {
@@ -1636,7 +2100,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                     seen += 1
                 } else if w == "auto" {
                     s.basis = None
-                } else if let Some(l) = length(w, em, screen) {
+                } else if let Some(l) = sized(w, em, rem, screen) {
                     s.basis = Some(l)
                 } else {
                     return false
@@ -1649,8 +2113,8 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             if each.length == 0 {
                 return false
             }
-            let Some(a) = length(each[0], em, screen) else { return false }
-            let Some(b) = length(each[1], em, screen) else { return false }
+            let Some(a) = sized(each[0], em, rem, screen) else { return false }
+            let Some(b) = sized(each[1], em, rem, screen) else { return false }
             if name != "column-gap" {
                 s.rowGap = a
             }
@@ -1689,7 +2153,8 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         }
         "opacity" => {
             let Some((n, unit)) = number(value) else { return false }
-            s.opacity = if unit == "%" { n / 100.0 } else { n }
+            let part = if unit == "%" { n / 100.0 } else { n }
+            s.opacity = if part < 0.0 { 0.0 } else if part > 1.0 { 1.0 } else { part }
             return unit == "" || unit == "%"
         }
         "visibility" => {
@@ -1707,6 +2172,11 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         "pointer-events" => {
             s.touchable = value != "none"
             return oneOf(value, ["none", "auto"])
+        }
+        "color-scheme" => {
+            s.dark = words.includes("dark") && (screen.dark || !words.includes("light"))
+            return words.length > 0
+                && !words.any(w -> !(["normal", "light", "dark", "only"].includes(w)))
         }
         // What has nothing to change in a window: a list has no marks and a control no look of the
         // system's.
@@ -1816,13 +2286,13 @@ test "a value through a variable fits its property or is refused" {
     )
     assertEq(
         String.join(sheet.refused, "; "),
-        "`width: 3` of `var(--x)` in `p`; `padding: 3px 4px bogus` of `var(--y)` in `p`",
+        "`width: 3` of `var(--x)` in `p`; `padding: 3px 4px bogus` of `var(--y)` in `p`; `margin: var(--none())` without a value in `p`",
     )
 }
 
 test "any property may be the parent's" {
     let mut sheet = Sheet.read([
-        "main { margin: 1px 2px; border: 3px solid red; width: 4px; flex: 5; top: 6px } p { margin: inherit; border-width: inherit; width: inherit; flex: inherit; inset: inherit } p { width }",
+        "main { margin: 1px 2px; border: 3px solid red; width: 4px; flex: 5; top: 6px } p { margin: inherit; border: solid; border-width: inherit; width: inherit; flex: inherit; inset: inherit } p { width }",
     ])
     assertEq("\{sheet.refused}", "[`width` in `p`]")
     let screen = Screen { wide: 800.0, high: 600.0, dark: false }
@@ -1834,4 +2304,301 @@ test "any property may be the parent's" {
         "true true true 5.0 true",
     )
     assertEq("\{s.borderColor == around.borderColor}", "false")
+}
+
+/// What the rules `css` give `<p class="a" title="a > b">` in `main`, in a window of 800 by 600, a
+/// dark one if they start with `/* dark */`: what of it is not as it is without them.
+fn looks(css: String) -> String {
+    let mut sheet = Sheet.read([css.copy()])
+    let screen = Screen { wide: 800.0, high: 600.0, dark: css.startsWith("/* dark */") }
+    let mut main = elementOf("main", [])
+    main.states.push("root")
+    let around = sheet.styleOf([main.copy()], Style.of(), screen)
+    let p = elementOf("p", [("class", "a"), ("title", "a > b")])
+    let s = sheet.styleOf([main, p], around, screen)
+    let mut out: Array<String> = []
+    for (name, size) in [("width", s.width.copy()), ("height", s.height.copy())] {
+        if let Some(l) = size {
+            out.push("\{name} \{l.px + l.part * 1000.0}")
+        }
+    }
+    for i in 0..4 {
+        if s.border[i] > 0.0 {
+            out.push(
+                "\{["top", "right", "bottom", "left"][i]} \{s.border[i]} \{tint(s.edge(i))}",
+            )
+        }
+    }
+    if s.back.alpha > 0 {
+        out.push("background \{tint(s.back)}")
+    }
+    if s.family != "" {
+        out.push("family \{s.family}")
+    }
+    for (name, x, usual) in [
+        ("padding", s.padding[3].px, 0.0),
+        ("opacity", s.opacity, 1.0),
+        ("weight", Float64(s.weight), 400.0),
+        ("size", s.size, 16.0),
+        ("line", s.line * s.size, 1.25 * s.size),
+    ] {
+        if x != usual {
+            out.push("\{name} \{x}")
+        }
+    }
+    return "\{String.join(out, ", ")}\{if sheet.refused == [] { "" } else { " refused: \{sheet.refused}" }}"
+}
+
+fn tint(c: Color) -> String { return "\{c.red} \{c.green} \{c.blue}" }
+
+/// Rules and what Chrome makes of them, in two lines for each. To add a case, leave its second line
+/// out and run `PLACES=write node --test web/test/desktop-places.test.mjs`.
+fn cases() -> String {
+    return """
+:where(.a) { width: 1px } p { width: 2px }
+width 2.0
+
+:is(.a) { width: 1px } p { width: 2px }
+width 1.0
+
+p:where(:not(.b), #x) { width: 1px } p { width: 2px }
+width 2.0
+
+main { --a: 1px; --b: var(--a) } p { --a: 2px; width: var(--b) }
+width 1.0
+
+main { --a: 1px } p { --b: var(--a); --a: 2px; width: var(--b); height: var(--c, var(--a)) }
+width 2.0, height 2.0
+
+main { --a: 1px } p { --a: var(--a); width: var(--a, 3px) }
+width 3.0
+
+main { --a: 1px } p { --a: var(--b); --b: var(--a); width: var(--b, 3px); height: var(--a, 4px) }
+width 3.0, height 4.0
+
+main { --a: 1px } p { --a: var(--no); width: var(--a, 3px) }
+width 3.0
+
+p { --a: 1px; width: calc(var(--a) + var(--a) + var(--b, 2px) + var(--b, calc(3px + var(--a)))) }
+width 8.0
+
+p { font-family: "a}b"; width: 1px } p { height: 3px }
+width 1.0, height 3.0, family a}b
+
+p { font-family: "/*x*/"; width: 1px /* } */; height: 2px }
+width 1.0, height 2.0, family /*x*/
+
+p { font-family: 'My Font', serif; width: 1px }
+width 1.0, family My Font
+
+p { font-family: My Font; width: 1px }
+width 1.0, family My Font
+
+p { font-family: "a;b{"; width: 1px } p { font-family: "a'b" }
+width 1.0, family a'b
+
+[title="a > b"] { width: 1px } main>[title='a > b'] { height: 2px }
+width 1.0, height 2.0
+
+main { color: red } p { border: 1px solid; background: currentColor; color: blue }
+top 1.0 0 0 255, right 1.0 0 0 255, bottom 1.0 0 0 255, left 1.0 0 0 255, background 0 0 255
+
+main { color: red } p { color: lime; color: currentColor; border: 1px solid }
+top 1.0 255 0 0, right 1.0 255 0 0, bottom 1.0 255 0 0, left 1.0 255 0 0
+
+p { border: 1px solid red; border-left: 2px solid blue }
+top 1.0 255 0 0, right 1.0 255 0 0, bottom 1.0 255 0 0, left 2.0 0 0 255
+
+p { border: 1px solid; border-color: red lime blue; border-left-color: white; border-top-width: 3px }
+top 3.0 255 0 0, right 1.0 0 255 0, bottom 1.0 0 0 255, left 1.0 255 255 255
+
+main { border: 1px solid red; border-right: 2px solid blue } p { border: inherit }
+top 1.0 255 0 0, right 2.0 0 0 255, bottom 1.0 255 0 0, left 1.0 255 0 0
+
+:root { font-size: 20px } p { width: 1rem; font-size: 2rem; height: calc(1rem + 1em) }
+width 20.0, height 60.0, size 40.0
+
+:root { font-size: 2rem } p { width: 1rem }
+width 32.0, size 32.0
+
+main { font-size: 20px; line-height: 1.5em } p { font-size: 10px }
+size 10.0, line 30.0
+
+main { font-size: 20px; line-height: 150% } p { font-size: 10px }
+size 10.0, line 30.0
+
+main { font-size: 20px; line-height: 1.5 } p { font-size: 10px }
+size 10.0, line 15.0
+
+main { font-size: 20px; line-height: 1.5em } p { font-size: 10px; line-height: inherit }
+size 10.0, line 30.0
+
+main { line-height: 30px } p { line-height: normal; width: 1px }
+width 1.0
+
+p { border: 2px red; width: 1px }
+width 1.0
+
+p { border: 2px solid; border-left: 5px; border-top: none }
+right 2.0 0 0 0, bottom 2.0 0 0 0
+
+p { border-width: 2px } p { border-bottom: solid blue }
+bottom 3.0 0 0 255
+
+main { border: 1px solid } p { border: inherit; border-left-width: 4px }
+top 1.0 0 0 0, right 1.0 0 0 0, bottom 1.0 0 0 0, left 4.0 0 0 0
+
+p { opacity: 2; width: calc(1px - 3px); padding: calc(0px - 1px) }
+width 0.0
+
+p { width: 1px; height: calc(2px * 3 / 2 - (1px + 1px)) }
+width 1.0, height 1.0
+
+main { color-scheme: light dark } p { background: light-dark(red, lime) }
+background 255 0 0
+
+/* dark */ main { color-scheme: light dark } p { background: light-dark(rgb(1, 2, 3), lime); border: 1px solid light-dark(red, blue) }
+top 1.0 0 0 255, right 1.0 0 0 255, bottom 1.0 0 0 255, left 1.0 0 0 255, background 0 255 0
+
+/* dark */ p { background: light-dark(red, lime) }
+background 255 0 0
+
+main { color-scheme: dark } p { background: light-dark(red, lime) }
+background 0 255 0
+
+/* dark */ main { color-scheme: light dark; --c: light-dark(red, lime) } p { color: var(--c); color-scheme: only light; background: currentColor }
+background 255 0 0
+
+body .a { width: 1px } html body p.a { height: 1px } .a { width: 2px } p.a { height: 2px }
+width 1.0, height 1.0
+
+[title="a ] b"], p { width: 1px } [title="a ' b"] { height: 1px }
+width 1.0
+"""
+}
+
+test "a rule gives what Chrome makes of it" {
+    for one in cases().trim().split("\n\n") {
+        let lines = one.split("\n")
+        assertEq("\{lines[0]}\n\{looks(lines[0])}", one)
+    }
+}
+
+test "a string ends where CSS ends it" {
+    assertEq(looks("p { font-family: \"a\\\"}\"; width: 1px }"), "width 1.0, family a\\\"}")
+    assertEq(
+        looks("p { width: 1px; font-family: \"a; \n height: 2px } p { padding: 3px }"),
+        "width 1.0, padding 3.0 refused: [`font-family: \"a; \n height: 2px` in `p`]",
+    )
+    assertEq(
+        looks("[title=\"a > b\" i] { width: 1px } p[title=a\\ b] { width: 2px }"),
+        " refused: [the selector `[title=\"a > b\" i]`, the selector `p[title=a\\ b]`]",
+    )
+}
+
+test "a value that CSS does not take is refused" {
+    for value in [
+        "width: -5px",
+        "height: -1%",
+        "padding: 1px -3px",
+        "gap: -1px",
+        "border: -1px solid",
+        "border-width: -1px",
+        "outline: solid -1px",
+        "border-radius: -1px",
+        "font-size: -1px",
+        "line-height: -1",
+        "line-height: -1px",
+        "flex: -1",
+        "flex-grow: -1",
+        "flex-shrink: -0.5",
+        "flex-basis: -1px",
+        "font-weight: 0",
+        "font-weight: 1001",
+        "font-weight: 99999",
+        "box-shadow: 0 0 -1px red",
+        "width: calc(1px 2px)",
+        "width: calc(1px *)",
+        "width: calc(1px +)",
+        "width: calc()",
+        "width: calc(1px * 2px)",
+        "width: calc(1px / 0)",
+        "width: NaNpx",
+        "width: infinitypx",
+    ] {
+        assertEq(looks("p { \{value} }"), " refused: [`\{value}` in `p`]")
+    }
+    let far = "p { width: 99999999999px; height: calc(99999999px * 99999999 * 9) }"
+    assertEq(looks(far), "width 33554428.0, height 33554428.0")
+}
+
+test "a long selector and a deep sum end at once" {
+    let mut sheet = Sheet.read([
+        ".none\{" .d".repeat(20)} { flex: 1 } .top > .d\{" .d".repeat(20)} > .d { flex: 2 }",
+    ])
+    let mut path = [elementOf("main", [("class", "top")])]
+    for _ in 0..40 {
+        path.push(elementOf("div", [("class", "d")]))
+    }
+    let screen = Screen { wide: 800.0, high: 600.0, dark: false }
+    assertEq(sheet.styleOf(path, Style.of(), screen).grow, 2.0)
+    for (open, close) in [("(", ")"), ("calc(", ")")] {
+        let deep = "p { width: calc(\{open.repeat(100000)}1px\{close.repeat(100000)}) }"
+        assertEq(Sheet.read([deep]).refused.length, 1)
+    }
+    assertEq(looks("p { width: calc(((1px + 2px)) * 2) }"), "width 6.0")
+}
+
+test "a fault is told once an element asks for it" {
+    let after = (css: String) -> {
+        let mut sheet = Sheet.read([css.copy()])
+        let read = sheet.refused.length
+        let screen = Screen { wide: 800.0, high: 600.0, dark: false }
+        let main = elementOf("main", [("class", "m")])
+        let p = elementOf("p", [("class", "a")])
+        let around = sheet.styleOf([main.copy()], Style.of(), screen)
+        for _ in 0..2 {
+            sheet.styleOf([main.copy(), p.copy()], around, screen)
+        }
+        return "\{read}: \{String.join(sheet.refused, "; ")}"
+    }
+    let cases: Array<(String, String)> = [
+        (
+            ".other { zoom: 2; display: grid } .other::before { content: '' } .other + .a { width: 1px }",
+            "5: the selector `.other + .a`"
+        ),
+        (".a, .other { zoom: 2; width: 1px }", "1: `zoom: 2` in `.a, .other`"),
+        (".m > * + .b { width: 1px } .other > * + * { width: 1px }", "2: "),
+        (
+            ".m > * + * { width: 1px } .m .x ~ p { width: 1px }",
+            "2: the selector `.m > * + *`; the selector `.m .x ~ p`"
+        ),
+        (".a::before, .b { zoom: 2 }", "2: the selector `.a::before`"),
+        (
+            ".a:has(b):is(.b, c) { width: 1px } p:not(:dir(rtl)) { width: 1px }",
+            "2: the selector `p:not(:dir(rtl))`"
+        ),
+        (
+            "@media print { .a { zoom: 2 } .b { zoom: 3 } } @media print { .b { zoom: 4 } }",
+            "1: `@media print`"
+        ),
+        ("@supports (x: y) { .b { zoom: 2 } }", "1: "),
+        (
+            "@supports (x: y) { .b { zoom: 2 } @media (width) { p::after { zoom: 2 } } }",
+            "2: `@supports (x: y)`"
+        ),
+        ("@keyframes x { from { zoom: 2 } } @font-face { font-family: x }", "2: `@font-face`"),
+        (
+            "body { zoom: 2 } html, .b { width: 1px } html .b, body > p[x] { width: 1px }",
+            "4: the selector `body`; the selector `html`"
+        ),
+        (
+            "body .a { zoom: 2 } html.dark body .a { width: 1px } body > .b { width: 1px }",
+            "3: `zoom: 2` in `body .a`; the selector `html.dark body .a`"
+        ),
+        ("@media (max-width: 1px) { .a { zoom: 2 } }", "1: "),
+    ]
+    for (css, want) in cases {
+        assertEq("\{css}\n\{after(css)}", "\{css}\n\{want}")
+    }
 }

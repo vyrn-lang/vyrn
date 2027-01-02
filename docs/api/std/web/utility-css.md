@@ -2,8 +2,8 @@
 
 Theme-derived utility classes as a checked type. `utilityCss(theme)` reads
 a flat `theme.json` at generation time and returns a module with `UtilityClass`
-(one class; finite, so the LSP completes it), `UtilityClasses` (space-separated
-classes), `cls(c: UtilityClasses) -> Attr`, and `css() -> String`, the baked stylesheet.
+(one class; finite, so the LSP completes it), `UtilityClasses` (classes with
+whitespace between them, or none), `cls(c: UtilityClasses) -> Attr`, and `css() -> String`, the baked stylesheet.
 A literal passed to `cls` is checked against `UtilityClasses` at compile time.
 
 ```vyrn
@@ -24,7 +24,7 @@ import * as theme from utilityCss("./theme.json")
 }
 ```
 
-`radius.DEFAULT` drives the bare `rounded`. Safelisted names join the type
+Breakpoints may stand in any order. `radius.DEFAULT` drives the bare `rounded`. Safelisted names join the type
 but get no CSS rule. An unknown top-level key, a non-string leaf, an unsafe
 class name or an unsafe CSS value fails generation, naming the offender.
 

@@ -89,6 +89,8 @@ type Mutation {
 
 A function declared with `mut` becomes a mutation, and the others become queries.
 
+An operation that selects more than 1,000 fields is refused. `graphqlServer("./api", 200)` sets another limit.
+
 ## OpenAPI {#openapi}
 
 [booksopenapi](../../guide/booksopenapi.vyrn)

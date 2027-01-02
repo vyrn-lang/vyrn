@@ -458,6 +458,81 @@ fn a_connection_carries_the_next_request() {
     assert_eq!(say(&native.expect("run the binary")), want, "native");
 }
 
+/// A server that drops each connection at a `DELETE` with no answer, and answers anything else
+/// once five requests are there, so five connections are kept. Its port and the `DELETE`s it got.
+fn dropping_upstream() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a port");
+    let port = listener.local_addr().expect("the bound port").port();
+    let came = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (count, five) = (
+        came.clone(),
+        std::sync::Arc::new(std::sync::Barrier::new(5)),
+    );
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            let (count, five) = (count.clone(), five.clone());
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(s.try_clone().expect("clone the stream"));
+                let mut first = String::new();
+                while r.read_line(&mut first).is_ok_and(|n| n > 0) {
+                    let mut line = String::new();
+                    while r.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    if first.starts_with("DELETE") {
+                        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        return;
+                    }
+                    five.wait();
+                    let _ = (&s).write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                    first.clear();
+                }
+            });
+        }
+    });
+    (port, came)
+}
+
+/// A request whose kept connection ends with no answer goes again once, on a new connection, and
+/// not on each connection that is kept (RFC 9110, section 9.2.2).
+#[test]
+fn a_request_goes_again_once_however_many_connections_wait() {
+    let _deadline = deadline("a_request_goes_again_once", 120);
+    let (port, came) = dropping_upstream();
+    let dir = scratch("fetch-again");
+    let path = dir.join("again.vyrn");
+    let src = r#"import { FetchRequest, fetch, fetchText } from "std/fetch"
+import { print } from "std/io"
+import { Group } from "std/task"
+
+fn get(url: String) -> Bool {
+    return match await fetchText(url) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn main() -> Int64 {
+    let url = "http://127.0.0.1:PORT/"
+    let mut all: Group<Bool> = Group.atMost(5)
+    for _ in 0..5 {
+        all.add(fork get(url))
+    }
+    print("\{await all.join()}")
+    match await fetch(FetchRequest { method: "DELETE", url: url, headers: [], body: [] }) {
+        Ok(r) => print("\{r.status}"),
+        Err(e) => print("\{e}"),
+    }
+    return 0
+}
+"#;
+    std::fs::write(&path, src.replace("PORT", &port.to_string())).expect("write");
+    let out = vyrn().arg("run").arg(&path).output().expect("run vyrn run");
+    let want = "exit Some(0)\n[true, true, true, true, true]\nUnreachable\n";
+    assert_eq!(say(&out), want);
+    assert_eq!(came.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
 /// A server that answers before it has the whole request: `/echo` sends each part of the
 /// body back before it reads the next, and `/refuse` reads no body. Its port.
 fn early_upstream() -> u16 {
@@ -627,6 +702,80 @@ fn main() -> Int64 {
                 length: BodyTooLarge, 1000 bytes, BodyTooLarge\n\
                 rest: BodyTooLarge, 1000 bytes, BodyTooLarge\n";
     assert_eq!(say(&out), want);
+}
+
+/// A server whose answer to `/KIND/N` has about `N` hostile bytes in its head. Its port.
+fn hostile_upstream() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a port");
+    let port = listener.local_addr().expect("the bound port").port();
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(s.try_clone().expect("clone the stream"));
+                let (mut w, mut line, mut target) = (&s, String::new(), None);
+                while r.read_line(&mut line).unwrap_or(0) > 2 {
+                    target.get_or_insert_with(|| line.clone());
+                    line.clear();
+                }
+                let target = target.unwrap_or_default();
+                let mut parts = target.split(['/', ' ']).skip(2);
+                let kind = parts.next().unwrap_or_default();
+                let n: usize = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+                let (status, lines) = match kind {
+                    "up" => (302, format!("Location: {}end\r\n", "../".repeat(n / 3))),
+                    "dots" => (302, format!("Location: /{}end\r\n", "a/../".repeat(n / 5))),
+                    "names" => (200, (0..n / 8).map(|i| format!("{i:05}:\r\n")).collect()),
+                    _ => (200, String::new()),
+                };
+                let _ = write!(
+                    w,
+                    "HTTP/1.1 {status} R\r\n{lines}Content-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            });
+        }
+    });
+    port
+}
+
+/// The head of an answer costs time in proportion to its length: four times the bytes take
+/// less than eight times as long, where quadratic work takes sixteen.
+#[test]
+fn the_head_of_an_answer_costs_its_length() {
+    let _deadline = deadline("the_head_of_an_answer_costs_its_length", 120);
+    let dir = scratch("fetch-hostile");
+    let path = dir.join("hostile.vyrn");
+    let src = r#"import { fetchText } from "std/fetch"
+import { print } from "std/io"
+import { monotonic } from "std/time"
+import { Duration } from "std/time/duration"
+
+fn best(kind: String, n: Int64) -> Duration {
+    let mut least = Duration.hours(1)
+    for _ in 0..5 {
+        let from = monotonic()
+        if let Err(e) = await fetchText("http://127.0.0.1:PORT/\{kind}/\{n}") {
+            print("\{kind}: \{e}")
+        }
+        let took = monotonic() - from
+        least = if took < least { took } else { least }
+    }
+    return least
+}
+
+fn main() -> Int64 {
+    for kind in ["up", "dots", "names"] {
+        let small = await best(kind, 50000)
+        let big = await best(kind, 200000)
+        if big > small * 8 {
+            print("\{kind}: \{small}, then \{big} for four times the bytes")
+        }
+    }
+    return 0
+}
+"#;
+    std::fs::write(&path, src.replace("PORT", &hostile_upstream().to_string())).expect("write");
+    let out = vyrn().arg("run").arg(&path).output().expect("run vyrn run");
+    assert_eq!(say(&out), "exit Some(0)\n");
 }
 
 /// The fetch tests' TLS root and the certificate and key it signs for `127.0.0.1`, as DER.

@@ -69,14 +69,14 @@ fn emit_gen_shows_the_synthesized_theme_module() {
         src.contains("export type UtilityClass = String where value =~ \"((md:)?(hover:|focus:)?("),
         "UtilityClass finite type header not found"
     );
-    // UtilityClasses: a space-separated sequence of single classes (`class( class)*`).
+    // UtilityClasses: single classes with whitespace between them, or none.
     assert!(
         src.contains("export type UtilityClasses = String where value =~ \"("),
         "UtilityClasses type"
     );
     assert!(
-        src.contains(")( ("),
-        "UtilityClasses sequence loop (space-separated repetition)"
+        src.contains(")([ \\t\\r\\n]+("),
+        "UtilityClasses sequence loop"
     );
 
     // In family order.
@@ -159,6 +159,42 @@ fn a_valid_class_literal_checks_clean() {
     assert!(
         out.status.success(),
         "a valid multi-token literal (incl. an md:hover: variant) must check clean:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A list of classes is what a `class` attribute can hold: none, and any whitespace
+/// between two.
+#[test]
+fn a_class_list_may_be_empty_or_stand_on_several_lines() {
+    let dir = scratch("lists");
+    write(&dir.join("theme.json"), GOOD_THEME);
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { utilityCss } from "std/web/utility-css"
+import * as theme from utilityCss("./theme.json")
+import { el, toHtmlString } from "std/html"
+import { print } from "std/io"
+fn list(on: Bool) -> String {
+    return if on { "p-2 " + "md:p-1" } else { "" }
+}
+fn main() -> Int64 {
+    print(toHtmlString(el("a", [theme.cls(list(false))], [])))
+    print(toHtmlString(el("b", [theme.cls(" p-1\n\t p-2 ")], [])))
+    print(toHtmlString(el("i", [theme.cls(list(true))], [])))
+    return 0
+}
+"#,
+    );
+    let out = vyrn()
+        .arg("run")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("run");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "<a class=\"\"></a>\n<b class=\" p-1\n\t p-2 \"></b>\n<i class=\"p-2 md:p-1\"></i>\n",
+        "{}",
         String::from_utf8_lossy(&out.stderr)
     );
 }

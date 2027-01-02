@@ -21,12 +21,13 @@ props {
     disabled: Bool = false,
     /// The options, each with the value the form sends and the text shown.
     choices: Array<Choice>,
-    /// The value of the option that starts selected.
+    /// The value of the option that starts selected. Without one it is the first option, and
+    /// with one that no option has, the field is empty.
     value: String = "",
 }
 </script>
 <template>
 <Field :label="label" :name="name" :hint="hint" :error="error">
-<select class="control" :id="name" :name="name" :required="required" :disabled="disabled" :data-size="size" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"><option v-for="c in choices" :key="c.value" :value="c.value" :selected="c.value == value">{{ c.label }}</option></select>
+<select class="control" :id="name" :name="name" :required="required" :disabled="disabled" :data-size="size" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"><option v-if='value != "" && choices.all(c -> c.value != value)' value="" hidden selected></option><option v-for="c in choices" :key="c.value" :value="c.value" :selected="c.value == value">{{ c.label }}</option></select>
 </Field>
 </template>

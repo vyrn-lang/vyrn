@@ -460,6 +460,7 @@ type Run = {
     holder: Int64,
     state: Int32,
     watch: Int64,
+    outer: Int64,
     /// Whether it waits for what nothing can stop (`holdOn`), and whether it was cancelled there.
     holding: Bool,
     stopping: Bool,
@@ -653,6 +654,7 @@ fn taskBegin(root: Int32, host: Int64) -> Int64 {
         holder: 0,
         state: 2,
         watch: 0,
+        outer: 0,
         holding: false,
         stopping: false,
     })
@@ -662,7 +664,9 @@ fn taskBegin(root: Int32, host: Int64) -> Int64 {
 
 /// A task `fork` starts with its root `root` over its block `block`, which
 /// runs from here to its first wait: the root calls this before the call's
-/// first step, and `taskForked` after it. Returns the task that ran before.
+/// first step, and `taskForked` after it. A release may fork while its own task
+/// is cancelled, which cancels none of the new task's waits. Returns the task that
+/// ran before.
 fn taskFork(root: Int32, block: Addr) -> Int64 {
     let was = running
     started = started + 1
@@ -676,9 +680,11 @@ fn taskFork(root: Int32, block: Addr) -> Int64 {
         holder: was,
         state: 2,
         watch: 0,
+        outer: cancelling,
         holding: false,
         stopping: false,
     })
+    cancelling = 0
     running = started
     return was
 }
@@ -698,6 +704,10 @@ fn taskHold(id: Int64) {
 fn taskForked(was: Int64, st: Addr) -> Int64 {
     let id = running
     running = was
+    let i = taskAt(id)
+    if i < runs.length {
+        cancelling = runs[i].outer
+    }
     if UAddr(st) < 2 {
         taskEnd(id, Int32(st))
     }
@@ -945,6 +955,22 @@ fn pending() -> Int32 {
     return live
 }
 
+/// The operations that the other tasks wait on, and whether one of those tasks can go on without
+/// the running one. The list differs after any of them took a step: no operation has the number of
+/// an earlier one.
+export to "std/desktop" fn otherWaits() -> (Array<Int64>, Bool) {
+    let mut out: Array<Int64> = []
+    let mut goes = false
+    for w in waits {
+        if w.task != running {
+            out.push(w.id)
+            // The host ends its own operations, whose ids are above 0. 2 is a wait that is not over.
+            goes = goes || w.id > 0 || w.code != 2
+        }
+    }
+    return (out, goes)
+}
+
 /// Whether the running task has no owner: its root then frees its block.
 fn taskUnowned() -> Bool {
     let i = taskAt(running)
@@ -1028,6 +1054,7 @@ fn taskTrapped() -> Int64 {
     }
     cancelling = 0
     running = 0
+    undoFor(0)
     let mut host: Int64 = 0
     let mut i: Int64 = 0
     while i < runs.length {
@@ -1075,8 +1102,75 @@ fn abandon(i: Int64) {
     let watching = runs[i].watch
     leave(i)
     releaseHeld(id)
+    undoFor(id)
     if owned {
         deliver(watching, 0, 0)
+    }
+}
+
+/// A trap. The functions `onTrap` takes have a parameter of this type, which no program can
+/// name: one of them that waits could not run after a trap.
+export to "std/database/pool", "std/database/sqlite", "std/task/permits" type Trap = {}
+
+/// What a trap of `task` runs.
+type Undoing = { number: Int64, task: Int64, run: fn(Trap) }
+
+let mut undoes: Array<Undoing> = []
+
+let mut undoPlaces: Places = Places { cells: [], count: 0 }
+
+let mut undoesMade: Int64 = 0
+
+/// The place of a function among those that a trap runs, until this is released.
+export to "std/database/pool", "std/database/sqlite", "std/task/permits" type Undo = {
+    number: Int64,
+}
+
+impl Undo {
+    /// Whether no trap ran its function.
+    fn waits(self) -> Bool {
+        return placeOf(undoPlaces, self.number) >= 0
+    }
+}
+
+impl Owned for Undo {
+    fn release(consume self) {
+        if self.waits() {
+            let undo = takeUndo(placeOf(undoPlaces, self.number))
+            drop undo
+        }
+    }
+}
+
+/// Runs `undo` if the running task traps. Nothing is released in a task that traps, so this
+/// gives back what other tasks wait for, such as a permit or the lock of a transaction.
+export to "std/database/pool", "std/database/sqlite", "std/task/permits" fn onTrap(
+    undo: consume fn(Trap),
+) -> Undo {
+    undoesMade = undoesMade + 1
+    place(undoPlaces, undoesMade, undoes.length)
+    undoes.push(Undoing { number: undoesMade, task: running, run: undo })
+    return Undo { number: undoesMade }
+}
+
+fn takeUndo(i: Int64) -> Undoing {
+    let undo = undoes.swapRemove(i)
+    unplace(undoPlaces, undo.number)
+    if i < undoes.length {
+        place(undoPlaces, undoes[i].number, i)
+    }
+    return undo
+}
+
+/// Runs what `onTrap` took in task `id`, which trapped, or outside every task for 0.
+fn undoFor(id: Int64) {
+    let mut i = undoes.length - 1
+    while i >= 0 {
+        if undoes[i].task == id {
+            let Undoing(_, _, run) = takeUndo(i)
+            run(Trap {})
+        }
+        i = i - 1
     }
 }
 
@@ -1152,4 +1246,26 @@ test "a position is found by its id until it is taken out" {
     }
     assertEq(wrong, 0)
     assertEq(placeOf(p, 0), -1)
+}
+
+/// Sleeps a millisecond, then waits at `bell`.
+fn hearsLater(bell: Bell) {
+    await sleep(Duration.millis(1))
+    await bell.wait()
+}
+
+test "a task that waits for another sees when one goes on" {
+    let bell = Bell.new()
+    let (none, alone) = otherWaits()
+    assertEq("\{none} \{alone}", "[] false")
+    let t = fork hearsLater(bell)
+    let (first, sleeps) = otherWaits()
+    assertEq("\{first.length} \{sleeps}", "1 true")
+    await sleep(Duration.millis(2))
+    let (second, rings) = otherWaits()
+    assertEq("\{second.length} \{rings} \{first == second}", "1 false false")
+    bell.ring()
+    let (_, rang) = otherWaits()
+    assertEq(rang, true)
+    await join(t)
 }

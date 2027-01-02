@@ -3,10 +3,12 @@
 ///
 /// `std/desktop` shows what this module places. A length is in units (`std/graphics/window`).
 
-import { assertEq } from "std/assert"
+import { assertEq, panic } from "std/assert"
+import { base64DecodeBytes } from "std/encoding"
 import { Area, Canvas, Face } from "std/graphics/draw"
-import { A, Attr, Cls, El, Empty, Html, Id, Key, On, Raw, Text } from "std/html"
+import { A, Attr, Cls, El, Empty, Html, Id, Key, On, Raw, Text, attr, el, text } from "std/html"
 import { floor, round } from "std/math"
+import { Font } from "std/graphics/font"
 import { Line, Paragraph } from "std/graphics/paragraph"
 import { Styled, Length, Screen, Sheet, Style, elementOf } from "std/desktop/style"
 
@@ -22,8 +24,8 @@ export type Pointed = {
 }
 
 /// An element, a text or a row of them as it stands in the window. `path` are the child indexes
-/// that lead to the element, or to the one a text is in. `content` is how high what it holds is, and in
-/// a text how wide a space is. A padding in parts is measured by `base`, the width of the box around.
+/// that lead to the element, or to the one a text is in. `content` is how high what it holds is,
+/// and `space` how wide a space of a text is. A padding in parts is measured by `base`, the width of the box around.
 export type Box = {
     export tag: String,
     export style: Style,
@@ -36,6 +38,7 @@ export type Box = {
     export area: Area,
     export content: Float64,
     export base: Float64,
+    space: Float64,
     measured: Int64,
     /// How wide and high the picture in the box is by itself, or `None` if the box holds none.
     export picture: Option<(Float64, Float64)>,
@@ -43,6 +46,97 @@ export type Box = {
     export choices: Array<Offered>,
     /// How wide a field is if its style does not say.
     own: Float64,
+    /// How wide the box is by what it holds: on one line, and on lines as short as they go.
+    longest: Option<Float64>,
+    shortest: Option<Float64>,
+    /// What `fit` answered for each room it was asked about.
+    fits: Array<Fitted>,
+    /// The room the box ends in, and the one its children stand for.
+    wanted: Room,
+    stands: Room,
+    /// Whether the box is a block in a block, which margins may leave.
+    open: Bool,
+    leaves: Leaves,
+    flow: Flow,
+}
+
+/// What a box is given: `wide`, `high` and `whole` as `fit` takes them, and the box's `base`.
+type Room = { wide: Float64, high: Float64, whole: Float64, base: Float64 }
+
+/// A piece of a line, which ends only between two: the bytes of the text in `box` from `from` up to
+/// `to`, or another box if `to` is 0. `wide` has no space that the piece ends with. One that is
+/// `tied` stands in one line with the piece before it. A `blank` one is a space, or what an element
+/// without content holds.
+type Piece = {
+    box: Int64,
+    from: Int64,
+    to: Int64,
+    paragraph: Int64,
+    wide: Float64,
+    space: Float64,
+    blank: Bool,
+    tied: Bool,
+}
+
+/// An inline element: the pieces from `from` up to `to` stand in it.
+type Span = { box: Int64, from: Int64, to: Int64 }
+
+/// What an inline element covers of a line, if it starts or ends there or runs on.
+type Cover = { box: Int64, area: Area, starts: Bool, ends: Bool }
+
+/// Pieces of a text that stand beside each other in a line, or one that has lines of its own.
+type Run = { box: Int64, from: Int64, to: Int64, area: Area, lines: Array<Line> }
+
+/// The texts and inline elements of a block, in lines. `covers` and `runs` are where `flow` put them,
+/// measured from the corner of the box, and `rise` is how far below it the first baseline stands.
+type Flow = {
+    pieces: Array<Piece>,
+    spans: Array<Span>,
+    covers: Array<Cover>,
+    runs: Array<Run>,
+    rise: Float64,
+}
+
+/// How high a box is in `room`, its `content`, how far below its top its first line stands, and the
+/// margins that leave it.
+type Fitted = { room: Room, high: Float64, content: Float64, rise: Float64, leaves: Leaves }
+
+/// Margins that meet are one: the largest, and the lowest of those below 0 added to it.
+type Gap = { most: Float64, least: Float64 }
+
+impl Gap {
+    /// The margins of both.
+    fn and(self, other: Gap) -> Gap {
+        return Gap { most: bigger(self.most, other.most), least: lesser(self.least, other.least) }
+    }
+
+    fn with(self, margin: Float64) -> Gap {
+        return self.and(Gap { most: margin, least: margin })
+    }
+
+    fn size(self) -> Float64 { return self.most + self.least }
+}
+
+/// The margins in a block that leave it, above it and below it, to meet those of the blocks around.
+/// If it is `empty`, all in it and its own are one.
+type Leaves = { above: Gap, below: Gap, empty: Bool }
+
+fn nothing() -> Leaves {
+    return Leaves {
+        above: Gap { most: 0.0, least: 0.0 },
+        below: Gap { most: 0.0, least: 0.0 },
+        empty: false,
+    }
+}
+
+/// A line of a row: its boxes, how wide each is, how high it is and how far below its top the
+/// baseline stands. `used` are the margins and gaps in it.
+type Rank = {
+    line: Array<Int64>,
+    lengths: Array<Float64>,
+    used: Float64,
+    high: Float64,
+    rise: Float64,
 }
 
 /// An `option` of a `select`. One that is `off` cannot be chosen.
@@ -61,11 +155,43 @@ export type PlacedView = {
     export boxes: Array<Box>,
     export order: Array<Shown>,
     export scrolled: Map<String, Float64>,
-    spread: Array<Int64>,
     paragraphs: Array<Paragraph>,
     known: Map<String, Int64>,
+    /// How many paragraphs the view had when they were last measured afresh.
+    kept: Int64,
     /// The width and height of each picture that an `img` may name.
     export pictures: Map<String, (Int64, Int64)>,
+}
+
+/// A box that holds nothing yet.
+fn bare(tag: String, style: Style, path: Array<Int64>, face: Face) -> Box {
+    let nowhere = Room { wide: -1.0, high: -1.0, whole: -1.0, base: -1.0 }
+    return Box {
+        tag: tag.copy(),
+        style: style.copy(),
+        attrs: [],
+        path: path.copy(),
+        kids: [],
+        text: "",
+        lines: [],
+        face: face,
+        area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 },
+        content: 0.0,
+        base: 0.0,
+        space: 0.0,
+        measured: -1,
+        picture: None,
+        choices: [],
+        own: 0.0,
+        longest: None,
+        shortest: None,
+        fits: [],
+        wanted: nowhere.copy(),
+        stands: nowhere,
+        open: false,
+        leaves: nothing(),
+        flow: Flow { pieces: [], spans: [], covers: [], runs: [], rise: 0.0 },
+    }
 }
 
 /// A path as one word, such as `0.2`.
@@ -139,6 +265,12 @@ export fn unshown(tag: String, attrs: Array<(String, String)>) -> Option<String>
     if absent(tag) {
         return Some("the element `\{tag}`")
     }
+    for (name, value) in attrs {
+        // A page hides what has the one and follows the other.
+        if name == "popover" || (name == "style" && value.trim() != "") {
+            return Some("the attribute `\{name}`")
+        }
+    }
     if tag == "img"
             && (attrOf(attrs, "src")
                 ?? "").toLower() =~ ".*[.](jpg|jpeg|gif|webp|svg|avif|bmp|ico)" {
@@ -148,18 +280,24 @@ export fn unshown(tag: String, attrs: Array<(String, String)>) -> Option<String>
             && (attrOf(attrs, "multiple") != None || !((attrOf(attrs, "size") ?? "") =~ "|0|1")) {
         return Some("a `select` that shows several options at once")
     }
-    let kind = attrOf(attrs, "type") ?? ""
+    let kind = (attrOf(attrs, "type") ?? "").toLower()
     if tag == "input" && !(kind =~ "|text|search|email|tel|url|password|number|checkbox|radio") {
         return Some("an `input` of type `\{kind}`")
     }
     return None
 }
 
+/// The number that attribute `name` gives, or `None` for one that HTML does not take.
+fn counted(attrs: Array<(String, String)>, name: String, least: Float64) -> Option<Float64> {
+    let Some(n) = Float64.parse(attrOf(attrs, name) ?? "") else { return None }
+    return if n >= least { Some(lesser(n, 33554428.0)) } else { None }
+}
+
 /// How wide a field is by itself, or 0 for another element: `cols` characters, or 12 em.
 fn fieldWidth(tag: String, attrs: Array<(String, String)>, size: Float64) -> Float64 {
     return match tag {
         "input" => size * 12.0,
-        "textarea" => size * 0.6 * (Float64.parse(attrOf(attrs, "cols") ?? "") ?? 20.0),
+        "textarea" => size * 0.6 * (counted(attrs, "cols", 1.0) ?? 20.0),
         _ => 0.0,
     }
 }
@@ -167,6 +305,12 @@ fn fieldWidth(tag: String, attrs: Array<(String, String)>, size: Float64) -> Flo
 fn inlined(display: String) -> Bool { return display.startsWith("inline") }
 fn flexed(display: String) -> Bool { return display.endsWith("flex") }
 fn bigger(a: Float64, b: Float64) -> Float64 { return if a > b { a } else { b } }
+fn lesser(a: Float64, b: Float64) -> Float64 { return if a < b { a } else { b } }
+
+/// `x`, or the bound it is beyond.
+fn between(x: Float64, bounds: (Float64, Float64)) -> Float64 {
+    return bigger(lesser(x, bounds.1), bounds.0)
+}
 
 /// The border and the padding of two sides.
 fn rim(s: Style, a: Int64, b: Int64, whole: Float64) -> Float64 {
@@ -222,9 +366,9 @@ impl PlacedView {
             boxes: [],
             order: [],
             scrolled: [:],
-            spread: [],
             paragraphs: [],
             known: [:],
+            kept: 0,
             pictures: [:],
         }
     }
@@ -240,10 +384,11 @@ impl PlacedView {
         fonts: Array<Weighted>,
         page: Canvas
     ) {
+        sheet.use()
         self.boxes = []
         self.order = []
-        self.spread = []
-        if self.paragraphs.length > 4096 {
+        let full = self.paragraphs.length > self.kept + 4096
+        if full {
             self.paragraphs = []
             self.known = [:]
         }
@@ -272,38 +417,8 @@ impl PlacedView {
         self.fit(root, screen.wide, screen.high, screen.high, page)
         let all = Area { x: 0.0, y: 0.0, wide: screen.wide, high: screen.high }
         self.settle(root, 0.0, 0.0, all, all, 1.0, page)
-        self.gather(page)
-    }
-
-    /// Gives each element whose words stand in the row around it the area of those words.
-    fn gather(modify self, page: Canvas) {
-        for i in self.spread.copy() {
-            let mut left = 1e12
-            let mut top = 1e12
-            let mut right = 0.0 - 1e12
-            let mut low = 0.0 - 1e12
-            for seen in self.order {
-                let w = seen.box
-                if self.boxes[w].measured < 0 || !leadsTo(self.boxes[i].path, self.boxes[w].path) {
-                    continue
-                }
-                let a = self.boxes[w].area
-                let (up, down) = lineReach(page, self.boxes[w].face, self.boxes[w].style.size)
-                let y = a.y + floor(
-                    (self.boxes[w].style.line * self.boxes[w].style.size - up - down) / 2.0,
-                )
-                if a.x < left {
-                    left = a.x
-                }
-                if y < top {
-                    top = y
-                }
-                right = bigger(right, a.x + a.wide)
-                low = bigger(low, y + up + down)
-            }
-            if right > left {
-                self.boxes[i].area = Area { x: left, y: top, wide: right - left, high: low - top }
-            }
+        if full {
+            self.kept = self.paragraphs.length
         }
     }
 
@@ -323,7 +438,15 @@ impl PlacedView {
         page: Canvas
     ) -> Int64 {
         if let El(tag, given, kids) = node {
-            let attrs = attrsOf(given)
+            let mut attrs = attrsOf(given)
+            if tag == "input" {
+                // HTML does not mind the case of a type, and neither do the rules that ask for one.
+                for n in 0..attrs.length {
+                    if attrs[n].0 == "type" {
+                        attrs[n] = ("type", attrs[n].1.toLower())
+                    }
+                }
+            }
             let mut e = elementOf(tag, attrs)
             if path.length == 0 {
                 e.states.push("root")
@@ -368,9 +491,23 @@ impl PlacedView {
             }
             path.push(e)
             let mut style = sheet.styleOf(path, around, screen)
+            // A box that flexbox or `inset` places is no part of a line.
+            if flexed(around.display) || style.position == "absolute" {
+                style.display = match style.display {
+                    "inline" | "inline-block" => "block",
+                    "inline-flex" => "flex",
+                    _ => style.display.copy(),
+                }
+            }
             if style.display != "none" {
                 if let Some(what) = unshown(tag, attrs) {
                     sheet.refuse(what)
+                }
+                if style.wrap
+                        && flexed(style.display)
+                        && style.direction == "column"
+                        && (style.height != None || style.maxHeight != None) {
+                    sheet.refuse("`flex-wrap: wrap` in a column of a given height")
                 }
             }
             let me = self.boxes.length
@@ -382,23 +519,12 @@ impl PlacedView {
             } else {
                 ""
             }
-            self.boxes.push(Box {
-                tag: tag.copy(),
-                style: style.copy(),
-                attrs: attrs,
-                path: place.copy(),
-                kids: [],
-                text: "",
-                lines: [],
-                face: face,
-                area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 },
-                content: 0.0,
-                base: 0.0,
-                measured: -1,
-                picture: picture,
-                choices: [],
-                own: fieldWidth(tag, attrs, style.size),
-            })
+            let own = fieldWidth(tag, attrs, style.size)
+            let mut box = bare(tag, style, place, face)
+            box.attrs = attrs
+            box.picture = picture
+            box.own = own
+            self.boxes.push(box)
             if style.display != "none" {
                 let mut said = instead
                 let mut elements = 0
@@ -508,8 +634,8 @@ impl PlacedView {
     fn pictureOf(self, attrs: Array<(String, String)>) -> Option<(Float64, Float64)> {
         let Some((wide, high)) = self.pictures[attrOf(attrs, "src") ?? ""] else { return None }
         let (w, h) = (bigger(Float64(wide), 1.0), bigger(Float64(high), 1.0))
-        let across = Float64.parse(attrOf(attrs, "width") ?? "")
-        let down = Float64.parse(attrOf(attrs, "height") ?? "")
+        let across = counted(attrs, "width", 0.0)
+        let down = counted(attrs, "height", 0.0)
         if let Some(a) = across {
             return Some((a, down ?? a * h / w))
         }
@@ -535,6 +661,17 @@ impl PlacedView {
         return if high > 0.0 { bigger(whole - edge, 0.0) * wide / high } else { wide }
     }
 
+    /// The paragraph of `words`, which each show finds again.
+    fn measured(modify self, face: Face, words: String, page: Canvas) -> Int64 {
+        let key = "\{face}: \{words}"
+        if let Some(known) = self.known[key] {
+            return known
+        }
+        self.paragraphs.push(page.measured(face, words))
+        self.known[key] = self.paragraphs.length - 1
+        return self.paragraphs.length - 1
+    }
+
     /// The box of a text in an element of `style`.
     fn worded(
         modify self,
@@ -545,32 +682,14 @@ impl PlacedView {
         page: Canvas
     ) -> Int64 {
         let words = squeezed(said)
-        let key = "\{face}\{words}"
-        let mut measured = self.known[key] ?? -1
-        if measured < 0 {
-            measured = self.paragraphs.length
-            self.paragraphs.push(page.measured(face, words))
-            self.known[key] = measured
-        }
+        let measured = self.measured(face, words, page)
         let mut style = around.below()
         style.settle()
-        self.boxes.push(Box {
-            tag: "",
-            style: style.copy(),
-            attrs: [],
-            path: place.copy(),
-            kids: [],
-            text: words,
-            lines: [],
-            face: face,
-            area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 },
-            content: page.span(face, " ", style.size),
-            base: 0.0,
-            measured: measured,
-            picture: None,
-            choices: [],
-            own: 0.0,
-        })
+        let mut box = bare("", style, place, face)
+        box.text = words
+        box.space = page.span(face, " ", style.size)
+        box.measured = measured
+        self.boxes.push(box)
         return self.boxes.length - 1
     }
 
@@ -578,7 +697,7 @@ impl PlacedView {
         return self.boxes[k].measured >= 0 && self.boxes[k].text.trim() == ""
     }
 
-    /// `inside` with each run of texts and inline elements in a row of its own, as a block holds
+    /// `inside` with each run of texts and inline elements in a box of lines, as a block holds
     /// them. In a flexbox each stands by itself, and white space between them is nothing.
     fn grouped(
         modify self,
@@ -592,111 +711,242 @@ impl PlacedView {
         let mut run: Array<Int64> = []
         let flex = flexed(style.display)
         for i in 0..inside.length + 1 {
-            let loose = i < inside.length
-                && inlined(self.boxes[inside[i]].style.display)
-                && self.boxes[inside[i]].style.position != "absolute"
+            // A box with a place of its own ends no line.
+            if !flex && i < inside.length && self.boxes[inside[i]].style.position == "absolute" {
+                out.push(inside[i])
+                continue
+            }
+            let loose = i < inside.length && inlined(self.boxes[inside[i]].style.display)
             if loose && !flex {
                 run.push(inside[i])
                 continue
             }
-            while run.length > 0 && self.blank(run[run.length - 1]) {
-                run.pop()
-            }
-            let mut from = 0
-            while from < run.length && self.blank(run[from]) {
-                from += 1
-            }
-            if run.length - from == 1 && self.boxes[run[from]].measured >= 0 {
-                out.push(run[from])
-            } else if run.length > from {
+            let inner = style.display == "inline"
+            if run.length == 1
+                    && self.boxes[run[0]].measured >= 0
+                    && (inner || !self.blank(run[0])) {
+                let said = self.boxes[run[0]].text.copy()
+                out.push(if inner || said == said.trim() {
+                    run[0]
+                } else {
+                    self.worded(said.trim(), style, face, place, page)
+                })
+            } else if run.length > 0 && (inner || run.any(k -> !self.blank(k))) {
                 let mut row = style.below()
                 row.settle()
-                row.display = "flex"
-                row.wrap = !style.nowrap
-                row.items = "baseline"
-                row.justify = style.align.copy()
-                let mut words: Array<Int64> = []
-                for n in from..run.length {
-                    self.flowing(run[n], words, page)
+                let mut line = bare("", row, place, face)
+                for k in run {
+                    self.flowing(k, line, page)
                 }
-                self.boxes.push(Box {
-                    tag: "",
-                    style: row,
-                    attrs: [],
-                    path: place.copy(),
-                    kids: words,
-                    text: "",
-                    lines: [],
-                    face: face,
-                    area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 },
-                    content: 0.0,
-                    base: 0.0,
-                    measured: -1,
-                    picture: None,
-                    choices: [],
-                    own: 0.0,
-                })
+                // A space after a space is none, so an element that starts with one starts after it.
+                for s in 0..line.flow.spans.length {
+                    let n = line.flow.spans[s].from
+                    if n > 0
+                            && n + 1 < line.flow.spans[s].to
+                            && line.flow.pieces[n].blank
+                            && line.flow.pieces[n].to > 0
+                            && (line.flow.pieces[n - 1].blank
+                                || line.flow.pieces[n - 1].space > 0.0) {
+                        line.flow.spans[s].from = n + 1
+                    }
+                }
+                for n in 1..line.flow.pieces.length {
+                    line.flow.pieces[n].tied = self.tied(
+                        line.flow.pieces[n - 1],
+                        line.flow.pieces[n],
+                    )
+                }
+                self.boxes.push(line)
                 out.push(self.boxes.length - 1)
             }
             run = []
             if i < inside.length && !(flex && self.blank(inside[i])) {
+                let k = inside[i]
+                self.boxes[k].open = !flex
+                    && self.fills(k)
+                    && self.boxes[k].style.display == "block"
+                    && self.boxes[k].style.overflow == "visible"
                 out.push(inside[i])
             }
         }
         return out
     }
 
-    /// Adds box `k` of a row to `out`: a text and plain inline elements word by word, so that a
-    /// line may end in them.
-    fn flowing(modify self, k: Int64, out: modify Array<Int64>, page: Canvas) {
+    /// Adds box `k` to the pieces of `line`. A plain inline element adds what it holds, so that a line
+    /// may end in it.
+    fn flowing(modify self, k: Int64, line: modify Box, page: Canvas) {
+        let size = self.boxes[k].style.size
+        // Letters of no size still have words.
+        let per = if size > 0.0 { size } else { 1.0 }
         if self.boxes[k].measured >= 0 {
-            if self.boxes[k].style.nowrap {
-                out.push(k)
-                return
-            }
             let text = self.boxes[k].text.copy()
-            let around = self.boxes[k].style.copy()
             let face = self.boxes[k].face
-            let place = self.boxes[k].path.copy()
+            let space = self.boxes[k].space
+            let raw = text.bytes()
             let mut from = 0
-            while from < text.byteLength {
-                let rest = text.slice(from, text.byteLength) ?? ""
-                let to = from + (rest.indexOf(" ") ?? rest.byteLength - 1) + 1
-                let w = self.worded(text.slice(from, to) ?? "", around, face, place, page)
-                self.boxes[w].style = around.copy()
-                out.push(w)
+            while from < raw.length {
+                let mut to = if self.boxes[k].style.nowrap && raw[from] != ' ' {
+                    raw.length
+                } else {
+                    from + 1
+                }
+                while to < raw.length && raw[to - 1] != ' ' {
+                    to += 1
+                }
+                let p = self.measured(face, text.slice(from, to) ?? "", page)
+                // A word is cut after a hyphen, and where its script has no spaces.
+                for l in self.paragraphs[p].lines(
+                    if self.boxes[k].style.nowrap {
+                        1e12
+                    } else {
+                        self.paragraphs[p].widest(per) + 0.01
+                    },
+                    per,
+                ) {
+                    let whole = l.from == 0 && from + l.to + 1 >= to
+                    let end = if from + l.to < to && raw[from + l.to] == ' ' {
+                        l.to + 1
+                    } else {
+                        l.to
+                    }
+                    line.flow.pieces.push(Piece {
+                        box: k,
+                        from: from + l.from,
+                        to: from + end,
+                        paragraph: if whole {
+                            p
+                        } else {
+                            self.measured(face, text.slice(from + l.from, from + end) ?? "", page)
+                        },
+                        wide: if size > 0.0 { l.width } else { 0.0 },
+                        space: if end > l.to { space } else { 0.0 },
+                        blank: l.to == l.from,
+                        tied: false,
+                    })
+                }
                 from = to
             }
             return
         }
-        let s = self.boxes[k].style.copy()
-        let bare = s.back.alpha == 0
-            && s.position == "static"
-            && s.width == None
-            && s.height == None
-            && rim(s, 0, 2, 0.0) + rim(s, 1, 3, 0.0) + outside(s, 1, 3, 0.0) == 0.0
         let kids = self.boxes[k].kids.copy()
-        // A link has an outline of its own when it has the focus.
-        if s.display == "inline"
-                && bare
-                && self.boxes[k].tag != "a"
-                && self.boxes[k].tag != "input"
-                && kids.length == 1
-                && s.opacity == 1.0 {
-            let one = kids[0]
-            if self.boxes[one].tag == "" {
-                self.spread.push(k)
-                if self.boxes[one].measured >= 0 {
-                    self.flowing(one, out, page)
-                } else {
-                    for w in self.boxes[one].kids.copy() {
-                        out.push(w)
-                    }
-                }
-                return
-            }
+        let plain = self.boxes[k].style.display == "inline"
+            && self.fills(k)
+            && self.boxes[k].style.position == "static"
+            && self.boxes[k].style.opacity == 1.0
+            && (kids.length == 0 || (kids.length == 1 && self.boxes[kids[0]].tag == ""))
+        if !plain {
+            line.kids.push(k)
+            line.flow.pieces.push(Piece {
+                box: k,
+                from: 0,
+                to: 0,
+                paragraph: -1,
+                wide: 0.0,
+                space: 0.0,
+                blank: false,
+                tied: false,
+            })
+            return
         }
-        out.push(k)
+        // An element stands before those in it.
+        let at = line.flow.spans.length
+        let from = line.flow.pieces.length
+        line.flow.spans.push(Span { box: k, from: from, to: from })
+        for one in kids {
+            if self.boxes[one].measured >= 0 {
+                self.flowing(one, line, page)
+                continue
+            }
+            for s in self.boxes[one].flow.spans {
+                line.flow.spans.push(Span { box: s.box, from: from + s.from, to: from + s.to })
+            }
+            line.flow.pieces.append(self.boxes[one].flow.pieces.copy())
+            line.kids.append(self.boxes[one].kids.copy())
+        }
+        if line.flow.pieces.length == from {
+            line.flow.pieces.push(Piece {
+                box: k,
+                from: 0,
+                to: 0,
+                paragraph: -1,
+                wide: 0.0,
+                space: 0.0,
+                blank: true,
+                tied: false,
+            })
+        }
+        line.flow.spans[at].to = line.flow.pieces.length
+    }
+
+    /// Whether no line ends between the pieces `a` and `b`.
+    fn tied(self, a: Piece, b: Piece) -> Bool {
+        if a.space > 0.0 || b.space > 0.0 && b.blank || a.box == b.box {
+            return false
+        }
+        if a.blank || b.blank {
+            return true
+        }
+        if b.to == 0 {
+            return false
+        }
+        let next = self.boxes[b.box].text.slice(b.from, b.from + 1) ?? ""
+        return if a.to == 0 { "!),.:;?}]".contains(next) } else { true }
+    }
+
+    /// The edges of the inline elements that start before piece `n` and that end after it, as widths.
+    fn edges(self, flow: Flow, inner: Float64) -> Array<(Float64, Float64)> {
+        let mut out: Array<(Float64, Float64)> = []
+        for _ in flow.pieces {
+            out.push((0.0, 0.0))
+        }
+        for s in flow.spans {
+            let (left, right) = (self.edge(s.box, 3, inner), self.edge(s.box, 1, inner))
+            out[s.from].0 += left
+            out[s.to - 1].1 += right
+        }
+        return out
+    }
+
+    /// The margin, the border and the padding of box `k` at `side`.
+    fn edge(self, k: Int64, side: Int64, whole: Float64) -> Float64 {
+        return margin(self.boxes[k].style, side, whole) + self.boxes[k].style.border[side]
+            + self.boxes[k].style.padding[side].within(whole)
+    }
+
+    /// How wide the lines of box `i` are: one line if `most`, else as short as they go.
+    fn reaches(modify self, i: Int64, most: Bool) -> Float64 {
+        let flow = self.boxes[i].flow.copy()
+        let edges = self.edges(flow, 0.0)
+        let mut widest = 0.0
+        let mut pen = 0.0
+        let mut space = 0.0
+        let mut spaced = true
+        for n in 0..flow.pieces.length {
+            let p = flow.pieces[n]
+            let wide = if p.to > 0 || p.blank {
+                p.wide
+            } else {
+                self.natural(p.box, most) + outside(self.boxes[p.box].style, 1, 3, 0.0)
+            }
+            if !most && !p.tied {
+                pen = 0.0
+                space = 0.0
+                spaced = true
+            }
+            pen += edges[n].0 + edges[n].1
+            if p.blank {
+                if !spaced {
+                    space = p.space
+                    spaced = space > 0.0
+                }
+            } else {
+                pen += space + wide
+                space = p.space
+                spaced = space > 0.0
+            }
+            widest = bigger(widest, pen)
+        }
+        return widest
     }
 
     fn flows(self, i: Int64) -> Array<Int64> {
@@ -709,18 +959,42 @@ impl PlacedView {
         return out
     }
 
-    /// How wide box `i` is by what it holds: on one line if `most`, else with each line as
-    /// short as it goes.
-    fn natural(self, i: Int64, most: Bool) -> Float64 {
+    /// How wide box `i` is beside others: by its style, or else by what it [`holds`].
+    fn natural(modify self, i: Int64, most: Bool) -> Float64 {
         let edge = rim(self.boxes[i].style, 1, 3, 0.0)
         let border = self.boxes[i].style.borderBox
-        let size = self.boxes[i].style.size
-        let mut wide = 0.0
         let fixed = asked(self.boxes[i].style.width, -1.0, edge, border)
-        if fixed >= 0.0 {
-            wide = fixed
-        } else if let Some((w, h)) = self.boxes[i].picture {
-            wide = self.pictured(i, w, h) + edge
+        return limited(
+            if fixed >= 0.0 { fixed } else { self.holds(i, most) + edge },
+            self.boxes[i].style.minWidth,
+            self.boxes[i].style.maxWidth,
+            -1.0,
+            edge,
+            border,
+        )
+    }
+
+    /// How wide what box `i` holds is: on one line if `most`, else with each line as short as it
+    /// goes.
+    fn holds(modify self, i: Int64, most: Bool) -> Float64 {
+        if let Some(known) = if most { self.boxes[i].longest } else { self.boxes[i].shortest } {
+            return known
+        }
+        let wide = self.spanned(i, most)
+        if most {
+            self.boxes[i].longest = Some(wide)
+        } else {
+            self.boxes[i].shortest = Some(wide)
+        }
+        return wide
+    }
+
+    fn spanned(modify self, i: Int64, most: Bool) -> Float64 {
+        let size = self.boxes[i].style.size
+        let picture = self.boxes[i].picture.copy()
+        let mut wide = 0.0
+        if let Some((w, h)) = picture {
+            wide = self.pictured(i, w, h)
         } else if self.boxes[i].measured >= 0 {
             let k = self.boxes[i].measured
             if most || self.boxes[i].style.nowrap {
@@ -730,8 +1004,8 @@ impl PlacedView {
             } else {
                 wide = self.paragraphs[k].widest(size)
             }
-            // A space at an end parts the text from its neighbour in a row.
-            wide += self.ends(i)
+        } else if self.boxes[i].tag == "" {
+            wide = self.reaches(i, most)
         } else {
             let row = flexed(self.boxes[i].style.display) && self.boxes[i].style.direction == "row"
             let mut n = 0
@@ -748,32 +1022,40 @@ impl PlacedView {
                 wide += Float64(n - 1) * self.boxes[i].style.columnGap.px
             }
             wide = bigger(wide, self.boxes[i].own)
-            wide += edge
         }
-        return limited(
-            wide,
-            self.boxes[i].style.minWidth,
-            self.boxes[i].style.maxWidth,
-            -1.0,
-            edge,
-            border,
-        )
+        return wide
     }
 
-    /// How wide the spaces at the ends of a text are.
-    fn ends(self, i: Int64) -> Float64 {
-        let t = self.boxes[i].text
-        let n = (if t.startsWith(" ") { 1 } else { 0 }) + (if t.endsWith(" ") && t.byteLength > 1 {
-            1
-        } else {
-            0
-        })
-        return Float64(n) * self.boxes[i].content
-    }
-
-    /// Gives box `i` the width `wide` and places what is in it. `high` is its height, or -1 if what
-    /// it holds says so. `whole` is the height a part is measured against, or -1.
+    /// Gives box `i` the width `wide` and finds its height. `high` is its height, or -1 if what
+    /// it holds says so. `whole` is the height a part is measured against, or -1. An answer that
+    /// `fits` has leaves what is in the box where it is, and `settle` places it for the last room.
     fn fit(modify self, i: Int64, wide: Float64, high: Float64, whole: Float64, page: Canvas) {
+        let room = Room { wide: wide, high: high, whole: whole, base: self.boxes[i].base }
+        self.boxes[i].wanted = room.copy()
+        for f in self.boxes[i].fits {
+            if f.room == room {
+                self.boxes[i].area.wide = wide
+                self.boxes[i].area.high = f.high
+                self.boxes[i].content = f.content
+                self.boxes[i].leaves = f.leaves.copy()
+                return
+            }
+        }
+        self.arrange(i, room, page)
+        let rise = self.baseline(i, page)
+        self.boxes[i].fits.push(Fitted {
+            room: room,
+            high: self.boxes[i].area.high,
+            content: self.boxes[i].content,
+            rise: rise,
+            leaves: self.boxes[i].leaves.copy(),
+        })
+    }
+
+    /// Places what is in box `i` for `room`.
+    fn arrange(modify self, i: Int64, room: Room, page: Canvas) {
+        let (wide, high, whole) = (room.wide, room.high, room.whole)
+        self.boxes[i].stands = room.copy()
         self.boxes[i].area.wide = wide
         let size = self.boxes[i].style.size
         if self.boxes[i].measured >= 0 {
@@ -783,7 +1065,8 @@ impl PlacedView {
                 if self.boxes[i].style.nowrap { 1e12 } else { wide + 0.01 },
                 size,
             )
-            self.boxes[i].area.high = if high >= 0.0 { high } else { Float64(lines.length) * per }
+            self.boxes[i].content = Float64(lines.length) * per
+            self.boxes[i].area.high = if high >= 0.0 { high } else { self.boxes[i].content }
             self.boxes[i].lines = lines
             return
         }
@@ -812,11 +1095,9 @@ impl PlacedView {
         let inner = bigger(wide - sideways, 0.0)
         let tall = if known < 0.0 { -1.0 } else { bigger(known - upright, 0.0) }
         let mut content = if flexed(self.boxes[i].style.display) {
-            if self.boxes[i].style.direction == "column" {
-                self.column(i, inner, tall, page)
-            } else {
-                self.row(i, inner, tall, page)
-            }
+            self.flexbox(i, inner, tall, tall, page)
+        } else if self.boxes[i].tag == "" {
+            self.flow(i, inner, whole, page)
         } else {
             self.stack(i, inner, tall, page)
         }
@@ -824,7 +1105,7 @@ impl PlacedView {
             content = bigger(content, self.boxes[i].style.line * size)
         }
         if self.boxes[i].tag == "textarea" {
-            content = (Float64.parse(attrOf(self.boxes[i].attrs, "rows") ?? "")
+            content = (counted(self.boxes[i].attrs, "rows", 1.0)
                 ?? 2.0) * self.boxes[i].style.line * size
         }
         if let Some((w, h)) = self.boxes[i].picture {
@@ -844,14 +1125,17 @@ impl PlacedView {
         }
         // A least height is known only now, and what is centred in it moves.
         if known < 0.0 && full != content + upright && flexed(self.boxes[i].style.display) {
-            if self.boxes[i].style.direction == "column" {
-                self.column(i, inner, full - upright, page)
-            } else {
-                self.row(i, inner, full - upright, page)
-            }
+            self.flexbox(i, inner, full - upright, -1.0, page)
         }
         self.boxes[i].content = content + upright
         self.boxes[i].area.high = full
+        // What stands below the last child keeps its margin in the box.
+        if full > content + upright {
+            self.boxes[i].leaves.below = nothing().below
+        }
+        if full > 0.0 {
+            self.boxes[i].leaves.empty = false
+        }
     }
 
     /// Where the content of box `i` starts.
@@ -863,26 +1147,26 @@ impl PlacedView {
         )
     }
 
-    /// The width of box `k` in a column `inner` wide: all of it if `stretch`.
-    fn across(self, k: Int64, inner: Float64, stretch: Bool) -> Float64 {
-        let edge = rim(self.boxes[k].style, 1, 3, inner)
-        let free = bigger(inner - outside(self.boxes[k].style, 1, 3, inner), 0.0)
-        let own = asked(self.boxes[k].style.width, inner, edge, self.boxes[k].style.borderBox)
+    /// The width of box `k` in a column `inner` wide: all of it if `stretch`. Its parts are measured
+    /// by its `base`.
+    fn across(modify self, k: Int64, inner: Float64, stretch: Bool) -> Float64 {
+        let whole = self.boxes[k].base
+        let edge = rim(self.boxes[k].style, 1, 3, whole)
+        let free = bigger(inner - outside(self.boxes[k].style, 1, 3, whole), 0.0)
+        let own = asked(self.boxes[k].style.width, whole, edge, self.boxes[k].style.borderBox)
         let mut wide = own
         if own < 0.0 {
             wide = free
             if !stretch {
-                let n = self.natural(k, true)
-                if n < free {
-                    wide = n
-                }
+                let least = self.holds(k, false) + edge
+                wide = bigger(least, lesser(self.holds(k, true) + edge, free))
             }
         }
         return limited(
             wide,
             self.boxes[k].style.minWidth,
             self.boxes[k].style.maxWidth,
-            inner,
+            whole,
             edge,
             self.boxes[k].style.borderBox,
         )
@@ -915,19 +1199,32 @@ impl PlacedView {
         self.boxes[k].area.x = x + margin(self.boxes[k].style, 3, inner) + more
     }
 
-    /// Places the boxes in `i` one below the other. The margins between two are one: the larger.
+    /// Places the boxes in `i` one below the other, and answers how high they are. Margins that meet
+    /// are one [`Gap`], also those of a block and of the first or the last one in it, which then
+    /// leave it.
     fn stack(modify self, i: Int64, inner: Float64, tall: Float64, page: Canvas) -> Float64 {
         let (x, top) = self.corner(i)
+        let below = self.boxes[i].style.border[2]
+            + self.boxes[i].style.padding[2].within(self.boxes[i].base)
+        let mut out = nothing()
+        out.empty = self.boxes[i].open
+        let mut gap = nothing().above
         let mut y = 0.0
-        let mut last = 0.0
-        for k in self.flows(i) {
+        for k in self.boxes[i].kids.copy() {
+            // Where it would stand, for `pinned`.
+            if self.boxes[k].style.position == "absolute" {
+                self.boxes[k].area.x = x
+                self.boxes[k].area.y = top + y + (if out.empty && top == 0.0 {
+                    0.0
+                } else {
+                    gap.size()
+                })
+                continue
+            }
             let fill = self.boxes[k].style.own != "start" && self.fills(k)
-            let wide = self.across(k, inner, fill)
             self.boxes[k].base = inner
+            let wide = self.across(k, inner, fill)
             self.fit(k, wide, -1.0, tall, page)
-            let above = margin(self.boxes[k].style, 0, inner)
-            y += bigger(above, last)
-            self.boxes[k].area.y = top + y
             self.aside(
                 k,
                 x,
@@ -935,58 +1232,389 @@ impl PlacedView {
                 inner,
                 "start",
             )
+            let inside = self.boxes[k].leaves.copy()
+            gap = gap.with(margin(self.boxes[k].style, 0, inner)).and(inside.above)
+            let leaves = out.empty && top == 0.0
+            self.boxes[k].area.y = top + y + (if leaves { 0.0 } else { gap.size() })
+            if inside.empty {
+                gap = gap.with(margin(self.boxes[k].style, 2, inner))
+                continue
+            }
+            if leaves {
+                out.above = gap
+            } else {
+                y += gap.size()
+            }
+            out.empty = false
             y += self.boxes[k].area.high
-            last = margin(self.boxes[k].style, 2, inner)
+            gap = inside.below.with(margin(self.boxes[k].style, 2, inner))
         }
-        return y + last
+        if out.empty && top == 0.0 {
+            out.above = gap
+        } else if self.boxes[i].open && below == 0.0 && tall < 0.0 {
+            out.below = gap
+        } else {
+            y += gap.size()
+        }
+        self.boxes[i].leaves = out
+        return y
     }
 
-    fn column(modify self, i: Int64, inner: Float64, tall: Float64, page: Canvas) -> Float64 {
+    /// Places the pieces of box `i` in lines of `inner` units, and answers how high they are.
+    fn flow(modify self, i: Int64, inner: Float64, whole: Float64, page: Canvas) -> Float64 {
+        let mut flow = self.boxes[i].flow.copy()
+        let edges = self.edges(flow, inner)
+        let count = flow.pieces.length
+        // How far each piece reaches with those that are tied to it.
+        let mut reach: Array<Float64> = []
+        for n in 0..count {
+            let k = flow.pieces[n].box
+            if flow.pieces[n].to == 0 && !flow.pieces[n].blank {
+                self.boxes[k].base = inner
+                let wide = self.across(k, inner, false)
+                self.fit(k, wide, -1.0, whole, page)
+                flow.pieces[n].wide = wide + outside(self.boxes[k].style, 1, 3, inner)
+            }
+            reach.push(edges[n].0 + flow.pieces[n].wide + edges[n].1)
+        }
+        for back in 1..count {
+            let n = count - 1 - back
+            if flow.pieces[n + 1].tied {
+                reach[n] += reach[n + 1]
+            }
+        }
+        let (above, below) = self.leaded(i, page)
+        let align = self.boxes[i].style.align.copy()
+        let keep = self.boxes[i].style.nowrap
+        flow.covers = []
+        flow.runs = []
+        // The spans that a line is in, where each starts in it, and whether a line before has some of it.
+        let mut open: Array<(Int64, Float64, Bool)> = []
+        let mut next = 0
+        let mut y = 0.0
+        let mut n = 0
+        while n < count {
+            let first = n
+            let (covers, runs) = (flow.covers.length, flow.runs.length)
+            let mut boxes: Array<(Int64, Float64)> = []
+            let mut pen = 0.0
+            // The space after the last piece, and the covers that grow by it if another follows. No
+            // space follows a space or the start of the line.
+            let mut space = 0.0
+            let mut spaced = true
+            let mut late: Array<Int64> = []
+            let mut rise = above
+            let mut fall = below
+            let mut some = false
+            for o in 0..open.length {
+                open[o].1 = 0.0
+                let (up, down) = self.leaded(flow.spans[open[o].0].box, page)
+                rise = bigger(rise, up)
+                fall = bigger(fall, down)
+            }
+            while n < count {
+                let p = flow.pieces[n]
+                let own = edges[n].0 + p.wide + edges[n].1
+                let need = if p.tied { own } else { reach[n] }
+                // What is longer than a line ends where the line is full.
+                if n > first && !keep && !p.blank && pen + space + need > inner + 0.01 {
+                    break
+                }
+                let opens = next < flow.spans.length && flow.spans[next].from == n
+                if !p.blank || opens {
+                    for c in late {
+                        flow.covers[c].area.wide += space
+                    }
+                    late = []
+                    pen += space
+                    space = 0.0
+                }
+                while next < flow.spans.length && flow.spans[next].from == n {
+                    let s = flow.spans[next]
+                    let at = pen + margin(self.boxes[s.box].style, 3, inner)
+                    pen += self.edge(s.box, 3, inner)
+                    let (up, down) = self.leaded(s.box, page)
+                    rise = bigger(rise, up)
+                    fall = bigger(fall, down)
+                    open.push((next, at, false))
+                    next += 1
+                }
+                some = some || !p.blank || edges[n].0 + edges[n].1 > 0.0
+                let k = p.box
+                if p.blank {
+                    // A line does not start with a space, and two are one.
+                    if !spaced {
+                        space = p.space
+                        spaced = space > 0.0
+                    }
+                } else if p.to == 0 {
+                    spaced = false
+                    let top = self.baseline(k, page) + margin(self.boxes[k].style, 0, inner)
+                    rise = bigger(rise, top)
+                    fall = bigger(
+                        fall,
+                        self.boxes[k].area.high + outside(self.boxes[k].style, 0, 2, inner) - top,
+                    )
+                    boxes.push((k, pen + margin(self.boxes[k].style, 3, inner)))
+                    pen += p.wide
+                } else {
+                    let per = self.boxes[k].style.line * self.boxes[k].style.size
+                    let top = self.baseline(k, page)
+                    let room = bigger(inner - pen, 0.0)
+                    let to = if p.space > 0.0 { p.to - 1 } else { p.to }
+                    let lines = if p.wide > room + 0.01 && !self.boxes[k].style.nowrap {
+                        self.paragraphs[p.paragraph].lines(room + 0.01, self.boxes[k].style.size)
+                    } else {
+                        [Line { from: 0, to: to - p.from, width: p.wide }]
+                    }
+                    let wide = if lines.length > 1 { room } else { p.wide }
+                    rise = bigger(rise, top)
+                    fall = bigger(fall, Float64(lines.length) * per - top)
+                    let last = flow.runs.length - 1
+                    // The space between two pieces of one text is a part of it.
+                    if last >= runs
+                            && lines.length == 1
+                            && flow.runs[last].box == k
+                            && flow.runs[last].lines.length == 1
+                            && flow.runs[last].to + 1 >= p.from
+                            && edges[n].0 == 0.0 {
+                        let from = flow.runs[last].from
+                        flow.runs[last].to = to
+                        flow.runs[last].area.wide = pen + wide - flow.runs[last].area.x
+                        flow.runs[last].lines = [Line {
+                            from: 0,
+                            to: to - from,
+                            width: flow.runs[last].area.wide,
+                        }]
+                    } else {
+                        flow.runs.push(Run {
+                            box: k,
+                            from: p.from,
+                            to: to,
+                            area: Area {
+                                x: pen,
+                                y: 0.0 - top,
+                                wide: wide,
+                                high: Float64(lines.length) * per,
+                            },
+                            lines: lines,
+                        })
+                    }
+                    pen += wide
+                    space = p.space
+                    spaced = space > 0.0
+                }
+                n += 1
+                while open.length > 0 && flow.spans[open[open.length - 1].0].to == n {
+                    let Some((s, at, begun)) = open.pop() else { break }
+                    let k = flow.spans[s].box
+                    pen += self.edge(k, 1, inner)
+                    if space > 0.0 {
+                        late.push(flow.covers.length)
+                    }
+                    flow.covers.push(self.cover(
+                        k,
+                        at,
+                        pen - margin(self.boxes[k].style, 1, inner),
+                        !begun,
+                        true,
+                        inner,
+                        page,
+                    ))
+                }
+            }
+            for o in 0..open.length {
+                let (s, at, begun) = open[o]
+                if pen > at {
+                    flow.covers.push(self.cover(
+                        flow.spans[s].box,
+                        at,
+                        pen,
+                        !begun,
+                        false,
+                        inner,
+                        page,
+                    ))
+                    open[o].2 = true
+                }
+            }
+            // A line that holds nothing has no height, and one that is too long starts at the left.
+            if !some {
+                rise = 0.0
+                fall = 0.0
+                for c in covers..flow.covers.length {
+                    flow.covers[c].area.y = 0.0
+                    flow.covers[c].area.high = 0.0
+                }
+            }
+            let free = bigger(inner - pen, 0.0)
+            let x = if align == "center" { free / 2.0 } else if align == "end" { free } else { 0.0 }
+            for c in covers..flow.covers.length {
+                flow.covers[c].area.x += x
+                flow.covers[c].area.y += y + rise
+            }
+            for l in runs..flow.runs.length {
+                flow.runs[l].area.x += x
+                flow.runs[l].area.y += y + rise
+            }
+            for (k, at) in boxes {
+                self.boxes[k].area.x = x + at
+                self.boxes[k].area.y = y + rise - self.baseline(k, page)
+            }
+            if first == 0 {
+                flow.rise = rise
+            }
+            y += rise + fall
+        }
+        self.boxes[i].flow = flow
+        return y
+    }
+
+    /// What inline element `k` covers between `from` and `to` of a line, measured from the baseline.
+    fn cover(
+        self,
+        k: Int64,
+        from: Float64,
+        to: Float64,
+        starts: Bool,
+        ends: Bool,
+        whole: Float64,
+        page: Canvas
+    ) -> Cover {
+        let (up, down) = lineReach(page, self.boxes[k].face, self.boxes[k].style.size)
+        let over = self.boxes[k].style.border[0] + self.boxes[k].style.padding[0].within(whole)
+        let under = self.boxes[k].style.border[2] + self.boxes[k].style.padding[2].within(whole)
+        return Cover {
+            box: k,
+            area: Area {
+                x: from,
+                y: 0.0 - up - over,
+                wide: bigger(to - from, 0.0),
+                high: up + down + over + under,
+            },
+            starts: starts,
+            ends: ends,
+        }
+    }
+
+    /// Puts the lines of box `i` in order: what its inline elements cover, then its texts.
+    fn lay(modify self, i: Int64, clip: Area, opacity: Float64) {
+        let at = self.boxes[i].area.copy()
+        for c in self.boxes[i].flow.covers.copy() {
+            let a = Area {
+                x: at.x + c.area.x,
+                y: at.y + c.area.y,
+                wide: c.area.wide,
+                high: c.area.high,
+            }
+            let s = self.boxes[c.box].style.copy()
+            if s.back.alpha > 0
+                    || s.outline > 0.0
+                    || s.shadows.length > 0
+                    || s.border[0] + s.border[1] + s.border[2] + s.border[3] > 0.0 {
+                let mut part = bare("", s, self.boxes[c.box].path, self.boxes[c.box].face)
+                part.area = a.copy()
+                if !c.starts {
+                    part.style.border[3] = 0.0
+                }
+                if !c.ends {
+                    part.style.border[1] = 0.0
+                }
+                self.boxes.push(part)
+                self.order.push(Shown { box: self.boxes.length - 1, clip: clip, opacity: opacity })
+            }
+            self.boxes[c.box].area = if c.starts { a } else { around(self.boxes[c.box].area, a) }
+        }
+        for l in self.boxes[i].flow.runs.copy() {
+            let mut part = bare(
+                "",
+                self.boxes[l.box].style,
+                self.boxes[l.box].path,
+                self.boxes[l.box].face,
+            )
+            part.text = self.boxes[l.box].text.slice(l.from, l.to) ?? ""
+            part.lines = l.lines.copy()
+            part.area = Area {
+                x: at.x + l.area.x,
+                y: at.y + l.area.y,
+                wide: l.area.wide,
+                high: l.area.high,
+            }
+            self.boxes.push(part)
+            self.order.push(Shown { box: self.boxes.length - 1, clip: clip, opacity: opacity })
+        }
+    }
+
+    /// Places the boxes in flexbox `i`, which has `inner` by `tall` units for them, and answers how
+    /// high they are. `tall` is -1 if they say so, and `whole` is the height their parts count by,
+    /// which a least height does not give.
+    fn flexbox(
+        modify self,
+        i: Int64,
+        inner: Float64,
+        tall: Float64,
+        whole: Float64,
+        page: Canvas
+    ) -> Float64 {
+        return if self.boxes[i].style.direction == "column" {
+            self.column(i, inner, tall, whole, page)
+        } else {
+            self.row(i, inner, tall, whole, page)
+        }
+    }
+
+    fn column(
+        modify self,
+        i: Int64,
+        inner: Float64,
+        tall: Float64,
+        whole: Float64,
+        page: Canvas
+    ) -> Float64 {
         let (x, top) = self.corner(i)
         let kids = self.flows(i)
-        let gap = self.boxes[i].style.rowGap.within(bigger(tall, 0.0))
+        let gap = self.boxes[i].style.rowGap.within(bigger(whole, 0.0))
         let items = self.boxes[i].style.items.copy()
         let mut lengths: Array<Float64> = []
-        let mut least: Array<Float64> = []
+        let mut bounds: Array<(Float64, Float64)> = []
         let mut used = 0.0
         for k in kids {
-            let how = if self.boxes[k].style.own == "auto" {
-                items.copy()
-            } else {
-                self.boxes[k].style.own.copy()
-            }
-            let wide = self.across(k, inner, how == "stretch")
+            let how = self.leans(k, items)
             self.boxes[k].base = inner
-            self.fit(k, wide, -1.0, tall, page)
-            let mut long = self.boxes[k].area.high
+            let wide = self.across(k, inner, how == "stretch" && !self.loose(k, 1, 3))
+            self.fit(k, wide, -1.0, whole, page)
             let edge = rim(self.boxes[k].style, 0, 2, inner)
-            let basis = asked(self.boxes[k].style.basis, tall, edge, self.boxes[k].style.borderBox)
+            let border = self.boxes[k].style.borderBox
+            let held = self.boxes[k].content
+            let mut long = asked(self.boxes[k].style.basis, whole, edge, border)
             // Without a height of its own a column gives each what it holds.
-            if basis >= 0.0 && tall >= 0.0 {
-                long = basis
+            if self.boxes[k].style.basis == None {
+                long = asked(self.boxes[k].style.height, whole, edge, border)
+            } else if tall < 0.0 && long <= edge {
+                long = -1.0
             }
-            lengths.push(long)
-            least.push(
-                if self.boxes[k].style.overflow == "visible" {
-                    self.boxes[k].area.high
-                } else {
-                    edge
-                },
-            )
+            lengths.push(if long < 0.0 { held } else { long })
+            bounds.push(self.bounds(k, true, whole, held))
             used += outside(self.boxes[k].style, 0, 2, inner)
             self.aside(k, x, inner - wide - outside(self.boxes[k].style, 1, 3, inner), inner, how)
         }
         if kids.length > 1 {
             used += Float64(kids.length - 1) * gap
         }
-        if tall >= 0.0 {
-            self.share(kids, lengths, least, tall - used, 0, 2, tall)
-        }
+        self.share(
+            kids,
+            lengths,
+            bounds,
+            if tall >= 0.0 { bigger(tall - used, 0.0) } else { -1.0 },
+            0,
+            2,
+        )
         let mut sum = used
         for l in lengths {
             sum += l
         }
-        let free = if tall >= 0.0 { bigger(tall - sum, 0.0) } else { 0.0 }
+        let left = if tall >= 0.0 { tall - sum } else { 0.0 }
+        let free = bigger(left, 0.0)
         let mut autos = 0
         for k in kids {
             for side in [0, 2] {
@@ -997,14 +1625,14 @@ impl PlacedView {
         }
         let (start, between) = spaced(
             if autos > 0 { "start" } else { self.boxes[i].style.justify.copy() },
-            free,
+            left,
             kids.length,
         )
         let mut y = start
         for n in 0..kids.length {
             let k = kids[n]
             if self.boxes[k].area.high != lengths[n] {
-                self.fit(k, self.boxes[k].area.wide, lengths[n], tall, page)
+                self.fit(k, self.boxes[k].area.wide, lengths[n], whole, page)
             }
             if self.boxes[k].style.margin[0] == None {
                 y += free / Float64(autos)
@@ -1019,186 +1647,201 @@ impl PlacedView {
         return sum
     }
 
-    /// Lets each of `kids` grow into `free` units of room, or shrink out of them.
+    /// The least and the greatest width of box `k` in a flexbox, or its heights if `upright`. Without a
+    /// least size it stays as large as it is asked to be, but not larger than what it holds, `held`.
+    fn bounds(
+        self,
+        k: Int64,
+        upright: Bool,
+        whole: Float64,
+        held: Float64
+    ) -> (Float64, Float64) {
+        let border = self.boxes[k].style.borderBox
+        let edge = rim(
+            self.boxes[k].style,
+            if upright { 0 } else { 1 },
+            if upright { 2 } else { 3 },
+            self.boxes[k].base,
+        )
+        let mut low = asked(
+            if upright { self.boxes[k].style.minHeight } else { self.boxes[k].style.minWidth },
+            whole,
+            edge,
+            border,
+        )
+        let mut high = asked(
+            if upright { self.boxes[k].style.maxHeight } else { self.boxes[k].style.maxWidth },
+            whole,
+            edge,
+            border,
+        )
+        if high < 0.0 {
+            high = 1e12
+        }
+        if low < 0.0 && self.boxes[k].style.overflow == "visible" {
+            let own = asked(
+                if upright { self.boxes[k].style.height } else { self.boxes[k].style.width },
+                whole,
+                edge,
+                border,
+            )
+            low = lesser(if own < 0.0 { held } else { lesser(held, own) }, high)
+        }
+        low = bigger(low, edge)
+        return (low, bigger(low, high))
+    }
+
+    /// Lets each of `kids` grow into `room`, or shrink into it, from its length in `lengths` and
+    /// within its `bounds`. A `room` below 0 is unknown, and each keeps its length. (CSS Flexible
+    /// Box Layout, 9.7.)
     fn share(
         self,
         kids: Array<Int64>,
         lengths: modify Array<Float64>,
-        least: Array<Float64>,
+        bounds: Array<(Float64, Float64)>,
         room: Float64,
         a: Int64,
-        b: Int64,
-        whole: Float64
+        b: Int64
     ) {
-        let mut fixed: Array<Bool> = []
-        // What an element gives up counts by its first length, without its border and padding.
-        let mut gives: Array<Float64> = []
+        let first = lengths.copy()
+        let mut sum = 0.0
         for n in 0..kids.length {
-            fixed.push(false)
-            let edge = rim(self.boxes[kids[n]].style, a, b, self.boxes[kids[n]].base)
-            gives.push(self.boxes[kids[n]].style.shrink * bigger(lengths[n] - edge, 0.0))
+            lengths[n] = between(first[n], bounds[n])
+            sum += lengths[n]
         }
-        for turn in 0..kids.length + 1 {
-            let mut free = room
-            let mut parts = 0.0
+        if room < 0.0 {
+            return
+        }
+        let grows = sum < room
+        let mut free: Array<Int64> = []
+        let mut parts: Array<Float64> = []
+        for n in 0..kids.length {
+            let k = kids[n]
+            // What an element gives up counts by its first length, without its border and padding.
+            let edge = rim(self.boxes[k].style, a, b, self.boxes[k].base)
+            parts.push(if grows {
+                self.boxes[k].style.grow
+            } else {
+                self.boxes[k].style.shrink * bigger(first[n] - edge, 0.0)
+            })
+            if parts[n] > 0.0 && (if grows { first[n] <= lengths[n] } else {
+                first[n] >= lengths[n]
+            }) {
+                free.push(n)
+            }
+        }
+        let mut whole: Option<Float64> = None
+        // Each turn stops one box at least.
+        while free.length > 0 {
+            let mut left = room
+            let mut all = 0.0
+            let mut factors = 0.0
             for l in lengths {
-                free -= l
+                left -= l
             }
-            let grows = free > 0.0
-            for n in 0..kids.length {
-                if fixed[n] {
-                    continue
-                }
-                parts += if grows { self.boxes[kids[n]].style.grow } else { gives[n] }
-            }
-            if parts <= 0.0 || (free < 0.001 && free > -0.001) {
-                return
-            }
-            let mut stopped = false
-            for n in 0..kids.length {
-                if fixed[n] {
-                    continue
-                }
-                let k = kids[n]
-                let mine = if grows { self.boxes[k].style.grow } else { gives[n] }
-                if mine == 0.0 {
-                    continue
-                }
-                let want = lengths[n] + free * mine / (if grows && parts < 1.0 {
-                    1.0
+            for n in free {
+                left += lengths[n] - first[n]
+                all += parts[n]
+                factors += if grows {
+                    self.boxes[kids[n]].style.grow
                 } else {
-                    parts
-                })
-                let edge = rim(self.boxes[k].style, a, b, 0.0)
-                let border = self.boxes[k].style.borderBox
-                let mut got = if a == 0 {
-                    limited(
-                        want,
-                        self.boxes[k].style.minHeight,
-                        self.boxes[k].style.maxHeight,
-                        whole,
-                        edge,
-                        border,
-                    )
-                } else {
-                    limited(
-                        want,
-                        self.boxes[k].style.minWidth,
-                        self.boxes[k].style.maxWidth,
-                        whole,
-                        edge,
-                        border,
-                    )
+                    self.boxes[kids[n]].style.shrink
                 }
-                let floor = if a == 0 {
-                    self.boxes[k].style.minHeight == None
-                } else {
-                    self.boxes[k].style.minWidth == None
-                }
-                if !grows && floor && got < least[n] {
-                    got = if least[n] < lengths[n] { least[n] } else { lengths[n] }
-                }
-                if got != want {
-                    fixed[n] = true
-                    stopped = true
-                }
-                lengths[n] = got
             }
-            if !stopped {
-                return
+            // Factors of less than one in all share that part of the room there was at first.
+            let start = whole ?? left
+            whole = Some(start)
+            if factors < 1.0 && (if grows { start * factors < left } else {
+                start * factors > left
+            }) {
+                left = start * factors
             }
+            let mut over = 0.0
+            for n in free {
+                let want = first[n] + left * parts[n] / all
+                lengths[n] = between(want, bounds[n])
+                over += lengths[n] - want
+            }
+            // Of those that stand at a bound, the kind that took more stops.
+            let mut still: Array<Int64> = []
+            for n in free {
+                let want = first[n] + left * parts[n] / all
+                if (over > 0.0 && lengths[n] <= want) || (over < 0.0 && lengths[n] >= want) {
+                    still.push(n)
+                }
+            }
+            free = still
         }
     }
 
-    fn row(modify self, i: Int64, inner: Float64, tall: Float64, page: Canvas) -> Float64 {
+    fn row(
+        modify self,
+        i: Int64,
+        inner: Float64,
+        tall: Float64,
+        whole: Float64,
+        page: Canvas
+    ) -> Float64 {
         let (x, top) = self.corner(i)
         let kids = self.flows(i)
         let gap = self.boxes[i].style.columnGap.within(inner)
-        let below = self.boxes[i].style.rowGap.within(bigger(tall, 0.0))
+        let below = self.boxes[i].style.rowGap.within(bigger(whole, 0.0))
         let items = self.boxes[i].style.items.copy()
         let justify = self.boxes[i].style.justify.copy()
         let wrap = self.boxes[i].style.wrap
-        let mut base: Array<Float64> = []
+        let mut first: Array<Float64> = []
+        let mut reach: Array<(Float64, Float64)> = []
         for k in kids {
             self.boxes[k].base = inner
             let edge = rim(self.boxes[k].style, 1, 3, inner)
-            let mut wide = asked(
-                self.boxes[k].style.basis,
-                inner,
-                edge,
-                self.boxes[k].style.borderBox,
-            )
+            let border = self.boxes[k].style.borderBox
+            let mut wide = asked(self.boxes[k].style.basis, inner, edge, border)
             if wide < 0.0 {
-                wide = asked(self.boxes[k].style.width, inner, edge, self.boxes[k].style.borderBox)
+                wide = asked(self.boxes[k].style.width, inner, edge, border)
             }
-            if wide < 0.0 {
-                wide = self.natural(k, true)
-            }
-            base.push(limited(
-                wide,
-                self.boxes[k].style.minWidth,
-                self.boxes[k].style.maxWidth,
-                inner,
-                edge,
-                self.boxes[k].style.borderBox,
-            ))
+            first.push(if wide < 0.0 { self.holds(k, true) + edge } else { wide })
+            let held = self.holds(k, false) + edge
+            reach.push(self.bounds(k, false, inner, held))
         }
-        let mut y = 0.0
+        let mut ranks: Array<Rank> = []
+        let mut sum = 0.0
         let mut from = 0
         while from < kids.length {
             let mut to = from
             let mut used = 0.0
             let mut line: Array<Int64> = []
             let mut lengths: Array<Float64> = []
-            let mut least: Array<Float64> = []
+            let mut bounds: Array<(Float64, Float64)> = []
             let mut taken = 0.0
             while to < kids.length {
                 let k = kids[to]
-                // A line does not start with a space, and one at its end takes no room.
-                if from > 0 && to == from && self.blank(k) {
-                    base[to] = 0.0
-                }
-                let hangs = if self.boxes[k].measured >= 0 && self.boxes[k].text.endsWith(" ") {
-                    self.boxes[k].content
-                } else {
-                    0.0
-                }
-                let w = base[to] + outside(self.boxes[k].style, 1, 3, inner)
+                let wide = between(first[to], reach[to])
+                let w = wide + outside(self.boxes[k].style, 1, 3, inner)
                     + (if to > from { gap } else { 0.0 })
-                if wrap && to > from && taken + w - hangs > inner + 0.01 {
+                if wrap && to > from && taken + w > inner + 0.01 {
                     break
                 }
                 taken += w
-                used += w - base[to]
+                used += w - wide
                 line.push(k)
-                lengths.push(base[to])
-                least.push(
-                    if self.boxes[k].style.overflow != "visible" {
-                        0.0
-                    } else {
-                        self.natural(k, false)
-                    },
-                )
+                lengths.push(first[to])
+                bounds.push(reach[to])
                 to += 1
             }
-            self.share(line, lengths, least, inner - used, 1, 3, inner)
+            self.share(line, lengths, bounds, bigger(inner - used, 0.0), 1, 3)
             let mut high = 0.0
             let mut rise = 0.0
-            let mut strut = 0.0
-            // A line of text is as high as its letters, whatever else stands in it.
-            if self.boxes[i].tag == "" {
-                let size = self.boxes[i].style.size
-                let (up, down) = lineReach(page, self.boxes[i].face, size)
-                strut = self.boxes[i].style.line * size
-                rise = floor((strut - up - down) / 2.0) + up
-                strut -= rise
-            }
             for n in 0..line.length {
                 let k = line[n]
-                self.fit(k, lengths[n], -1.0, tall, page)
+                self.fit(k, lengths[n], -1.0, whole, page)
                 let h = self.boxes[k].area.high + outside(self.boxes[k].style, 0, 2, inner)
                 high = bigger(high, h)
-                rise = bigger(rise, self.baseline(k, page) + margin(self.boxes[k].style, 0, inner))
+                if self.leans(k, items) == "baseline" {
+                    rise = bigger(
+                        rise,
+                        self.baseline(k, page) + margin(self.boxes[k].style, 0, inner),
+                    )
+                }
             }
             // Boxes on one baseline may reach lower than the highest of them.
             for k in line {
@@ -1210,17 +1853,30 @@ impl PlacedView {
                     )
                 }
             }
-            if self.boxes[i].tag == "" {
-                high = bigger(high, rise + strut)
-            }
-            if tall >= 0.0 && from == 0 && to == kids.length {
-                high = bigger(tall, if wrap { high } else { 0.0 })
-            }
-            let mut sum = used
+            sum += high + (if to < kids.length { below } else { 0.0 })
+            ranks.push(Rank { line: line, lengths: lengths, used: used, high: high, rise: rise })
+            from = to
+        }
+        // The lines of a row that may wrap share the height that is left, and a single line has all.
+        let spare = if tall < 0.0 || ranks.length == 0 {
+            0.0
+        } else if wrap {
+            bigger(tall - sum, 0.0) / Float64(ranks.length)
+        } else {
+            tall - sum
+        }
+        let mut y = 0.0
+        for rank in ranks {
+            let line = rank.line.copy()
+            let lengths = rank.lengths.copy()
+            let rise = rank.rise
+            let high = rank.high + spare
+            let mut sum = rank.used
             for l in lengths {
                 sum += l
             }
-            let free = bigger(inner - sum, 0.0)
+            let left = inner - sum
+            let free = bigger(left, 0.0)
             let mut autos = 0
             for k in line {
                 for side in [1, 3] {
@@ -1231,7 +1887,7 @@ impl PlacedView {
             }
             let (start, between) = spaced(
                 if autos > 0 { "start" } else { justify.copy() },
-                if justify == "center" { inner - sum } else { free },
+                left,
                 line.length,
             )
             let mut at = start
@@ -1239,18 +1895,20 @@ impl PlacedView {
                 let k = line[n]
                 let how = self.leans(k, items)
                 let beside = outside(self.boxes[k].style, 0, 2, inner)
-                if how == "stretch" && self.boxes[k].style.height == None {
+                if how == "stretch"
+                        && self.boxes[k].style.height == None
+                        && !self.loose(k, 0, 2) {
                     let edge = rim(self.boxes[k].style, 0, 2, inner)
                     let h = limited(
                         high - beside,
                         self.boxes[k].style.minHeight,
                         self.boxes[k].style.maxHeight,
-                        tall,
+                        whole,
                         edge,
                         self.boxes[k].style.borderBox,
                     )
                     if h != self.boxes[k].area.high {
-                        self.fit(k, lengths[n], h, tall, page)
+                        self.fit(k, lengths[n], h, whole, page)
                     }
                 }
                 let spare = high - self.boxes[k].area.high - beside
@@ -1277,10 +1935,14 @@ impl PlacedView {
                     at += free / Float64(autos)
                 }
             }
-            y += high + (if to < kids.length { below } else { 0.0 })
-            from = to
+            y += high + below
         }
-        return y
+        return sum
+    }
+
+    /// Whether a margin at one of two sides of box `k` takes the room beside it.
+    fn loose(self, k: Int64, a: Int64, b: Int64) -> Bool {
+        return self.boxes[k].style.margin[a] == None || self.boxes[k].style.margin[b] == None
     }
 
     fn leans(self, k: Int64, items: String) -> String {
@@ -1291,12 +1953,27 @@ impl PlacedView {
         }
     }
 
+    /// How far a line of text in box `i` reaches above its baseline and below it, with its leading.
+    fn leaded(self, i: Int64, page: Canvas) -> (Float64, Float64) {
+        let size = self.boxes[i].style.size
+        let high = self.boxes[i].style.line * size
+        let (up, down) = lineReach(page, self.boxes[i].face, size)
+        let above = floor((high - up - down) / 2.0) + up
+        return (above, high - above)
+    }
+
     /// How far below its top the first line of box `i` stands.
     fn baseline(self, i: Int64, page: Canvas) -> Float64 {
+        for f in self.boxes[i].fits {
+            if f.room == self.boxes[i].wanted {
+                return f.rise
+            }
+        }
         if self.boxes[i].measured >= 0 {
-            let size = self.boxes[i].style.size
-            let (up, down) = lineReach(page, self.boxes[i].face, size)
-            return floor((self.boxes[i].style.line * size - up - down) / 2.0) + up
+            return self.leaded(i, page).0
+        }
+        if self.boxes[i].tag == "" {
+            return self.boxes[i].flow.rise
         }
         if self.boxes[i].picture != None {
             return self.boxes[i].area.high + margin(self.boxes[i].style, 2, self.boxes[i].base)
@@ -1328,26 +2005,18 @@ impl PlacedView {
         opacity: Float64,
         page: Canvas
     ) {
+        if self.boxes[i].stands != self.boxes[i].wanted {
+            self.arrange(i, self.boxes[i].wanted.copy(), page)
+        }
         self.boxes[i].area.x += x
         self.boxes[i].area.y += y
         if self.boxes[i].style.position == "relative" {
-            for side in 0..4 {
-                if let Some(l) = self.boxes[i].style.inset[side] {
-                    let by = l.within(if side % 2 == 0 { held.high } else { held.wide })
-                    if side == 0 {
-                        self.boxes[i].area.y += by
-                    }
-                    if side == 2 && self.boxes[i].style.inset[0] == None {
-                        self.boxes[i].area.y -= by
-                    }
-                    if side == 3 {
-                        self.boxes[i].area.x += by
-                    }
-                    if side == 1 && self.boxes[i].style.inset[3] == None {
-                        self.boxes[i].area.x -= by
-                    }
-                }
-            }
+            let wide = self.boxes[i].base
+            let high = self.boxes[i].wanted.whole
+            self.boxes[i].area.x += self.inset(i, 3, wide)
+                ?? 0.0 - (self.inset(i, 1, wide) ?? 0.0)
+            self.boxes[i].area.y += self.inset(i, 0, high)
+                ?? 0.0 - (self.inset(i, 2, high) ?? 0.0)
         }
         let area = self.boxes[i].area.copy()
         let seen = opacity * self.boxes[i].style.opacity
@@ -1356,8 +2025,8 @@ impl PlacedView {
         let inside = Area {
             x: area.x + border[3],
             y: area.y + border[0],
-            wide: area.wide - border[1] - border[3],
-            high: area.high - border[0] - border[2],
+            wide: bigger(area.wide - border[1] - border[3], 0.0),
+            high: bigger(area.high - border[0] - border[2], 0.0),
         }
         let mut cut = clip
         let mut up = 0.0
@@ -1374,6 +2043,9 @@ impl PlacedView {
                 self.scrolled[name] = most
             }
         }
+        if self.boxes[i].tag == "" && self.boxes[i].measured < 0 {
+            self.lay(i, clip, seen)
+        }
         let around = if self.boxes[i].style.position == "static" && i != 0 { held } else { inside }
         for k in self.boxes[i].kids.copy() {
             if self.boxes[k].style.position == "static" {
@@ -1385,51 +2057,92 @@ impl PlacedView {
                 self.settle(k, area.x, area.y - up, cut, around, seen, page)
             }
             if self.boxes[k].style.position == "absolute" {
-                self.pinned(k, around, page)
+                self.pinned(k, i, up, around, page)
                 self.settle(k, 0.0, 0.0, cut, around, seen, page)
             }
         }
     }
 
-    /// Gives box `k` its place in `held` by its `inset`.
-    fn pinned(modify self, k: Int64, held: Area, page: Canvas) {
-        let mut at: Array<Float64> = []
-        for side in 0..4 {
-            at.push(match self.boxes[k].style.inset[side] {
-                Some(l) => l.within(if side % 2 == 0 { held.high } else { held.wide }),
-                None => -1e9,
-            })
-        }
-        let both = at[1] > -1e8 && at[3] > -1e8
-        let wide = self.across(
-            k,
-            if both { held.wide - at[1] - at[3] } else { held.wide },
-            both && self.fills(k),
-        )
-        let tall = if at[0] > -1e8 && at[2] > -1e8 && self.boxes[k].style.height == None {
-            held.high - at[0] - at[2] - outside(self.boxes[k].style, 0, 2, held.wide)
-        } else {
-            -1.0
-        }
+    /// How far box `k` is from `side`, or `None` if its style leaves it open. A part of an unknown
+    /// `whole` is open too.
+    fn inset(self, k: Int64, side: Int64, whole: Float64) -> Option<Float64> {
+        let Some(l) = self.boxes[k].style.inset[side] else { return None }
+        return if l.part != 0.0 && whole < 0.0 { None } else { Some(l.within(whole)) }
+    }
+
+    /// Gives box `k` its place in `held` by its `inset`. A way with none keeps the place that the box
+    /// would have in `i`, which holds it and is scrolled by `up`.
+    fn pinned(modify self, k: Int64, i: Int64, up: Float64, held: Area, page: Canvas) {
         self.boxes[k].base = held.wide
+        let mut left = self.inset(k, 3, held.wide)
+        let right = self.inset(k, 1, held.wide)
+        let mut above = self.inset(k, 0, held.high)
+        let below = self.inset(k, 2, held.high)
+        let flex = flexed(self.boxes[i].style.display)
+        if left == None && right == None && !flex {
+            left = Some(self.boxes[i].area.x + self.boxes[k].area.x - held.x)
+        }
+        let room = held.wide - (left ?? 0.0) - (right ?? 0.0)
+        let both = left != None && right != None
+        let fill = both && self.fills(k) && self.boxes[k].style.own != "start"
+        let wide = self.across(k, room, fill)
+        let mut tall = -1.0
+        if above != None && below != None && self.boxes[k].style.height == None && self.fills(k) {
+            tall = limited(
+                held.high - (above ?? 0.0) - (below ?? 0.0)
+                    - outside(self.boxes[k].style, 0, 2, held.wide),
+                self.boxes[k].style.minHeight,
+                self.boxes[k].style.maxHeight,
+                held.high,
+                rim(self.boxes[k].style, 0, 2, held.wide),
+                self.boxes[k].style.borderBox,
+            )
+        }
         self.fit(k, wide, tall, held.high, page)
-        let left = margin(self.boxes[k].style, 3, held.wide)
-        let above = margin(self.boxes[k].style, 0, held.wide)
-        self.boxes[k].area.x = held.x + left + (if at[3] > -1e8 {
-            at[3]
-        } else if at[1] > -1e8 {
-            held.wide - at[1] - wide - left - margin(self.boxes[k].style, 1, held.wide)
+        let high = self.boxes[k].area.high
+        // A flexbox places it as if it held no other.
+        if flex {
+            let (x, y) = self.corner(i)
+            let s = self.boxes[i].style.copy()
+            let across = self.boxes[i].area.wide - rim(s, 1, 3, self.boxes[i].base) - wide
+                - outside(self.boxes[k].style, 1, 3, held.wide)
+            let down = self.boxes[i].area.high - rim(s, 0, 2, self.boxes[i].base) - high
+                - outside(self.boxes[k].style, 0, 2, held.wide)
+            let (along, _) = spaced(s.justify, if s.direction == "row" { across } else { down }, 1)
+            let (aside, _) = spaced(
+                self.leans(k, s.items),
+                if s.direction == "row" { down } else { across },
+                1,
+            )
+            if left == None && right == None {
+                left = Some(
+                    self.boxes[i].area.x + x - held.x
+                        + (if s.direction == "row" { along } else { aside }),
+                )
+            }
+            if above == None && below == None {
+                above = Some(
+                    self.boxes[i].area.y + y - up - held.y
+                        + (if s.direction == "row" { aside } else { along }),
+                )
+            }
+        } else if above == None && below == None {
+            above = Some(self.boxes[i].area.y + self.boxes[k].area.y - up - held.y)
+        }
+        let beside = room - wide - outside(self.boxes[k].style, 1, 3, held.wide)
+        if both {
+            self.aside(k, held.x + (left ?? 0.0), beside, held.wide, "start")
         } else {
-            0.0
-        })
-        self.boxes[k].area.y = held.y + above + (if at[0] > -1e8 {
-            at[0]
-        } else if at[2] > -1e8 {
-            held.high - at[2] - self.boxes[k].area.high - above
-                - margin(self.boxes[k].style, 2, held.wide)
-        } else {
-            0.0
-        })
+            self.boxes[k].area.x = held.x + margin(self.boxes[k].style, 3, held.wide)
+                + (left ?? beside)
+        }
+        let beneath = held.high - (above ?? 0.0) - (below ?? 0.0) - high
+            - outside(self.boxes[k].style, 0, 2, held.wide)
+        let mut down = above ?? beneath
+        if above != None && below != None && self.boxes[k].style.margin[0] == None {
+            down += if self.boxes[k].style.margin[2] == None { beneath / 2.0 } else { beneath }
+        }
+        self.boxes[k].area.y = held.y + margin(self.boxes[k].style, 0, held.wide) + down
     }
 
     /// The topmost box at a place, or -1.
@@ -1452,6 +2165,18 @@ fn holds(a: Area, x: Float64, y: Float64) -> Bool {
     return x >= a.x && x < a.x + a.wide && y >= a.y && y < a.y + a.high
 }
 
+/// The least area that holds both.
+fn around(a: Area, b: Area) -> Area {
+    let x = lesser(a.x, b.x)
+    let y = lesser(a.y, b.y)
+    return Area {
+        x: x,
+        y: y,
+        wide: bigger(a.x + a.wide, b.x + b.wide) - x,
+        high: bigger(a.y + a.high, b.y + b.high) - y,
+    }
+}
+
 fn common(a: Area, b: Area) -> Area {
     let x = bigger(a.x, b.x)
     let y = bigger(a.y, b.y)
@@ -1460,14 +2185,16 @@ fn common(a: Area, b: Area) -> Area {
     return Area { x: x, y: y, wide: bigger(right - x, 0.0), high: bigger(low - y, 0.0) }
 }
 
-/// Where the first of `n` boxes starts and how much more room is between two.
-fn spaced(how: String, free: Float64, n: Int64) -> (Float64, Float64) {
+/// Where the first of `n` boxes starts and how much more room is between two, if `left` units are
+/// left, or missing if it is below 0.
+fn spaced(how: String, left: Float64, n: Int64) -> (Float64, Float64) {
     let count = Float64(n)
+    let free = bigger(left, 0.0)
     if how == "center" {
-        return (free / 2.0, 0.0)
+        return (left / 2.0, 0.0)
     }
     if how == "end" {
-        return (free, 0.0)
+        return (left, 0.0)
     }
     if how == "space-between" && n > 1 {
         return (0.0, free / (count - 1.0))
@@ -1525,5 +2252,390 @@ test "what a window cannot show has a name" {
     assertEq(unshown("video", []), Some("the element `video`"))
     assertEq(unshown("input", [("type", "range")]), Some("an `input` of type `range`"))
     assertEq(unshown("input", [("type", "text")]), None)
-    assertEq(unshown("p", []), None)
+    assertEq(unshown("input", [("type", "TEXT")]), None)
+    assertEq(unshown("p", [("style", " "), ("class", "popover")]), None)
+    assertEq(unshown("p", [("style", "display: none")]), Some("the attribute `style`"))
+    assertEq(unshown("div", [("popover", "")]), Some("the attribute `popover`"))
+}
+
+/// A font of 564 bytes whose letters, hyphen and space are all half an em wide and have no outline.
+/// A line of it reaches 0.8 em above its baseline and 0.2 em below.
+fn halfWide() -> Font {
+    let packed =
+        "AAEAAAAKAIAAAwAgT1MvMkUARMoAAAEoAAAAYGNtYXAAsAEkAAABkAAAAHBnbHlmAAAAAAAAAggAAAABaGVhZF8W"
+            + "QOAAAACsAAAANmhoZWEDIgEuAAAA5AAAACRobXR4AfQAAAAAAYgAAAAGbG9jYQAAAAAAAAIAAAAABm1heHAAAwAC"
+            + "AAABCAAAACBuYW1lAAYAAAAAAgwAAAAGcG9zdAADAAAAAAIUAAAAIAABAAAAAQAAUceMsl8PPPUAAwPoAAAAAAAA"
+            + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAwACAAAAAAAAAAEAAAMg/zgAAAH0AAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAB"
+            + "AAEAAAACAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwH0AZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            + "AAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAPz8/PwDAACAAegMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAB9AAA"
+            + "AAAAAAAAAAEAAwABAAAADAAEAGQAAAAIAAgAAgAAACAALQB6//8AAAAgAC0AYf///+H/1AAAAAEAAAAAAAQAAAAB"
+            + "AAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAAAAAAAAAAAAAAAAAAAA"
+            + "AAYAAAADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    let Some(file) = base64DecodeBytes(packed) else { panic("not base64") }
+    let Some(font) = Font.read(file) else { panic("not a font") }
+    return font
+}
+
+/// The view that `markup` writes: tags with attributes of one word, and texts.
+fn read(markup: String) -> Html {
+    let mut open: Array<(String, Array<Attr>, Array<Html>)> = [("", [], [])]
+    for piece in markup.split("<") {
+        let end = piece.indexOf(">") ?? -1
+        let words = (piece.slice(0, end) ?? "").split(" ")
+        let mut attrs: Array<Attr> = []
+        for w in words {
+            if let Some(at) = w.indexOf("=") {
+                attrs.push(attr(w.slice(0, at) ?? "", w.slice(at + 1, w.byteLength) ?? ""))
+            }
+        }
+        if words[0] != "" && !words[0].startsWith("/") {
+            open.push((words[0].copy(), attrs, []))
+        }
+        if words[0].startsWith("/") || words[0] == "input" {
+            let Some((tag, given, kids)) = open.pop() else { panic("a tag too many") }
+            open[open.length - 1].2.push(el(tag, given, kids))
+        }
+        if end + 1 < piece.byteLength {
+            open[open.length - 1].2.push(text(piece.slice(end + 1, piece.byteLength) ?? ""))
+        }
+    }
+    let (_, _, roots) = open[0].copy()
+    return roots[0].copy()
+}
+
+/// Where each element of `view` stands in a window of 400 by 600, the root left out: its left, its
+/// top, its width and its height. Or what of it a window cannot show.
+fn places(css: String, view: String) -> String {
+    let mut page = Canvas.of()
+    let fonts = [Weighted { family: "", weight: 400, face: page.font(halfWide()) }]
+    let mut sheet = Sheet.read([
+        "* { line-height: 1; font-size: 20px } div, main, p { display: block } input { display: inline-block } \{css}",
+    ])
+    let mut all = PlacedView.of()
+    let at = Pointed { over: None, focus: None, pressed: false, keys: false }
+    let screen = Screen { wide: 400.0, high: 600.0, dark: false }
+    all.show(read("<main>\{view}</main>"), sheet, screen, at, fonts, page)
+    if sheet.refused.length > 0 {
+        return "refused: \{sheet.refused}"
+    }
+    let mut out: Array<String> = []
+    for b in all.boxes {
+        if b.tag != "" && b.path.length > 0 {
+            let a = b.area
+            out.push("\{short(a.x)} \{short(a.y)} \{short(a.wide)} \{short(a.high)}")
+        }
+    }
+    return String.join(out, ", ")
+}
+
+fn short(x: Float64) -> String {
+    let y = round(x * 10.0) / 10.0
+    return if y == round(y) { Int64(y).toString() } else { y.toString() }
+}
+
+/// A style sheet, a view and the places that Chrome gives its elements, a line for each. To add a
+/// case, leave its last line out and run `PLACES=write node --test web/test/desktop-places.test.mjs`.
+fn cases() -> String {
+    return """
+.r { display: flex; gap: 10px } .a { flex: 1 } .b { flex: 2 }
+<div class=r><div class=a>one</div><div class=b>two</div><div>x</div></div>
+0 0 400 20, 0 0 123.3 20, 133.3 0 246.7 20, 390 0 10 20
+
+.r { display: flex; flex-wrap: wrap; gap: 5px 7px; width: 150px } .a { width: 60px; height: 20px }
+<div class=r><div class=a></div><div class=a></div><div class=a></div></div>
+0 0 150 45, 0 0 60 20, 67 0 60 20, 0 25 60 20
+
+.c { display: flex; flex-direction: column; height: 200px } .a { flex: 1 } .i { height: 50% }
+<div class=c><div>head</div><div class=a><div class=i></div></div><div>foot</div></div>
+0 0 400 200, 0 0 400 20, 0 20 400 160, 0 20 400 80, 0 180 400 20
+
+.a { max-width: 200px; margin: 0 auto; padding: 10px }
+<div class=a>words that go on to the next line</div>
+90 0 220 60
+
+.o { position: relative; width: 200px; height: 100px } .a { position: absolute; right: 5px; bottom: 5px }
+<div class=o><div class=a>abc</div></div>
+0 0 200 100, 165 75 30 20
+
+.r { display: flex; width: 300px } .r > div { flex: 1 } .a { min-width: 200px }
+<div class=r><div class=a>a</div><div>b</div></div>
+0 0 300 20, 0 0 200 20, 200 0 100 20
+
+.r { display: flex; width: 300px } .a { flex: 1; min-width: 200px } .b { flex: 1 } .c { flex: 1; max-width: 20px }
+<div class=r><div class=a>a</div><div class=b>b</div><div class=c>c</div></div>
+0 0 300 20, 0 0 200 20, 200 0 80 20, 280 0 20 20
+
+.r { display: flex; width: 200px } .r > * { flex: 1 } .b { overflow: hidden }
+<div class=r><input><div>wordwordword</div><div class=b></div></div>
+0 0 200 20, 0 0 240 20, 240 0 120 20, 360 0 0 20
+
+.r { display: flex; width: 200px } .a { flex-grow: 0.5 }
+<div class=r><div class=a>a</div></div>
+0 0 200 20, 0 0 105 20
+
+.r { display: flex; width: 200px } .a { flex-shrink: 0.5; width: 300px; min-width: 0 }
+<div class=r><div class=a>a</div></div>
+0 0 200 20, 0 0 250 20
+
+.r { display: flex; width: 200px } .r > div { width: 150px }
+<div class=r><div>a</div><div>wordwordword</div></div>
+0 0 200 20, 0 0 80 20, 80 0 120 20
+
+.r { display: flex; width: 400px } .a { width: 240px } .b { width: 100% }
+<div class=r><div class=a>a</div><div class=b>b</div></div>
+0 0 400 20, 0 0 150 20, 150 0 250 20
+
+.c { display: flex; flex-direction: column; height: 60px } .a { height: 50px } .s { height: 50px; overflow: hidden }
+<div class=c><div class=a>a</div><div class=s>b</div></div>
+0 0 400 60, 0 0 400 30, 0 30 400 30
+
+.c { display: flex; flex-direction: column; max-height: 60px } .a { height: 50px } .s { overflow: auto }
+<div class=c><div class=a>a</div><div class=s>b<div class=a></div></div></div>
+0 0 400 60, 0 0 400 25, 0 25 400 35, 0 45 400 50
+
+.c { display: flex; flex-direction: column } .a { flex: 0 0 50px } .b { flex: 1 }
+<div class=c><div class=a>a</div><div class=b>b</div></div>
+0 0 400 70, 0 0 400 50, 0 50 400 20
+
+.c { display: flex; flex-direction: column } .b { display: flex; flex-direction: column; height: 10px }
+<div class=c>words <div class=b>more words that need two lines of it</div></div>
+0 0 400 30, 0 20 400 10
+
+.r { display: flex } .a { padding: 5%; min-width: 0 } .b { display: flex; flex-direction: column; align-items: flex-end; width: 30px }
+<div class=r><div class=a>two words</div><div class=b><div>words</div></div></div>
+0 0 400 60, 0 0 130 60, 130 0 30 60, 110 0 50 20
+
+.r { display: flex; flex-wrap: wrap; width: 150px; height: 200px } .r > div { width: 60px }
+<div class=r><div>a</div><div>b</div><div>c</div><div>d</div></div>
+0 0 150 200, 0 0 60 100, 60 0 60 100, 0 100 60 100, 60 100 60 100
+
+.r { display: flex; flex-wrap: wrap; width: 150px; height: 200px; gap: 10px; align-items: center } .r > div { width: 60px }
+<div class=r><div>a</div><div>b</div><div>c</div></div>
+0 0 150 200, 0 37.5 60 20, 70 37.5 60 20, 0 142.5 60 20
+
+.r { display: flex; width: 50px; justify-content: flex-end } .r > div { flex: none; width: 40px; height: 5px }
+<div class=r><div></div><div></div></div>
+0 0 50 5, -30 0 40 5, 10 0 40 5
+
+.c { display: flex; flex-direction: column; height: 50px; justify-content: center } .c > div { flex: none; width: 40px; height: 40px }
+<div class=c><div></div><div></div></div>
+0 0 400 50, 0 -15 40 40, 0 25 40 40
+
+.r { display: flex; width: 50px; justify-content: space-around } .r > div { flex: none; width: 40px; height: 5px }
+<div class=r><div></div><div></div></div>
+0 0 50 5, 0 0 40 5, 40 0 40 5
+
+.r { display: flex; height: 80px } .a { padding: 10px } .b { align-self: baseline } .c { align-self: center }
+<div class=r><div class=a>a</div><div class=b>b</div><div class=c>c</div></div>
+0 0 400 80, 0 0 30 80, 30 0 10 20, 40 30 10 20
+
+.c { display: flex; flex-direction: column } .a { flex: 1; height: 90px }
+<div class=c><div class=a>a</div></div>
+0 0 400 20, 0 0 400 20
+
+.c { display: flex; flex-direction: column; min-height: 100px } .a { height: 50% } .b { min-height: 50% }
+<div class=c><div class=a>a</div><div class=b>b</div></div>
+0 0 400 100, 0 0 400 20, 0 20 400 20
+
+.r { display: flex; min-height: 100px; align-items: center } .a { height: 50% }
+<div class=r><div class=a>a</div><div>b</div></div>
+0 0 400 100, 0 40 10 20, 10 40 10 20
+
+.m { margin: 20px 0 } .b { height: 10px }
+<div class=b></div><div><div class=m>a</div></div><div class=b></div>
+0 0 400 10, 0 30 400 20, 0 30 400 20, 0 70 400 10
+
+.m { margin: 15px 0 } .n { margin: 10px 0 } .p { padding: 5px 0 }
+<div class=n><div><div class=m>a</div></div></div><div class=p><div class=m>b</div></div><div class=m>c</div>
+0 15 400 20, 0 15 400 20, 0 15 400 20, 0 50 400 60, 0 70 400 20, 0 125 400 20
+
+.a { height: 20px; margin-bottom: 20px } .b { height: 20px; margin-top: -10px }
+<div class=a></div><div class=b></div><div class=b></div>
+0 0 400 20, 0 30 400 20, 0 40 400 20
+
+.e { margin: 10px 0 } .b { height: 10px }
+<div class=b></div><div class=e></div><div class=e></div><div class=b></div>
+0 0 400 10, 0 20 400 0, 0 20 400 0, 0 20 400 10
+
+.m { margin: 10px 0 } .h { height: 50px } .o { overflow: hidden } .r { display: flex }
+<div class=h><div class=m>a</div></div><div class=o><div class=m>b</div></div><div class=r><div class=m>c</div></div>
+0 10 400 50, 0 10 400 20, 0 60 400 40, 0 70 400 20, 0 100 400 40, 0 110 10 20
+
+.m { margin: 10px 0 } .l { min-height: 50px } .b { height: 10px }
+<div class=l><div class=m>a</div></div><div class=b></div><div class=l><div class=m></div></div><div class=b></div>
+0 10 400 50, 0 10 400 20, 0 60 400 10, 0 80 400 50, 0 80 400 0, 0 130 400 10
+
+.o { overflow: hidden; margin: 5px 0 } .m { margin: 10px 0 }
+<div><div class=o></div><div class=m>a</div></div><div>b</div>
+0 5 400 30, 0 5 400 0, 0 15 400 20, 0 45 400 20
+
+.c { display: flex; flex-direction: column } .r { display: flex; height: 100px } .a { margin: 5px auto } .b { margin: auto 0 }
+<div class=c><div class=a>a</div></div><div class=r><div class=b>b</div></div>
+0 0 400 30, 195 5 10 20, 0 30 400 100, 0 70 10 20
+
+.o { position: absolute; inset: 0; margin: auto; width: 200px; height: 100px }
+<div class=o>a</div>
+100 250 200 100
+
+.o { position: absolute; left: 10px; right: 10px; bottom: 10px; max-width: 200px; margin: 0 auto }
+<div class=o>a</div>
+100 570 200 20
+
+.o { position: absolute; inset: 10px; margin: auto; max-height: 100px; width: 50% }
+<div class=o>a</div>
+100 250 200 100
+
+.o { position: relative; width: 200px; height: 100px } .a { position: absolute; left: 150px }
+<div class=o><div class=a>some words here</div></div>
+0 0 200 100, 150 0 50 60
+
+.o { position: relative; padding: 10px } .a { position: absolute } .b { height: 20px; margin-bottom: 5px }
+<div class=o><div class=b></div><div class=a>abc</div><div class=b></div></div>
+0 0 400 70, 10 10 380 20, 10 35 30 20, 10 35 380 20
+
+.o { display: flex; width: 100px; height: 100px; justify-content: center; align-items: flex-end } .a { position: absolute }
+<div class=o><div class=a>abc</div><div>b</div></div>
+0 0 100 100, 35 80 30 20, 45 80 10 20
+
+.o { height: 100px; width: 100px } .p { width: 50px } .a { position: relative; left: 50%; top: 10%; height: 10px }
+<div class=o><div class=a></div></div><div class=p><div class=a></div></div>
+0 0 100 100, 50 10 100 10, 0 100 50 10, 25 100 50 10
+
+.o { position: relative } .a { position: absolute; left: 30px; top: 100% }
+<div class=o>one <div class=a>tip</div>line</div>
+0 0 400 20, 30 20 30 20
+
+b { font-size: 40px }
+<p class=p>abcdefghijklmnopqrstuvwxyz abcdefghi <b> jkl</b></p>
+0 0 400 60, 0 20 60 40
+
+.p { width: 200px } p { display: block }
+<p class=p>see the <a>page about all of the settings</a> for more</p>
+0 0 200 60, 0 0 190 40
+
+.p { width: 100px }
+<div class=p>ab cd<b>efg</b>hi <b>jk</b><i>lm</i>no pq</div>
+0 0 100 40, 50 0 30 20, 0 20 20 20, 20 20 20 20
+
+.p { width: 100px } .c { padding: 2px 5px; border: 1px solid red; margin: 0 3px } .d { font-size: 10px }
+<div class=p>run <span class=c>two words <span class=d>of it</span></span> now</div><div>next</div>
+0 0 100 60, 0 -3 91 46, 60 28 25 10, 0 60 400 20
+
+.p { width: 100px; text-align: center } .k { display: inline-block; width: 30px; height: 40px }
+<div class=p>a<div class=k></div>b cd <div class=k>x</div></div>
+0 0 100 84, 20 0 30 40, 35 44 30 40
+
+.r { display: flex }
+<div class=r><div> ab <b> cd </b> ef </div><div>x</div></div>
+0 0 400 20, 0 0 80 20, 30 0 30 20, 80 0 10 20
+
+.p { width: 90px }
+<div class=p>state-of-the-art <b>well-known</b> <span>ab</span></div><p><span></span></p><p>a<span></span>b</p>
+0 0 90 80, 0 40 50 40, 60 60 20 20, 0 80 400 0, 0 80 0 0, 0 80 400 20, 10 80 0 20
+"""
+}
+
+test "the elements of a view stand where Chrome puts them" {
+    for one in cases().trim().split("\n\n") {
+        let lines = one.split("\n")
+        assertEq("\{lines[0]}\n\{lines[1]}\n\{places(lines[0], lines[1])}", one)
+    }
+}
+
+test "a view of 30 flexboxes in one another is placed once" {
+    let mut view = "a"
+    let mut css = ".r { display: flex } "
+    for deep in 1..31 {
+        css += ".h\{deep} { height: \{deep * 30}px } "
+        view = "<div class=r><div>\{view}</div><div class=h\{deep}></div></div>"
+    }
+    assertEq(places(css, view).split(",")[0], "0 0 400 900")
+}
+
+test "a text is measured in its own font, and once" {
+    let mut page = Canvas.of()
+    let mut fonts: Array<Weighted> = []
+    for i in 0..11 {
+        fonts.push(Weighted { family: "f\{i}", weight: 400, face: page.font(halfWide()) })
+    }
+    let mut sheet = Sheet.read([
+        ".a { font-family: f1 } .b { font-family: f10 } p { display: block }",
+    ])
+    let screen = Screen { wide: 400.0, high: 600.0, dark: false }
+    let at = Pointed { over: None, focus: None, pressed: false, keys: false }
+    let mut placed = PlacedView.of()
+    let mut rows = [
+        el("div", [], [el("span", [attr("class", "a")], [text("000000")])]),
+        el("div", [], [el("span", [attr("class", "b")], [text("00000")])]),
+    ]
+    placed.show(el("main", [], rows), sheet, screen, at, fonts, page)
+    let mut wide: Array<Float64> = []
+    for b in placed.boxes {
+        if b.tag == "span" {
+            wide.push(b.area.wide)
+        }
+    }
+    assertEq("\{wide}", "[48.0, 40.0]")
+    // A view of more texts than are kept between two views still keeps its own.
+    rows = []
+    for i in 0..5000 {
+        rows.push(el("p", [], [text("row \{i}")]))
+    }
+    let many = el("main", [], rows)
+    placed.show(many, sheet, screen, at, fonts, page)
+    placed.show(many, sheet, screen, at, fonts, page)
+    placed.paragraphs.push(page.measured(fonts[0].face, "a mark"))
+    placed.show(many, sheet, screen, at, fonts, page)
+    assertEq(placed.paragraphs.length, 5001)
+}
+
+test "letters of no size and elements without any stand in a line" {
+    assertEq(
+        places(
+            "p { font-size: 0 } b { font-size: 0; padding: 0 5px }",
+            "<p>a b<b>c d</b></p><p>x</p>",
+        ),
+        "0 0 400 0, 0 0 10 0, 0 0 400 0",
+    )
+    let mut page = Canvas.of()
+    let fonts = [Weighted { family: "", weight: 400, face: page.font(halfWide()) }]
+    let mut sheet = Sheet.read(["main { display: block } s { margin: -50px }"])
+    let mut all = PlacedView.of()
+    let at = Pointed { over: None, focus: None, pressed: false, keys: false }
+    let screen = Screen { wide: 400.0, high: 600.0, dark: false }
+    let view = el("main", [], [text("a"), el("b", [], [text("")]), el("u", [], [el("s", [], [])])])
+    all.show(view, sheet, screen, at, fonts, page)
+    for b in all.boxes {
+        assertEq(b.area.wide >= 0.0, true)
+    }
+}
+
+test "a number that HTML does not take is as if it were not there" {
+    let mut placed = PlacedView.of()
+    placed.pictures["a.png"] = (30, 20)
+    let size = (wide: String, high: String) -> placed.pictureOf([
+        ("src", "a.png"), ("width", wide.copy()), ("height", high.copy()),
+    ])
+    assertEq(size("-5", ""), Some((30.0, 20.0)))
+    assertEq(size("nan", "10"), Some((15.0, 10.0)))
+    assertEq(size("1e300", "4"), Some((33554428.0, 4.0)))
+    assertEq(size("0", "4"), Some((0.0, 4.0)))
+    for cols in ["-1", "0", "x", "inf", "nan"] {
+        let wide = fieldWidth("textarea", [("cols", cols.copy())], 10.0)
+        assertEq("\{cols} \{wide == 120.0 || cols == "inf"}", "\{cols} true")
+    }
+}
+
+test "what a page hides or wraps is named" {
+    let css = ".c { display: flex; flex-direction: column; flex-wrap: wrap } .h { height: 50px }"
+    assertEq(
+        places(css, "<div class=c popover=auto>a</div>"),
+        "refused: [the attribute `popover`]",
+    )
+    assertEq(places(css, "<div style=height:50px>a</div>"), "refused: [the attribute `style`]")
+    assertEq(places(css, "<div class=c>a</div>"), "0 0 400 20")
+    assertEq(
+        places("\{css} .c { height: 50px }", "<div class=c>a</div>"),
+        "refused: [`flex-wrap: wrap` in a column of a given height]",
+    )
 }

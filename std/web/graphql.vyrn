@@ -15,10 +15,16 @@
 ///     `String` => `String`, `Bool` => `Boolean`.
 ///   - a scalar refinement type (`BookId = Int64 where value >= 0`) becomes a
 ///     named `scalar` whose description carries its base and constraint.
+///   - a literal type is the scalar of its literals: `"S" | "M"` => `String`.
+///   - a type that the document cannot name, such as `Box<Int64>`, `Pick<Card, "id">` or a
+///     union written at its field, becomes `scalar JSON`.
 ///   - `Map<String, V>` becomes `scalar JSON`; a named map alias its own `scalar`.
 ///   - a union of records (`Result<A, B>` too) becomes an object with one
 ///     nullable field per record, its type, or `Boolean` for a record with no
-///     field; a union of records with no fields is a GraphQL `enum`.
+///     field; a union of records with no fields is a GraphQL `enum`. In a parameter
+///     it is an `input` of the same fields, of which a client gives exactly one.
+///   - a union in a parameter that JSON writes in another way, because a field tells
+///     its records apart or one has no field, is `JSON` there, in the form of `toJson`.
 ///   - a `mut fn` is a `Mutation` field, any other procedure a `Query` field
 ///     (`FnInfo.mutates`). A procedure with a parameter takes
 ///     `(input: <Req>Input)`. An empty `Mutation` is omitted.
@@ -36,6 +42,7 @@
 /// construction. The graph keeps each field's `!` markers, which decide how far
 /// a `null` propagates.
 
+import { issue } from "std/validation"
 import { importBlock, procImports } from "std/generator/imports"
 import { isFloatKind, isIntegerKind } from "std/generator/code"
 import { Json, JsonField, emit, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
@@ -82,14 +89,69 @@ fn gqlDeclaresRecord(t: TypeInfo) -> Bool {
     return t.shape[0].kind == "record"
 }
 
-/// Whether the named type is a record.
-fn gqlIsRecord(name: String, iface: ModuleInterface) -> Bool {
+/// Whether `t` is a `Result` alias or a union of which one record or more has a field.
+fn gqlDeclaresChoice(t: TypeInfo) -> Bool {
+    let root = t.shape[0]
+    return root.kind == "result" || root.kind == "union" && root.members.any(m -> m.args.length > 0)
+}
+
+/// Whether `t` has an `input` twin. A record has one always, a union or a `Result` that
+/// stands in a type or a parameter and that `fromJson` reads as the document writes it, each
+/// member under its name.
+fn gqlHasTwin(t: TypeInfo, iface: ModuleInterface) -> Bool {
+    let root = t.shape[0]
+    return gqlDeclaresRecord(t)
+        || gqlDeclaresChoice(t)
+            && root.name == ""
+            && root.members.all(m -> m.args.length > 0)
+            && gqlStandsIn(t.name, iface)
+}
+
+/// Whether a declared type or a parameter has a part of the type `name`.
+fn gqlStandsIn(name: String, iface: ModuleInterface) -> Bool {
     for t in iface.types {
-        if t.name == name {
-            return gqlDeclaresRecord(t)
+        if t.shape.any(n -> n.kind == "named" && n.name == name) {
+            return true
+        }
+    }
+    for f in iface.functions {
+        if f.params.any(p -> p.spelling.contains(name)) {
+            return true
         }
     }
     return false
+}
+
+/// Whether `t` takes type arguments, so that no reference to it has its name alone.
+fn gqlIsGeneric(t: TypeInfo) -> Bool {
+    return t.shape.any(n -> n.kind == "param")
+}
+
+/// The name that a reference to the type of spelling `s` has in the document.
+fn gqlDeclaredRef(s: String, inputCtx: Bool, iface: ModuleInterface) -> String {
+    for t in iface.types {
+        if t.name == s && !gqlIsGeneric(t) {
+            return if !inputCtx {
+                s.copy()
+            } else if gqlHasTwin(t, iface) {
+                s + "Input"
+            } else if gqlDeclaresChoice(t) {
+                "JSON"
+            } else {
+                s.copy()
+            }
+        }
+    }
+    return gqlLiteral(s)
+}
+
+/// The scalar of a literal type of spelling `s`, or `JSON` for any other type.
+fn gqlLiteral(s: String) -> String {
+    return match if s == "" { ' ' } else { s[0] } {
+        '"' => "String",
+        '-' | '0'..='9' => "Int",
+        _ => "JSON",
+    }
 }
 
 /// The GraphQL scalar for a Vyrn primitive, or "".
@@ -113,7 +175,7 @@ fn gqlPrim(spelling: String) -> String {
 gen fn gqlRef(spelling: String, inputCtx: Bool, iface: ModuleInterface) -> String {
     let nodes = vyrnType(spelling)
     if nodes.length == 0 {
-        return spelling + "!"
+        return "JSON!"
     }
     return gqlNodeRef(spelling, nodes, nodes.length - 1, inputCtx, iface)
 }
@@ -142,10 +204,7 @@ gen fn gqlNodeRef(
     if p != "" {
         return p + "!"
     }
-    if inputCtx && gqlIsRecord(s, iface) {
-        return s + "Input!"
-    }
-    return s + "!"
+    return gqlDeclaredRef(s, inputCtx, iface) + "!"
 }
 
 /// A type's `///` doc with whitespace folded, or "".
@@ -286,8 +345,8 @@ fn gqlObjectSdl(name: String, doc: String, ms: Array<GqlMember>) -> String {
     return doc + "type " + name + " " + gqlBlock(fields)
 }
 
-/// A record's `type Name` and `input NameInput`, from one member list.
-fn gqlRecord(name: String, doc: String, ms: Array<GqlMember>) -> String {
+/// The `type Name` and `input NameInput` of a type with a twin, from one member list.
+fn gqlTwins(name: String, doc: String, ms: Array<GqlMember>) -> String {
     let mut fields = ""
     for m in ms {
         fields = fields + "  " + m.name + ": " + m.inputRef + "\n"
@@ -319,8 +378,8 @@ fn gqlScalar(t: TypeInfo, iface: ModuleInterface) -> String {
 gen fn gqlTypeSdl(t: TypeInfo, iface: ModuleInterface) -> String {
     let doc = gqlDocOf(t.name, iface)
     let ms = gqlMembers(t, iface)
-    if gqlDeclaresRecord(t) {
-        return gqlRecord(t.name, doc, ms)
+    if gqlHasTwin(t, iface) {
+        return gqlTwins(t.name, doc, ms)
     }
     if ms.length > 0 {
         return gqlObjectSdl(t.name, doc, ms)
@@ -334,10 +393,10 @@ gen fn gqlTypeSdl(t: TypeInfo, iface: ModuleInterface) -> String {
 /// One name the document defines, and the route that defined it, for a collision message.
 type GqlDef = { name: String, from: String }
 
-/// The names a declaration defines: its own, and a record's `Input` twin, by the
+/// The names a declaration defines: its own, and its `Input` twin's, by the
 /// same test `gqlTypeSdl` uses.
-fn gqlDeclNames(t: TypeInfo) -> Array<String> {
-    if gqlDeclaresRecord(t) {
+fn gqlDeclNames(t: TypeInfo, iface: ModuleInterface) -> Array<String> {
+    if gqlHasTwin(t, iface) {
         return [t.name.copy(), t.name + "Input"]
     }
     return [t.name.copy()]
@@ -369,12 +428,13 @@ gen fn gqlDefine(defs: modify Array<GqlDef>, name: String, from: String) -> Code
 }
 
 /// Reports a name starting with `__`, reserved for introspection. Checked once
-/// per declaration, so a record and its `Input` twin get one diagnostic.
+/// per declaration, field and procedure, so a record and its `Input` twin get one
+/// diagnostic.
 gen fn gqlReservedName(name: String) -> Code {
     if name.startsWith("__") {
         return reportHere(
             Error,
-            "the GraphQL document would define `\{name}` \u{2014} a name beginning with `__` is reserved for introspection, so rename the contract's type",
+            "the GraphQL document would define `\{name}` \u{2014} a name beginning with `__` is reserved for introspection, so rename it in the contract",
         )
     }
     return vyrn""
@@ -454,15 +514,18 @@ export gen fn sdl(contract: String) -> Code {
     let mut defs: Array<GqlDef> = []
     let mut diags = gqlDefine(defs, "JSON", "the built-in JSON scalar")
 
-    for t in iface.types {
+    for t in iface.types.filter(t -> !gqlIsGeneric(t)) {
         doc = doc + gqlTypeSdl(t, iface)
         let dname = t.name
         diags = diags + gqlReservedName(dname)
-        for n in gqlDeclNames(t) {
+        for m in gqlMembers(t, iface) {
+            diags = diags + gqlReservedName(m.name)
+        }
+        for n in gqlDeclNames(t, iface) {
             let from = if n == dname {
                 "the contract's type `\{dname}`"
             } else {
-                "the input twin of the contract's record `\{dname}`"
+                "the input twin of the contract's type `\{dname}`"
             }
             diags = diags + gqlDefine(defs, n, from)
         }
@@ -471,6 +534,7 @@ export gen fn sdl(contract: String) -> Code {
     let mut queries = ""
     let mut mutations = ""
     for f in iface.functions {
+        diags = diags + gqlReservedName(f.name)
         if gqlRootOf(f) == "mutation" {
             mutations = mutations + gqlRootField(f, iface)
         } else {
@@ -517,6 +581,7 @@ fn gqlSay(row: gq.Row) -> String {
         gq.ArgumentColon(name) => say.tArgumentColon__En(name),
         gq.ArgumentName => say.tArgumentName__En(),
         gq.ArgumentsUnclosed => say.tArgumentsUnclosed__En(),
+        gq.BlockString => say.tBlockString__En(),
         gq.DuplicateArgument(name) => say.tDuplicateArgument__En(name),
         gq.DuplicateKey(key) => say.tDuplicateKey__En(key),
         gq.GqlExpected(token) => say.tGqlExpected__En(token),
@@ -839,13 +904,19 @@ fn gqlProjectCore(
         JArr(items) => gqlProjectEach(items, sels, gqlElemRef(core), path, schema),
         JObj(fields) => gqlPickNamed(fields, sels, core, path, schema),
         // `null` under a selection is an absent nullable object and stays `null`.
-        // `gqlCheckSel` refused a selection on the other three; they answer
-        // themselves to keep the match total. A string payload is copied: `s`
-        // borrows the caller's `v`, which is released before the answer.
+        // `gqlCheckSel` refused a selection on the next two; they answer
+        // themselves to keep the match total.
         JNull => gqlOk(JNull),
         JBool(b) => gqlOk(JBool(b)),
         JNum(n) => gqlOk(JNum(n.copy())),
-        JStr(s) => gqlOk(JStr(s.copy())),
+        // A member of a union that has no field is its name in JSON.
+        JStr(s) => gqlPickNamed(
+            [JsonField { key: s.copy(), value: JBool(true) }],
+            sels,
+            core,
+            path,
+            schema,
+        ),
     }
 }
 
@@ -1051,17 +1122,32 @@ export to "./graphql" fn gqlNoArgs(field: String, args: Array<JsonField>) -> Str
     return ""
 }
 
-/// The error for an argument the input record refuses: `fromJson`'s issues, as a 422 carries.
+/// The issues that one message names. A query may name a field many times, and each of them
+/// answers with a message of its own.
+fn gqlIssuesNamed() -> Int64 {
+    return 10
+}
+
+/// The error for an argument the input record refuses: `fromJson`'s issues, as a 422 carries,
+/// the first `gqlIssuesNamed` of them.
 export to "./graphql" fn gqlArgError(field: String, issues: Array<Issue>) -> String {
     let mut out = "Field `" + field + "` got an invalid argument"
     // Appends, not an `if` expression whose arms borrow and allocate, so every
     // temporary has one owner.
+    let mut named = 0
     for i in issues {
+        if named == gqlIssuesNamed() {
+            break
+        }
+        named += 1
         out = out + "; "
         if i.path != "" {
             out = out + i.path + ": "
         }
         out = out + i.message()
+    }
+    if issues.length > named {
+        out = out + "; and \{issues.length - named} more"
     }
     return out + "."
 }
@@ -1110,20 +1196,37 @@ fn gqlValidate(
     return ""
 }
 
+/// How many fields `sels` selects, those of each subselection included.
+fn gqlSelected(sels: Array<GqlSel>) -> Int64 {
+    let mut n = sels.length
+    for s in sels {
+        n = n + gqlSelected(s.subs)
+    }
+    return n
+}
+
 /// Answers one GraphQL request body with the two baked tables: `resolve`
 /// (root, field, args -> the encoded value or why not) and `schema`, the type
 /// graph. The whole tree is validated before any procedure runs, so a typo'd
 /// subfield of a `mut fn` never performs the mutation. Each root field then
 /// completes on its own: a fault puts its message in `errors` at its path and
-/// leaves the siblings in `data`. Argument decode faults surface per field.
+/// leaves the siblings in `data`. Argument decode faults surface per field. An operation
+/// that selects more than `most` fields is refused whole.
 export fn gqlAnswer(
     body: String,
     resolve: fn(String, String, Array<JsonField>) -> Result<Json, String>,
     schema: fn(String, String) -> String,
+    most: Int64 = 1000,
 ) -> Response {
     let q = gqlParseQuery(gqlQueryText(body))
     if q.err != "" {
         return gqlReply(gqlErrorBody(q.err))
+    }
+    let selected = gqlSelected(q.sels)
+    if selected > most {
+        return gqlReply(gqlErrorBody(
+            "The operation selects \{selected} fields, and this server answers at most \{most}.",
+        ))
     }
     let rootType = gqlRootType(q.root)
     let bad = gqlValidate(rootType, q.sels, schema)
@@ -1389,38 +1492,40 @@ gen fn gqlSchemaArm(typeName: String, ms: Array<GqlMember>) -> Code {
 }
 
 /// Emits a module exposing `graphqlHandle(req: Request) -> Option<Response>`,
-/// answering `POST /graphql` for the contract `sdl(contract)` documents. It mounts
+/// answering `POST /graphql` for the contract `sdl(contract)` documents. It refuses an
+/// operation that selects more than `most` fields at all depths together, because an alias
+/// makes a small query ask for one field many times. It mounts
 /// beside `rpcHandle` and `connectHandle`. The generator and its module link into
 /// one flat namespace, so the generator is not named `graphqlHandle`.
-export gen fn graphqlServer(contract: String) -> Code {
+export gen fn graphqlServer(contract: String, most: Int64 = 1000) -> Code {
     let m = moduleCode(contract)
     // The executor emits `toJson` per procedure, so it applies the rule the RPC
     // and REST surfaces do; `sdl` reads spellings only and needs no check.
     return match validateContract(m.iface) {
         Some(err) => err,
-        None => gqlServerModule(m, contract),
+        None => gqlServerModule(m, contract, most),
     }
 }
 
-gen fn gqlServerModule(m: ModuleCode, contract: String) -> Code {
+gen fn gqlServerModule(m: ModuleCode, contract: String, most: Int64) -> Code {
     return importBlock(m.iface, contract, procImports(m.iface, false)) + vyrn"""
 
         import { Json, JsonField, JNull, JBool } from "std/json"
         import { parseJson } from "std/json/reader"
-        import { Request, Response } from "std/http"
+        import { Request as GqlHttpRequest, Response as GqlHttpResponse } from "std/http"
         import { gqlAnswer, gqlRootType, gqlArgOf, gqlNoArgs, gqlArgError } from "std/web/graphql"
 
         """ + gqlResolverTable(m) + gqlSchemaTable(m.iface) + vyrn"""
         /// `POST /graphql`. `None` (not our path) for everything else, so this mounts
         /// beside the other projections of the same procedures.
-        export fn graphqlHandle(req: Request) -> Option<Response> {
+        export fn graphqlHandle(req: GqlHttpRequest) -> Option<GqlHttpResponse> {
             if req.path != "/graphql" {
                 return None
             }
             if req.method != "POST" {
-                return Some(Response.text(405, "text/plain", "method not allowed"))
+                return Some(GqlHttpResponse.text(405, "text/plain", "method not allowed").with("Allow", "POST"))
             }
-            return Some(gqlAnswer(req.bodyText() ?? "", gqlResolve, gqlSchema))
+            return Some(gqlAnswer(req.bodyText() ?? "", gqlResolve, gqlSchema, \{most}))
         }
 
         """
@@ -1526,6 +1631,13 @@ test "gqlParseQuery reads an alias as the response key, not as the field" {
     assertEq(q.sels[0].key, "recent")
     assertEq(q.sels[0].name, "browse")
     assertEq(q.sels[0].subs[0].key, "books")
+}
+
+test "gqlParseQuery refuses a block string and reads an empty one" {
+    assertEq(gqlParseQuery("{ a(b: [\"\", \"\"]) }").err, "")
+    for text in ["\"\"\"x\"\"\"", "\"\"\"\"\"\""] {
+        assertEq(gqlParseQuery("{ a(b: [\{text}]) }").err, gqlSay(gq.BlockString))
+    }
 }
 
 test "gqlParseQuery reads arguments as the JSON tree fromJson decodes" {
@@ -1735,6 +1847,15 @@ test "validation descends: a typo two levels down refuses before any resolver ru
     assert((deep.bodyText() ?? "").contains("RAN") == false)
 }
 
+test "an operation of more fields than the limit is refused before any resolver runs" {
+    let asked = "{ browse { books { a: title b: title } } }"
+    let over = gqlAnswer(asked, gqlSpyResolve, gqlExecTestSchema, 3).bodyText() ?? ""
+    assert(over.contains("selects 4 fields, and this server answers at most 3."))
+    assert(!over.contains("RAN"))
+    let at = gqlAnswer(asked, gqlSpyResolve, gqlExecTestSchema, 4).bodyText() ?? ""
+    assert(at.contains("RAN"))
+}
+
 test "a valid operation still reaches its resolvers" {
     // The fault is the spy's, at the field's own path: execution still runs.
     let r = gqlAnswer("mutation { dropAll }", gqlSpyResolve, gqlExecTestSchema)
@@ -1745,6 +1866,16 @@ test "a response key may be selected once" {
     assert(gqlParseQuery("{ a a }").err.contains("duplicate response key `a`"))
     assert(gqlParseQuery("{ x: a x: b }").err.contains("duplicate response key `x`"))
     assertEq(gqlParseQuery("{ a b: a }").err, "")
+}
+
+test "a message names the first ten issues of an argument" {
+    let mut issues: Array<Issue> = []
+    for i in 0..1000 {
+        issues.push(issue("list[\{i}]", "json.type", "expected integer"))
+    }
+    let said = gqlArgError("shelf", issues)
+    assert(said.endsWith("list[9]: expected integer; and 990 more."))
+    assert(said.byteLength < 400)
 }
 
 test "an argument may be written once" {

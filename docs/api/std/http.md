@@ -55,12 +55,21 @@ text read off the wire.
 ## Request
 
 ```vyrn
-type Request = { method: String, path: String, headers: Map<String, String>, body: Array<UInt8> }
+type Request = { method: String, path: String, query: String, headers: Map<String, String>, body: Array<UInt8> }
 ```
 
-A request. The host writes header names lower-case, one entry per name, and
-joins the values of a repeated name with `, ` (RFC 9110, section 5.3). A
-`Request` a program builds writes them lower-case too.
+A request. For `/search?q=tea`, `path` is `/search` and `query` is `q=tea`, or
+`""` if there is none. A `path` starts with `/`, but for the `*` of `OPTIONS *`.
+
+The host gives one path one spelling, so a program compares `path` as text: an
+escape of a letter, a digit or `-._~` is that character, and any other escape
+has upper-case digits. `/%61dmin` is `/admin`, and `/caf%c3%a9` is
+`/caf%C3%A9`. Slashes stay: `/admin/` and `//admin` are other paths than
+`/admin`. ASCII punctuation stays as the client wrote it, as `+` or as `%2B`.
+
+The host writes header names lower-case, one entry per name, and joins the
+values of a repeated name with `, `, and those of `Cookie` with `; ` (RFC 9110,
+section 5.3). A `Request` that a program builds follows the same rules.
 
 ## Response
 
@@ -73,7 +82,8 @@ order the host writes them; a name may repeat, as `Set-Cookie` does. An
 empty `contentType` writes no line. A server writes `Content-Length`,
 `Transfer-Encoding` and, outside an upgrade, `Connection` from the body it
 sends: it leaves a line of these names, or a second `Content-Type`, out.
-So a handler may answer with what `fetch` gave it.
+So a handler may answer with what `fetch` gave it. A `status` below 200 or above 999
+ends no request, so the server answers 500 for it, but for the 101 of a socket.
 
 ## Request.header
 
@@ -97,7 +107,9 @@ The body as text, or why it is not UTF-8.
 fn Response.text(code: Int64, contentType: HeaderValue, body: String) -> Response
 ```
 
-A response whose body is the UTF-8 bytes of `body`.
+A response whose body is the UTF-8 bytes of `body`. `text/plain` is written as
+`text/plain; charset=utf-8`, because plain text cannot name its encoding itself,
+and a browser then guesses another one.
 
 ## Response.bytes
 

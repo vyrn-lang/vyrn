@@ -550,10 +550,12 @@ missing; a client that sends neither header is no browser and passes. A program
 that other sites may call starts its server in a `main` and names them:
 `serveArgs(handle, (req, origin) -> origin == "https://shop.example")`.
 
-On a loopback address the server also refuses a request whose `Host` is another
-name, and a `GET` whose `Origin` is another site's. So no page elsewhere changes
-or reads anything on a server of this machine, though a link may still run its
-handler. On any other address the server answers every `Host`.
+On a loopback address, which is `localhost`, 127.x.x.x or `::1`, the server also
+refuses a request whose `Host` is another name, and a `GET` whose `Origin` is
+another site's. So no page elsewhere changes or reads anything on a server of
+this machine, though a link may still run its handler. A name such as
+`app.localhost` is this machine too. On any other address the server answers
+every `Host`.
 
 Without `--workers`, one instance answers every request, so module state
 needs no locking. A `handle` that does not wait runs each request to its end
@@ -577,6 +579,8 @@ takes the next connection. Startup refuses it, naming the call path, if `handle`
 state, through a call or a function value too. `main` runs once, and each instance
 starts from a copy of the memory it leaves, so state that `handle` only reads is the same in all of them.
 So the server needs about that much memory for each worker.
+The server's own numbers are the exception to this: each worker counts its own requests,
+and `metricsPage()` and `serverStats()` show one worker.
 Startup also refuses a program that, before it serves, leaves a file or a connection open or calls a C library, as `std/gpu` does, because a copy of the memory does not hold those. The run queue and the connections `fetch` keeps are each instance's own and do not count. Printing and file I/O do not block workers; each output
 line stays atomic.
 

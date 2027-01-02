@@ -19,7 +19,7 @@
 ///   "code": "invalid_argument",
 ///   "message": "request validation failed",
 ///   "details": [
-///     { "key": "json.type", "path": "book", "message": "expected integer, found string" }
+///     { "rule": "json.type", "path": "book", "message": "expected integer, found string" }
 ///   ]
 /// }
 /// ```
@@ -78,8 +78,9 @@ fn connectServiceName(contract: String) -> String {
     return name
 }
 
-/// Reports, through `std/generator/diagnostics`, a procedure with more than one parameter or with
-/// one that is not an exported named type; `None` for a clean contract.
+/// Reports, through `std/generator/diagnostics`, a procedure with more than one parameter, with
+/// one that is not an exported named type, or with a result that has no JSON form; `None`
+/// for a clean contract.
 /// `reportHere` anchors it, since reflection gives no declaration line.
 gen fn connectValidateContract(iface: ModuleInterface) -> Option<Code> {
     for f in iface.functions {
@@ -97,6 +98,12 @@ gen fn connectValidateContract(iface: ModuleInterface) -> Option<Code> {
                 ))
             }
         }
+        if f.ret != "" && f.retUncodable != "" {
+            return Some(reportHere(
+                Error,
+                "procedure `\{f.name}` returns `\{f.ret}`, which cannot cross the wire: `\{f.retUncodable}` has no JSON form",
+            ))
+        }
     }
     return None
 }
@@ -112,24 +119,24 @@ gen fn connectDispatchFn(f: FnCode) -> Code {
         let req = f.params[0].ty
         return match f.ret {
             Some(_) => vyrn"""
-                fn \{handler}(body: String) -> Response {
+                fn \{handler}(body: String) -> ConnectHttpResponse {
                     return match fromJson<\{req}>(body) {
-                        Valid(input) => Response.text(200, "application/json", toJson(\{call}(input))),
+                        Valid(input) => ConnectHttpResponse.text(200, "application/json", toJson(\{call}(input))),
                         Invalid(issues) => connectFail400(issues),
                     }
                 }
 
                 """,
             None => vyrn"""
-                fn \{handler}(body: String) -> Response {
+                fn \{handler}(body: String) -> ConnectHttpResponse {
                     return match fromJson<\{req}>(body) {
                         Valid(input) => \{run}(input),
                         Invalid(issues) => connectFail400(issues),
                     }
                 }
-                fn \{run}(input: \{req}) -> Response {
+                fn \{run}(input: \{req}) -> ConnectHttpResponse {
                     \{call}(input)
-                    return Response.text(200, "application/json", "{}")
+                    return ConnectHttpResponse.text(200, "application/json", "{}")
                 }
 
                 """,
@@ -137,15 +144,15 @@ gen fn connectDispatchFn(f: FnCode) -> Code {
     }
     return match f.ret {
         Some(_) => vyrn"""
-            fn \{handler}(body: String) -> Response {
-                return Response.text(200, "application/json", toJson(\{call}()))
+            fn \{handler}(body: String) -> ConnectHttpResponse {
+                return ConnectHttpResponse.text(200, "application/json", toJson(\{call}()))
             }
 
             """,
         None => vyrn"""
-            fn \{handler}(body: String) -> Response {
+            fn \{handler}(body: String) -> ConnectHttpResponse {
                 \{call}()
-                return Response.text(200, "application/json", "{}")
+                return ConnectHttpResponse.text(200, "application/json", "{}")
             }
 
             """,
@@ -162,7 +169,7 @@ gen fn connectRouterFn(m: ModuleCode, service: String) -> Code {
         body = body + vyrn"""
             if req.path == \{prefix + f.info.name} {
                 if req.method != "POST" {
-                    return Some(Response.text(405, "text/plain", "method not allowed"))
+                    return Some(ConnectHttpResponse.text(405, "text/plain", "method not allowed").with("Allow", "POST"))
                 }
                 return Some(\{dispatch}(req.bodyText() ?? ""))
             }
@@ -176,7 +183,7 @@ gen fn connectRouterFn(m: ModuleCode, service: String) -> Code {
         return None
         """
     return vyrn"""
-        export fn connectHandle(req: Request) -> Option<Response> {
+        export fn connectHandle(req: ConnectHttpRequest) -> Option<ConnectHttpResponse> {
             \{body}
         }
 
@@ -200,13 +207,13 @@ gen fn connectServerModule(m: ModuleCode, contract: String) -> Code {
         """
     out = out + importBlock(m.iface, contract, procImports(m.iface, false)) + vyrn"""
 
-        import { Request, Response } from "std/http"
+        import { Request as ConnectHttpRequest, Response as ConnectHttpResponse } from "std/http"
         type ConnectError = { code: String, message: String, details: Array<Issue> }
-        fn connectFail400(issues: Array<Issue>) -> Response {
-            return Response.text(400, "application/json", toJson(ConnectError { code: "invalid_argument", message: "request validation failed", details: issues.copy() }))
+        fn connectFail400(issues: Array<Issue>) -> ConnectHttpResponse {
+            return ConnectHttpResponse.text(400, "application/json", toJson(ConnectError { code: "invalid_argument", message: "request validation failed", details: issues.copy() }))
         }
-        fn connectCodeErr(status: Int64, code: String) -> Response {
-            return Response.text(status, "application/json", "{\\\"code\\\":\\\"" + code + "\\\"}")
+        fn connectCodeErr(status: Int64, code: String) -> ConnectHttpResponse {
+            return ConnectHttpResponse.text(status, "application/json", "{\\\"code\\\":\\\"" + code + "\\\"}")
         }
 
         """
@@ -232,7 +239,7 @@ gen fn connectUnifyFn(f: FnCode) -> Code {
             if status == 200 { \{ok} }
             if status == 400 {
                 return match fromJson<ConnectError>(body) {
-                    Valid(err) => Invalid(err.details),
+                    Valid(err) => Invalid(consume err.details),
                     Invalid(issues) => Invalid(issues),
                 }
             }

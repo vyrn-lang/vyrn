@@ -12,6 +12,8 @@ import { Request, Response, isHeader } from "std/http"
 import { stringFromBytes } from "std/text"
 import { isNone } from "std/option"
 import { urlPath } from "std/encoding"
+import { monotonic } from "std/time"
+import { Duration } from "std/time/duration"
 import { assert, assertEq } from "std/assert"
 
 /// Why a request has no response, for `std/fetch` to say: its URL is none,
@@ -25,9 +27,20 @@ export fn headLimit() -> Int64 {
     return 65536
 }
 
+/// Where the first request in `b` from byte `from` on starts: after the empty lines that an
+/// old client sends behind a body (RFC 9112, section 2.2).
+export fn pastLines(b: Array<UInt8>, from: Int64) -> Int64 {
+    let mut i = from
+    while i + 1 < b.length && b[i] == '\r' && b[i + 1] == '\n' {
+        i = i + 2
+    }
+    return i
+}
+
 /// The line and the headers of a request, how many bytes of body follow, and
 /// whether its connection stays open for the next one. `target` is the path and the
-/// query as the client wrote them, and `path` and `query` are those of `Request`.
+/// query as the client wrote them, with a byte above ASCII as its escape,
+/// and `path` and `query` are those of `Request`.
 export type RequestHead = {
     export method: String,
     export target: String,
@@ -83,7 +96,7 @@ export fn headTooLarge() -> Refused {
 
 /// The request line and headers in the bytes of `b` from `from` to the one before
 /// `end`, where the blank line starts. Names are lower-cased, and the values of a
-/// repeated name joined with `, ` (RFC 9110, section 5.3).
+/// repeated name joined as `addHeader` does.
 export fn parseHead(b: Array<UInt8>, from: Int64, end: Int64) -> Result<RequestHead, Refused> {
     // A request without a body is its head and the blank line.
     let whole = if from == 0 && b.length == end + 4 {
@@ -93,8 +106,47 @@ export fn parseHead(b: Array<UInt8>, from: Int64, end: Int64) -> Result<RequestH
     }
     return match whole {
         Ok(text) => headOf(text, end - from),
-        Err(_) => Err(malformed()),
+        Err(_) => latinHead(part(b, from, end)),
     }
+}
+
+/// The head `b`, which is no UTF-8. A request line has to be text, or one path would have
+/// two spellings; a header line may hold any byte (RFC 9110, section 5.5).
+fn latinHead(b: Array<UInt8>) -> Result<RequestHead, Refused> {
+    let mut text = ""
+    let mut at = 0
+    while at < b.length {
+        let mut end = at
+        while end < b.length && b[end] != '\n' {
+            end = end + 1
+        }
+        end = if end < b.length { end + 1 } else { end }
+        let line = part(b, at, end)
+        if at == 0 && line.any(c -> c >= 128) {
+            return Err(malformed())
+        }
+        text = text + lineText(line)
+        at = end
+    }
+    return headOf(text, text.byteLength)
+}
+
+/// The bytes of a header line as text. A line that is no UTF-8 is Latin-1, where each
+/// byte is the character of its number, as HTTP once read all of them.
+export fn lineText(b: Array<UInt8>) -> String {
+    if let Ok(text) = stringFromBytes(b) {
+        return text
+    }
+    let mut out: Array<UInt8> = []
+    for c in b {
+        if c < 128 {
+            out.push(c)
+        } else {
+            out.push(0xC0 | c >> 6)
+            out.push(0x80 | c & 63)
+        }
+    }
+    return String.fromBytesOr(out, "")
 }
 
 /// Where the first byte `c` of `text` from `from` up to `end` is, or `end`.
@@ -128,6 +180,28 @@ fn saysAt(text: String, from: Int64, word: String) -> Bool {
     return true
 }
 
+/// `target` with each byte above ASCII as its escape, which a URL has there (RFC 3986,
+/// section 2.1). The access line shows it in a terminal: U+009B starts a command as
+/// ESC [ does, and U+202E turns the direction of the text after it.
+fn ascii(target: consume String) -> String {
+    let b = bytes(target)
+    if b.all(c -> c < 128) {
+        return target
+    }
+    let digits = "0123456789ABCDEF"
+    let mut out: Array<UInt8> = []
+    for c in b {
+        if c < 128 {
+            out.push(c)
+        } else {
+            out.push('%')
+            out.push(digits[Int64(c >> 4)])
+            out.push(digits[Int64(c & 15)])
+        }
+    }
+    return String.fromBytesOr(out, "")
+}
+
 /// The head in the first `end` bytes of `text`.
 fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
     let mut top = placeIn(text, '\r', 0, end)
@@ -136,21 +210,34 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
     }
     let first = placeIn(text, ' ', 0, top)
     let second = placeIn(text, ' ', first + 1, top)
-    if first == 0
+    if !isHeader(text.substring(0, first), "")
             || second <= first + 1
             || second >= top
             || placeIn(text, ' ', second + 1, top) != top
             || !text.substring(second + 1, top).startsWith("HTTP/") {
         return Err(malformed())
     }
-    // No control character stands in the line (RFC 9112, section 3).
-    for i in 0..second {
+    // No control character stands in the target (RFC 9112, section 3).
+    for i in first..second {
         if text[i] < ' ' || text[i] == 127 {
             return Err(malformed())
         }
     }
+    // The one place that reads a target: whoever compares the path sees this text. A
+    // server has to take one with a scheme too, as a proxy gets it (RFC 9112, section
+    // 3.2.2): the path starts after its authority, which stands for `Host`.
+    let scheme = if saysAt(text, first + 1, "http://") {
+        7
+    } else if saysAt(text, first + 1, "https://") {
+        8
+    } else {
+        0
+    }
+    let authority = first + 1 + scheme
+    let query = placeIn(text, '?', authority, second)
+    let path = if scheme == 0 { authority } else { placeIn(text, '/', authority, query) }
     let method = text.substring(0, first)
-    let target = text.substring(first + 1, second)
+    let target = ascii(text.substring(first + 1, second))
     let version = text.substring(second + 1, top)
     if version != "HTTP/1.1" && version != "HTTP/1.0" {
         return Err(Refused {
@@ -159,6 +246,9 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
             method: method,
             target: target,
         })
+    }
+    if scheme == 0 && text[path] != '/' && !(method == "OPTIONS" && target == "*") {
+        return Err(malformed())
     }
     let mut headers: Map<String, String> = [:]
     let mut at = top + 2
@@ -190,6 +280,16 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
         addHeader(headers, name, value)
         at = next
     }
+    if version == "HTTP/1.1" && !headers.has("host") {
+        return Err(malformed())
+    }
+    if scheme > 0 {
+        headers["host"] = text.substring(authority, path)
+    }
+    if version == "HTTP/1.0" {
+        // Its clients wait for no 100 (RFC 9110, section 10.1.1).
+        headers.remove("expect")
+    }
     if headers.has("transfer-encoding") {
         return Err(Refused {
             status: 501,
@@ -207,12 +307,10 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
             Some(s) => lists(s, "close"),
             None => false,
         }
-        // The one place that reads a target: whoever compares the path sees this text.
-        let mark = placeIn(text, '?', first + 1, second)
         return Ok(RequestHead {
             method: method,
-            path: urlPath(text.substring(first + 1, mark)),
-            query: if mark < second { text.substring(mark + 1, second) } else { "" },
+            path: if path == query { "/" } else { urlPath(text.substring(path, query)) },
+            query: if query < second { text.substring(query + 1, second) } else { "" },
             target: target,
             headers: headers,
             length: n,
@@ -224,7 +322,7 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
 
 /// Whether the header value `s`, a list with commas, holds the option `option`,
 /// in lower case: `close` in `Connection` (RFC 9112, section 9.6), for one.
-export to "std/web/http-client", "std/web/websocket-client" fn lists(
+export to "std/web/compressed", "std/web/http-client", "std/web/websocket-client" fn lists(
     s: String,
     option: String,
 ) -> Bool {
@@ -236,10 +334,13 @@ export to "std/web/http-client", "std/web/websocket-client" fn lists(
     return false
 }
 
-/// Adds a header line, joined to the ones of its name before it.
+/// Adds a header line, joined to the ones of its name before it. A cookie's value may
+/// hold a comma, so `; ` parts two `Cookie` lines (RFC 9113, section 8.2.3).
 fn addHeader(headers: modify Map<String, String>, name: consume String, value: consume String) {
-    if let Some(old) = headers[name] {
-        headers[name] = "\{old}, \{value}"
+    if headers.has(name) {
+        // In place: a copy per line would make a head of one name cost its square.
+        headers.getOrInsert(name, "") += if name == "cookie" { "; " } else { ", " }
+        headers.getOrInsert(name, "") += value
     } else {
         headers[name] = value
     }
@@ -276,6 +377,7 @@ export fn reason(status: Int64) -> String {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
         409 => "Conflict",
         410 => "Gone",
         413 => "Content Too Large",
@@ -308,15 +410,29 @@ fn serverLine(name: String, code: Int64) -> Bool {
         || n == "connection" && code != 101
 }
 
-/// The status line of `r`, its content type and its headers, each line ended,
-/// without the ones only the server writes.
-fn opening(r: Response) -> String {
-    let mut out = "HTTP/1.1 \{r.status} \{reason(r.status)}\r\n"
+/// The status that ends an exchange: `status`, or 500 for one that no client takes as
+/// an answer. A status line has three digits (RFC 9112, section 4), and after a 1xx a
+/// client waits for the answer to come.
+fn finalStatus(status: Int64) -> Int64 {
+    return match status {
+        200..=999 => status,
+        _ => 500,
+    }
+}
+
+/// The status line of `code`, and the content type and the headers of `r`, each line
+/// ended, without the ones only the server writes. `date` is the time of the answer, unless
+/// the response has a `Date` of its own, as one that `fetch` gave has.
+fn opening(r: Response, code: Int64, date: String) -> String {
+    let mut out = "HTTP/1.1 \{code} \{reason(code)}\r\n"
+    if isNone(r.header("date")) {
+        out = out + "Date: \{date}\r\n"
+    }
     if r.contentType != "" {
         out = out + "Content-Type: \{r.contentType}\r\n"
     }
     for h in r.headers {
-        if !serverLine(h.name, r.status) {
+        if !serverLine(h.name, code) {
             out = out + "\{h.name}: \{h.value}\r\n"
         }
     }
@@ -326,10 +442,16 @@ fn opening(r: Response) -> String {
 /// The bytes of the whole response `r`, which says where its connection closes
 /// after it. `bare` is a `HEAD`'s: it is answered with the length of the body and
 /// no body (RFC 9110, section 9.3.2), and a 204 or a 304
-/// with neither (sections 8.6 and 15.4.5).
-export fn responseBytes(r: consume Response, bare: Bool, keeps: Bool) -> Array<UInt8> {
-    let empty = r.status == 204 || r.status == 304
-    let mut head = opening(r)
+/// with neither (sections 8.6 and 15.4.5). `date` is as in `opening`.
+export fn responseBytes(
+    r: consume Response,
+    date: String,
+    bare: Bool,
+    keeps: Bool,
+) -> Array<UInt8> {
+    let code = finalStatus(r.status)
+    let empty = code == 204 || code == 304
+    let mut head = opening(r, code, date)
     if !empty {
         head = head + "Content-Length: \{r.body.length}\r\n"
     }
@@ -343,14 +465,20 @@ export fn responseBytes(r: consume Response, bare: Bool, keeps: Bool) -> Array<U
 }
 
 /// The bytes that open a stream: `r`'s headers, then its body, which a stream
-/// of events starts with. No length: the stream ends with its connection. A
-/// 101's headers stand alone, because WebSocket frames follow them.
-export fn streamBytes(r: Response) -> Array<UInt8> {
+/// of events starts with unless the answer is `bare`, as in `responseBytes`. No length:
+/// the stream ends with its connection. A 101's headers stand alone, because WebSocket
+/// frames follow them.
+export fn streamBytes(r: Response, date: String, bare: Bool) -> Array<UInt8> {
     if r.status == 101 {
-        return bytes(opening(r) + "\r\n")
+        return bytes(opening(r, 101, date) + "\r\n")
     }
-    let mut out = bytes(opening(r) + "Cache-Control: no-store\r\nConnection: close\r\n\r\n")
-    out.append(r.body.copy())
+    let mut out = bytes(
+        opening(r, finalStatus(r.status), date)
+            + "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+    )
+    if !bare {
+        out.append(r.body.copy())
+    }
     return out
 }
 
@@ -483,6 +611,10 @@ export fn inbound(b: Array<UInt8>, from: Int64, masked: Bool) -> Result<Option<F
     if n > messageLimit() {
         return Err(1009)
     }
+    // A length stands in the fewest bytes that hold it (section 5.2).
+    if wide == 2 && n < 126 || wide == 8 && n < 65536 {
+        return Err(1002)
+    }
     let mask = from + head
     let start = if masked { mask + 4 } else { mask }
     if b.length < start + n {
@@ -550,16 +682,19 @@ export to "std/web/server" fn fromElsewhere(
     return if (reads || own) && (named || !local) { None } else { Some(origin.copy()) }
 }
 
-/// Whether the `Host` value `host`, with or without a port, names this machine.
-fn isLoopback(host: String) -> Bool {
-    // An address of IPv6 keeps its brackets.
-    for name in ["localhost", "127.0.0.1", "[::1]"] {
-        let n = name.byteLength
-        if saysAt(host, 0, name) && (host.byteLength == n || host[n] == ':') {
-            return true
-        }
+/// Whether `host`, an address to listen at or a `Host` value with or without a port, names
+/// this machine and no other: `localhost` or a name under it (RFC 6761, section 6.3), an
+/// address of 127.0.0.0/8, which has digits and dots alone, or `::1`.
+export to "std/web/server" fn isLoopback(host: String) -> Bool {
+    // `Host` writes an address of IPv6 in brackets.
+    if host == "::1" || host == "[::1]" || host.startsWith("[::1]:") {
+        return true
     }
-    return false
+    let end = placeIn(host, ':', 0, host.byteLength)
+    let name = host.substring(0, end).toAsciiLower()
+    return name == "localhost"
+        || name.endsWith(".localhost")
+        || name.startsWith("127.") && bytes(name).all(c -> c == '.' || c >= '0' && c <= '9')
 }
 
 /// `localhost:8080` of `http://localhost:8080`.
@@ -590,11 +725,30 @@ test "a request head is its line and its headers" {
 
 /// The path and the query of the request target `target`.
 fn split(target: String) -> String {
-    let text = "GET \{target} HTTP/1.1"
+    let text = "GET \{target} HTTP/1.1\r\nhost: x"
     return match headOf(text, text.byteLength) {
         Ok(h) => "\{h.path} \{h.query}",
         Err(r) => r.why.copy(),
     }
+}
+
+/// The least time that `lines` lines of one name took to join, of five runs.
+fn joining(lines: Int64) -> Duration {
+    let mut least = Duration.hours(1)
+    for _ in 0..5 {
+        let mut headers: Map<String, String> = [:]
+        let from = monotonic()
+        for _ in 0..lines {
+            addHeader(headers, "a", "")
+        }
+        let took = monotonic() - from
+        least = if took < least { took } else { least }
+    }
+    return least
+}
+
+test "the lines of one name cost what they are long" {
+    assert(joining(40000) < joining(10000) * 8)
 }
 
 test "a target is a path and the query after its first question mark" {
@@ -602,7 +756,65 @@ test "a target is a path and the query after its first question mark" {
     assertEq(split("/a?"), "/a ")
     assertEq(split("/a?b?c%61"), "/a b?c%61")
     assertEq(split("/%61/%3Fb"), "/a/%3Fb ")
-    assertEq(split("?b"), " b")
+    assertEq(split("http://A.example:80/%61?b"), "/a b")
+    assertEq(split("HTTPS://a.example?b/c"), "/ b/c")
+    assertEq(split("http://a.example"), "/ ")
+}
+
+test "a target holds no control character of ASCII" {
+    for c in ["\u{1b}", "\u{7f}"] {
+        assertEq(refusal("GET /a\{c} HTTP/1.0"), 400)
+    }
+}
+
+test "a header line that is no UTF-8 is Latin-1" {
+    let head = (line: String) -> {
+        let mut b = bytes("GET \{line} HTTP/1.0\r\nx: caf")
+        b.push(0xE9)
+        b.append(bytes("\r\ny: caf\u{e9}"))
+        return b
+    }
+    let b = head("/a")
+    match parseHead(b, 0, b.length) {
+        Ok(h) => assertEq("\{h.headers["x"] ?? ""} \{h.headers["y"] ?? ""}", "caf\u{e9} caf\u{e9}"),
+        Err(r) => assertEq(r.why, ""),
+    }
+    let raw = head("/caf\u{e9}")
+    match parseHead(raw, 0, raw.length) {
+        Ok(h) => assertEq(h.path, ""),
+        Err(r) => assertEq(r.status, 400),
+    }
+}
+
+test "the cookies of two lines are one list of cookies" {
+    let text = "GET / HTTP/1.0\r\nCookie: a=1; b=2\r\nX: 1\r\ncookie: c=3\r\nx: 2"
+    match headOf(text, text.byteLength) {
+        Ok(h) => {
+            assertEq(h.headers["cookie"] ?? "", "a=1; b=2; c=3")
+            assertEq(h.headers["x"] ?? "", "1, 2")
+        },
+        Err(r) => assertEq(r.why, ""),
+    }
+}
+
+test "a target with a scheme names the host" {
+    let text = "GET http://a.example:80/b HTTP/1.1\r\nhost: other"
+    match headOf(text, text.byteLength) {
+        Ok(h) => assertEq(h.headers["host"] ?? "", "a.example:80"),
+        Err(r) => assertEq(r.why, ""),
+    }
+}
+
+test "a request's line has no character that changes how a terminal shows it" {
+    let text = "GET /\u{e9}?q=\u{9b}2J\u{202e}%41 HTTP/1.0"
+    assertEq(match headOf(text, text.byteLength) {
+        Ok(h) => h.target,
+        Err(r) => r.why,
+    }, "/%C3%A9?q=%C2%9B2J%E2%80%AE%41")
+    for method in ["G\u{9b}T", "GET\u{202e}", "G{}T", "(GET)"] {
+        assertEq(refusal("\{method} / HTTP/1.0"), 400)
+    }
+    assertEq(refusal("M-SEARCH / HTTP/1.0"), 0)
 }
 
 /// Whether the connection of a request stays open after its head `text`.
@@ -615,8 +827,8 @@ fn keeps(text: String) -> Bool {
 
 test "a connection stays open unless the client closes it" {
     assert(keeps("GET / HTTP/1.1\r\nhost: x"))
-    assert(keeps("GET / HTTP/1.1\r\nconnection: keep-alive"))
-    assert(!keeps("GET / HTTP/1.1\r\nconnection: x, Close"))
+    assert(keeps("GET / HTTP/1.1\r\nhost: x\r\nconnection: keep-alive"))
+    assert(!keeps("GET / HTTP/1.1\r\nhost: x\r\nconnection: x, Close"))
     assert(!keeps("GET / HTTP/1.0\r\nhost: x"))
 }
 
@@ -630,23 +842,38 @@ fn refusal(text: String) -> Int64 {
 
 test "a request two readers may read apart is refused" {
     assertEq(refusal("GET / HTTP/1.1\r\nhost: x"), 0)
+    assertEq(refusal("OPTIONS * HTTP/1.1\r\nhost: x"), 0)
+    assertEq(refusal("GET / HTTP/1.0"), 0)
+    for line in [
+        "G(T /",
+        "GE:T /",
+        "GET *",
+        "GET nope",
+        "GET ?b",
+        "CONNECT a.example:443",
+        "GET ftp://a/b",
+    ] {
+        assertEq(refusal("\{line} HTTP/1.1\r\nhost: x"), 400)
+    }
+    assertEq(refusal("GET / HTTP/1.1"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\na: b"), 400)
     assertEq(refusal("GET /"), 400)
     assertEq(refusal("GET / HTTP"), 400)
     assertEq(refusal("PRI * HTTP/2.0\r\nHost: x"), 505)
-    assertEq(refusal("GET / HTTP/1.1\r\nno colon"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\nContent-Length : 3"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\n folded: 3"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\na: b\nc: d"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\na b: c"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\nno colon"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\nContent-Length : 3"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\n folded: 3"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\na: b\nc: d"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\na b: c"), 400)
     assertEq(refusal("GET /\u{0} HTTP/1.1"), 400)
     assertEq(refusal("GET /a\tb HTTP/1.1"), 400)
     assertEq(refusal("GET /\u{7f} HTTP/1.1"), 400)
     assertEq(refusal("G\nT / HTTP/1.1"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\na: b\u{0}c"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\na: b\u{0}c"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\nHost: x\r\nhost: y"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\nContent-Length: +3"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4"), 400)
-    assertEq(refusal("POST / HTTP/1.1\r\nTransfer-Encoding: chunked"), 501)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\nContent-Length: +3"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\nContent-Length: 3\r\nContent-Length: 4"), 400)
+    assertEq(refusal("POST / HTTP/1.1\r\nhost: x\r\nTransfer-Encoding: chunked"), 501)
 }
 
 test "a response says its length, and a HEAD has no body" {
@@ -654,25 +881,52 @@ test "a response says its length, and a HEAD has no body" {
         .with("Set-Cookie", "a=1")
         .with("Set-Cookie", "b=2")
     assertEq(
-        String.fromBytesOr(responseBytes(r.copy(), false, false), ""),
-        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhey",
+        String.fromBytesOr(responseBytes(r.copy(), "D", false, false), ""),
+        "HTTP/1.1 200 OK\r\nDate: D\r\nContent-Type: text/plain; charset=utf-8\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhey",
     )
     assert(
-        String.fromBytesOr(responseBytes(r.copy(), true, false), "")
+        String.fromBytesOr(responseBytes(r.copy(), "D", true, false), "")
             .endsWith("Content-Length: 3\r\nConnection: close\r\n\r\n"),
     )
     let none = Response.bytes(204, "", [])
     assertEq(
-        String.fromBytesOr(responseBytes(none, false, false), ""),
-        "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
+        String.fromBytesOr(responseBytes(none, "D", false, false), ""),
+        "HTTP/1.1 204 No Content\r\nDate: D\r\nConnection: close\r\n\r\n",
     )
     assertEq(
-        String.fromBytesOr(responseBytes(Response.text(304, "", "x"), false, true), ""),
-        "HTTP/1.1 304 Not Modified\r\n\r\n",
+        String.fromBytesOr(responseBytes(Response.text(304, "", "x"), "D", false, true), ""),
+        "HTTP/1.1 304 Not Modified\r\nDate: D\r\n\r\n",
     )
     assert(
-        String.fromBytesOr(responseBytes(r.copy(), false, true), "")
+        String.fromBytesOr(responseBytes(r.copy(), "D", false, true), "")
             .endsWith("Content-Length: 3\r\n\r\nhey"),
+    )
+}
+
+test "a response keeps the date it has" {
+    let r = Response.text(204, "", "").with("date", "then")
+    assertEq(
+        String.fromBytesOr(responseBytes(r, "now", false, true), ""),
+        "HTTP/1.1 204 No Content\r\ndate: then\r\n\r\n",
+    )
+}
+
+test "a status that is no answer is a 500" {
+    for status in [-7, 0, 99, 100, 101, 103, 199, 1000, 99999] {
+        assert(
+            String.fromBytesOr(responseBytes(Response.text(status, "", "x"), "D", false, true), "")
+                .startsWith("HTTP/1.1 500 Internal Server Error\r\n"),
+        )
+    }
+    for status in [200, 599, 999] {
+        assert(
+            String.fromBytesOr(streamBytes(Response.text(status, "", "x"), "D", false), "")
+                .startsWith("HTTP/1.1 \{status} "),
+        )
+    }
+    assert(
+        String.fromBytesOr(streamBytes(Response.text(103, "", "x"), "D", false), "")
+            .startsWith("HTTP/1.1 500 "),
     )
 }
 
@@ -681,22 +935,22 @@ test "only the server writes the lines that frame a response" {
         .with("Content-Length", "999")
         .with("transfer-encoding", "chunked")
         .with("Connection", "keep-alive").with("Content-Type", "text/html").with("X-A", "1")
-    let framed = "Content-Type: text/plain\r\nX-A: 1\r\n"
+    let framed = "Content-Type: text/plain; charset=utf-8\r\nX-A: 1\r\n"
     assertEq(
-        String.fromBytesOr(responseBytes(r.copy(), false, false), ""),
-        "HTTP/1.1 200 OK\r\n\{framed}Content-Length: 3\r\nConnection: close\r\n\r\nhey",
+        String.fromBytesOr(responseBytes(r.copy(), "D", false, false), ""),
+        "HTTP/1.1 200 OK\r\nDate: D\r\n\{framed}Content-Length: 3\r\nConnection: close\r\n\r\nhey",
     )
     assertEq(
-        String.fromBytesOr(streamBytes(r), ""),
-        "HTTP/1.1 200 OK\r\n\{framed}Cache-Control: no-store\r\nConnection: close\r\n\r\nhey",
+        String.fromBytesOr(streamBytes(r, "D", false), ""),
+        "HTTP/1.1 200 OK\r\nDate: D\r\n\{framed}Cache-Control: no-store\r\nConnection: close\r\n\r\nhey",
     )
     let up = Response.text(101, "", "")
         .with("Upgrade", "websocket")
         .with("Connection", "Upgrade")
         .with("Content-Length", "2")
     assertEq(
-        String.fromBytesOr(streamBytes(up), ""),
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+        String.fromBytesOr(streamBytes(up, "D", false), ""),
+        "HTTP/1.1 101 Switching Protocols\r\nDate: D\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
     )
 }
 
@@ -748,15 +1002,28 @@ test "a client's frame is unmasked, waited for, or refused" {
     for start in [[129, 2], [193, 130], [131, 130], [9, 130], [137, 254]] {
         assertEq(refused([UInt8(start[0]), UInt8(start[1]), 0, 0]), 1002)
     }
+    assertEq(refused([129, 254, 0, 125, 1, 2, 3, 4]), 1002)
+    assertEq(refused([129, 255, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]), 1002)
+    assertEq(refused([129, 254, 0, 126, 1, 2, 3, 4]), 0)
     assertEq(refused([129, 255, 127, 0, 0, 0, 0, 0, 0, 0]), 1009)
 }
 
 test "a server of this machine answers its own names" {
-    for host in ["localhost:8080", "[::1]:8080", "LocalHost"] {
+    for host in [
+        "localhost:8080",
+        "[::1]:8080",
+        "LocalHost",
+        "127.0.0.1:80",
+        "127.0.0.2:8080",
+        "app.localhost:1",
+    ] {
         assertEq(misnamed(["host": host.copy()]) ?? "ok", "ok")
     }
     assert(misnamed([:]) ?? "" != "")
-    for host in ["", ":8080", "evil.example", "evil.example:8080", "[::1"] {
+    for host in [
+        "", ":8080", "evil.example", "evil.example:8080", "[::1", "[::1]evil", "127.evil.example",
+        "127.0.0.1.evil.example", "evillocalhost", "localhost.evil.example", "1127.0.0.1", "::1:80",
+    ] {
         assert(misnamed(["host": host.copy()]) ?? "" != "")
     }
 }

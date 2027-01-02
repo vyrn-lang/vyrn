@@ -56,5 +56,6 @@ import { Moment, TableRow } from "std/uikit"
 <section data-of="Textarea"><Textarea label="Message" name="message" required/></section>
 <section data-of="Timeline"><Timeline :moments='[Moment { id: "a", date: "2026-12-24", shown: "24 December", title: "Started", body: "First slice" }]'/></section>
 <section data-of="User"><User name="Grace Hopper" note="Admiral"/></section>
+<section><Select label="Plan" name="plan-gone" required value="gone" :choices='[Choice { value: "free", label: "Free" }]'/></section>
 </div>
 </template>

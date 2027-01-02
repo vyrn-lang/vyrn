@@ -126,12 +126,12 @@ fn a_rule_reports_at_the_line_and_column_of_the_vyx_file() {
         r.stderr
     );
     assert_eq!(r.stdout, "1\n", "the program ran, and said what it checked");
-    // Line 7 is the `<img>`, column 16 its first attribute value. The author
+    // Line 7 holds the `<img>`, at column 5. The author
     // never sees the generated module, so a report must anchor in the `.vyx`.
     assert!(
         r.stderr
-            .contains("widgets/Card.vyx:7:16: warning: a11y/img-alt:"),
-        "anchored in the .vyx, at the attribute:\n{}",
+            .contains("widgets/Card.vyx:7:5: warning: a11y/img-alt:"),
+        "anchored in the .vyx, at the tag:\n{}",
         r.stderr
     );
     assert!(
@@ -179,7 +179,7 @@ fn configuration_turns_a_rule_off_and_moves_another_to_error() {
     let r = run_in(&dir, "run", "app.vyrn");
     assert_ne!(r.code, 0, "the raised rule failed the build:\n{}", r.stderr);
     assert!(
-        r.stderr.contains("widgets/Card.vyx:7:16: a11y/img-alt:"),
+        r.stderr.contains("widgets/Card.vyx:7:5: a11y/img-alt:"),
         "at error severity, with no marker:\n{}",
         r.stderr
     );
@@ -347,6 +347,38 @@ fn a_waiver_in_the_component_drops_one_report_and_only_that_one() {
         "the next one still does:\n{}",
         r.stderr
     );
+}
+
+#[test]
+fn a_template_of_4000_elements_stays_in_the_step_budget() {
+    // A walk that counts the lines from the start for each element runs out of steps.
+    let rows = "<p class=\"a\" title=\"b\">x</p>\n".repeat(4000);
+    let widget = format!("<template>\n<div>\n{rows}</div>\n</template>\n");
+    let dir = project("long", &widget, APP, None);
+    let r = run_in(&dir, "run", "app.vyrn");
+    assert_eq!((r.code, r.stdout.as_str()), (0, "1\n"), "{}", r.stderr);
+}
+
+#[test]
+fn files_that_each_call_the_next_one_twice_stay_in_the_step_budget() {
+    let dir = project(
+        "chain",
+        "<template><div><C0/></div></template>\n",
+        APP,
+        None,
+    );
+    for i in 0..24 {
+        let next = i + 1;
+        let markup = format!("<template><div><C{next}/><C{next}/></div></template>\n");
+        std::fs::write(dir.join(format!("widgets/C{i}.vyx")), markup).unwrap();
+    }
+    std::fs::write(
+        dir.join("widgets/C24.vyx"),
+        "<template><p>x</p></template>\n",
+    )
+    .unwrap();
+    let r = run_in(&dir, "run", "app.vyrn");
+    assert_eq!((r.code, r.stdout.as_str()), (0, "26\n"), "{}", r.stderr);
 }
 
 /// A third-party hint library for a format `std` does not know. It imports

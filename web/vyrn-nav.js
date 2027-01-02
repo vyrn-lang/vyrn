@@ -384,7 +384,11 @@ function paintMain(treeJson) {
 // ---------------------------------------------------------------------------
 let inflight = null;
 
+// Gives a navigation up to the browser. The page stays when the answer is a download,
+// so the guard ends here, and with it the first request, whose body nobody reads.
 function hardNav(url) {
+  if (inflight) inflight.abort();
+  inflight = null;
   window.location.assign(url);
 }
 
@@ -576,7 +580,7 @@ async function navigateLazy(url, { push }, resolved) {
 
 async function navigate(url, { push }) {
   if (inflight) {
-    hardNav(url); // mid-flight second click → hard nav
+    window.location.assign(url); // the first navigation keeps the guard
     return;
   }
 

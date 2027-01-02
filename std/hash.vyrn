@@ -4,7 +4,7 @@
 ///
 /// FNV-1a-64 mixes in `UInt64` with wrapping multiply and xor, so every engine
 /// agrees bit for bit. It is not collision-resistant against an adversary: use
-/// it for hash tables, content-addressed ids and checksums, not for security.
+/// it for ids and checksums, not for security. A `Map` hashes its keys itself, with a secret.
 
 import { assertEq } from "std/assert"
 
@@ -166,10 +166,9 @@ test "sha1Hex matches the published vectors" {
 
 import { stringFromBytes } from "std/text"
 
-test "a built-in key's hash, called by name, is the mix its map uses" {
-    // `String`'s is FNV-1a over the UTF-8 bytes, `Int64`'s SplitMix64's
-    // finalizer (Steele, Lea and Flood 2014).
-    assertEq("ab".hash(), fnv1a("ab"))
+test "a built-in key's hash, called by name, is the same within a run" {
+    assertEq("ab".hash(), "a\{"b"}".hash())
+    let small: UInt8 = 1
     let k: Int64 = 1
-    assertEq(k.hash(), 6238072747940578789)
+    assertEq(k.hash(), small.hash())
 }

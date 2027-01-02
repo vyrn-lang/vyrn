@@ -62,8 +62,9 @@ type AcrossDevices = { path: String }
 type FileFault = { path: String, act: String }
 ```
 
-Anything else: the disk is full, a directory is where a file has to be, or a
-directory to remove is not empty. `act` is what failed, such as `read`.
+Anything else: the disk is full, a file to read has 1 GiB or more, a directory is
+where a file has to be, or a directory to remove is not empty. `act` is what failed,
+such as `read`.
 
 ## FileError
 
@@ -114,8 +115,9 @@ it is missing.
 fn copyFile(from: String, to: String) -> Result<Bool, FileError>
 ```
 
-Creates or truncates the file `to` and writes the bytes of `from` to it.
-The whole file is held in memory between the two.
+Creates or truncates the file `to` and writes the bytes of `from` to it. A file that
+this creates may be read, written and run by whom `from` may, less what the system
+takes from every new file. The whole file is held in memory between the two.
 
 ## renameFile
 
@@ -132,7 +134,8 @@ if nothing is there.
 fn fsyncFile(p: String) -> Result<Bool, FileError>
 ```
 
-Flushes the file at `p` to the disk.
+Flushes the file at `p` to the disk. Of a directory it flushes the names, so a file
+that was created, renamed or removed there stays so after a power cut.
 
 ## removeFile
 

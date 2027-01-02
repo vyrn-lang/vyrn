@@ -47,6 +47,7 @@ test("a day moved by months stays inside the month it comes to", () => {
   assert.equal(move("2028-01-31", 1), "2028-02-29");
   assert.equal(move("2026-12-15", 1), "2027-01-15");
   assert.equal(move("2028-02-29", -12), "2027-02-28");
+  assert.equal(move("0026-05-09", 1), "0026-06-09");
   assert.ok(Number.isNaN(dayOf("31.12.2026")));
 });
 

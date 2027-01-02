@@ -1668,6 +1668,9 @@ runtime_calls! {
     // The probe for a key its impls compare: index, buckets, the stored hash and the bucket
     // to start from.
     map_probe = "mapProbe" (Addr, I32, I32, I32) -> (I32) for ["Map"];
+    map_own_hash = "mapOwnHash" (I64) -> (I32) for ["Map"];
+    /// `_start` calls it first, where the program reaches `mapFind` or one of [`hashers`].
+    draw_secret = "drawSecret" () -> () for ["Map", "hash"];
     // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrGrow`
     // takes a full block and returns the greater one; the emitter frees the old block after it
     // stores the element. `a[i]` and a `push` with room stay inline, by measurement.
@@ -1688,6 +1691,7 @@ runtime_calls! {
     write_all = "writeAll" (I32, Addr, Addr) -> (I32);
     print_str = "printStr" (Addr) -> ();
     now_millis = "nowMillis" (Addr) -> (I64) for ["hostNowMillis"];
+    now_ticks = "nowTicks" (Addr) -> (I64) for ["hostNowTicks"];
     mono_nanos = "monoNanos" (Addr) -> (I64) for ["hostMonotonicNanos"];
     random_seed = "randomSeedV" (Addr) -> (I64) for ["hostRandomSeed"];
     open_at = "openAt" (Addr, I32, I64, I32) -> (I32) for [];
@@ -1714,12 +1718,21 @@ runtime_calls! {
     audit_arrive = "auditArrive" (Addr) -> () for [AUDITED];
 }
 
+/// The functions of `std/runtime` a built-in type's `hash` runs. They and `mapFind` read the words
+/// `drawSecret` leaves.
+pub fn hashers() -> impl Iterator<Item = &'static str> {
+    let of = crate::prelude::Role::Hashable.name();
+    (crate::prelude::intrinsic_ops().iter())
+        .filter(move |o| o.name.strip_prefix(of).is_some_and(|n| n.starts_with('$')))
+        .filter_map(|o| o.route(false))
+}
+
 /// The module of the host's waits and the run queue.
 pub const TASK_SPEC: &str = "std/task";
 
-/// The modules whose state serves one instance and that no result shows: the run queue, and
-/// the open connections of the HTTP client.
-pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/web/http-client"];
+/// The modules whose state serves one instance and that no result shows: the run queue, the
+/// open connections of the HTTP client, and the transactions of SQLite that run.
+pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/web/http-client", "std/database/sqlite"];
 
 /// The worker instances, whose copies between memories need the primitives.
 pub const PAR_SPEC: &str = "std/parallel";
@@ -4536,6 +4549,12 @@ impl Interface {
                 }
                 stateful.insert(f.name.to_string());
             }
+            // The link knows an import under the name its module gave it.
+            let renamed = (program.imports.iter().flat_map(|i| &i.names))
+                .filter(|n| n.alias.is_some() && names.contains(&n.local()))
+                .map(|n| n.original.as_str())
+                .collect::<Vec<_>>();
+            names.extend(renamed);
             let body = parsed.as_ref().or(f.body.written());
             names.extend(body.filter(|b| b.writes_await()).map(|_| GivenNames::AWAIT));
             names.sort_unstable();

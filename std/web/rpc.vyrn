@@ -125,6 +125,31 @@ gen fn rpcReplyTypes() -> Code {
         """
 }
 
+/// Refuses, where it is declared, a type of `iface` that has a name a client module exports
+/// itself ([`rpcReplyTypes`]), or `None`.
+gen fn rpcClientName(iface: ModuleInterface) -> Option<Code> {
+    for t in iface.types {
+        if t.name == "RpcReply" || t.name == "Done" || t.name == "Rejected" || t.name == "Failed" {
+            return Some(report(
+                Error,
+                t.origin.file,
+                t.origin.line,
+                t.origin.col,
+                "a client of this api exports its own `\{t.name}`, a part of `RpcReply`, beside the types of the api \u{2014} rename this one",
+            ))
+        }
+    }
+    return None
+}
+
+/// [`validateContract`] for a module that a client calls.
+gen fn rpcValidateClient(iface: ModuleInterface) -> Option<Code> {
+    return match validateContract(iface) {
+        Some(err) => Some(err),
+        None => rpcClientName(iface),
+    }
+}
+
 /// One procedure's handler, `rpcHandle<cap>`: decode, call `real`, encode. A
 /// decode failure is a 422 with the issues; a `Unit` return is a 204.
 gen fn rpcHandlerFn(f: FnCode, cap: String, real: Code) -> Code {
@@ -134,24 +159,24 @@ gen fn rpcHandlerFn(f: FnCode, cap: String, real: Code) -> Code {
         let req = f.params[0].ty
         return match f.ret {
             Some(_) => vyrn"""
-                fn \{handler}(body: String) -> Response {
+                fn \{handler}(body: String) -> RpcHttpResponse {
                     return match fromJson<\{req}>(body) {
-                        Valid(input) => Response.text(200, "application/json", toJson(\{real}(input))),
-                        Invalid(issues) => Response.text(422, "application/json", toJson(RpcIssues { issues: issues })),
+                        Valid(input) => RpcHttpResponse.text(200, "application/json", toJson(\{real}(input))),
+                        Invalid(issues) => RpcHttpResponse.text(422, "application/json", toJson(RpcIssues { issues: issues })),
                     }
                 }
 
                 """,
             None => vyrn"""
-                fn \{handler}(body: String) -> Response {
+                fn \{handler}(body: String) -> RpcHttpResponse {
                     return match fromJson<\{req}>(body) {
                         Valid(input) => \{run}(input),
-                        Invalid(issues) => Response.text(422, "application/json", toJson(RpcIssues { issues: issues })),
+                        Invalid(issues) => RpcHttpResponse.text(422, "application/json", toJson(RpcIssues { issues: issues })),
                     }
                 }
-                fn \{run}(input: \{req}) -> Response {
+                fn \{run}(input: \{req}) -> RpcHttpResponse {
                     \{real}(input)
-                    return Response.text(204, "application/json", "")
+                    return RpcHttpResponse.text(204, "application/json", "")
                 }
 
                 """,
@@ -159,15 +184,15 @@ gen fn rpcHandlerFn(f: FnCode, cap: String, real: Code) -> Code {
     }
     return match f.ret {
         Some(_) => vyrn"""
-            fn \{handler}(body: String) -> Response {
-                return Response.text(200, "application/json", toJson(\{real}()))
+            fn \{handler}(body: String) -> RpcHttpResponse {
+                return RpcHttpResponse.text(200, "application/json", toJson(\{real}()))
             }
 
             """,
         None => vyrn"""
-            fn \{handler}(body: String) -> Response {
+            fn \{handler}(body: String) -> RpcHttpResponse {
                 \{real}()
-                return Response.text(204, "application/json", "")
+                return RpcHttpResponse.text(204, "application/json", "")
             }
 
             """,
@@ -231,17 +256,17 @@ gen fn rpcSchemaFn(entries: Code) -> Code {
 gen fn rpcRouterFn(prefix: String, arms: Code) -> Code {
     let tail = vyrn"""
         if req.path.startsWith(\{prefix + "/"}) {
-            return Some(Response.text(404, "text/plain", "no such procedure"))
+            return Some(RpcHttpResponse.text(404, "text/plain", "no such procedure"))
         }
         return None
         """
     return vyrn"""
-        export fn rpcHandle(req: Request) -> Option<Response> {
+        export fn rpcHandle(req: RpcHttpRequest) -> Option<RpcHttpResponse> {
             if req.path == \{prefix + "/$schema"} {
-                if req.method == "GET" {
-                    return Some(Response.text(200, "application/json", rpcSchema()))
+                if req.method == "GET" || req.method == "HEAD" {
+                    return Some(RpcHttpResponse.text(200, "application/json", rpcSchema()))
                 }
-                return Some(Response.text(405, "text/plain", "method not allowed"))
+                return Some(RpcHttpResponse.text(405, "text/plain", "method not allowed").with("Allow", "GET, HEAD"))
             }
             \{arms + tail}
         }
@@ -254,7 +279,7 @@ gen fn rpcRouterArm(path: String, cap: String) -> Code {
     return vyrn"""
         if req.path == \{path} {
             if req.method != "POST" {
-                return Some(Response.text(405, "text/plain", "method not allowed"))
+                return Some(RpcHttpResponse.text(405, "text/plain", "method not allowed").with("Allow", "POST"))
             }
             return Some(\{name("rpcHandle" + cap)}(req.bodyText() ?? ""))
         }
@@ -283,7 +308,7 @@ gen fn rpcServerModule(m: ModuleCode, contract: String) -> Code {
         """
     out = out + importBlock(m.iface, contract, procImports(m.iface, false)) + vyrn"""
 
-        import { Request, Response } from "std/http"
+        import { Request as RpcHttpRequest, Response as RpcHttpResponse } from "std/http"
         type RpcIssues = { issues: Array<Issue> }
 
         """
@@ -422,7 +447,7 @@ gen fn rpcClientPrelude(transport: Code) -> Code {
 /// passes the callback inline: `createPaste(req, |res| match res { .. })`.
 export gen fn rpcClient(contract: String) -> Code {
     let m = moduleCode(contract)
-    return match validateContract(m.iface) {
+    return match rpcValidateClient(m.iface) {
         Some(err) => err,
         None => rpcClientModule(m),
     }
@@ -485,7 +510,7 @@ gen fn rpcInProcStub(f: FnCode, exported: Name, real: Code) -> Code {
 /// through its `__real` import alias.
 export gen fn rpcInProcess(contract: String) -> Code {
     let m = moduleCode(contract)
-    return match validateContract(m.iface) {
+    return match rpcValidateClient(m.iface) {
         Some(err) => err,
         None => rpcInProcessModule(m, contract),
     }
@@ -506,7 +531,7 @@ gen fn rpcInProcessModule(m: ModuleCode, contract: String) -> Code {
 // procedure module, and a procedure's wire path derives from the module path and
 // the export name. `client(dir)` reads interfaces and never imports an api
 // module, so no procedure body reaches a client bundle.
-import { Json, JsonField, JNull } from "std/json"
+import { Json, JsonField, JNull, JObj } from "std/json"
 import { parseJson } from "std/json/reader"
 import { fieldAt, fieldsOf, tagOf } from "std/json/decoder"
 import { readFile, listDir } from "std/files"
@@ -556,7 +581,8 @@ gen fn rpcScan(dir: String, prefix: String) -> Array<RpcModule> {
     return out
 }
 
-/// `path` parsed as JSON, or `JNull` when it is absent or malformed; a missing config is normal.
+/// `path` parsed as JSON, or `JNull` when it is absent, which is normal, or malformed, which
+/// [`rpcConfigErr`] reports.
 gen fn rpcReadJson(path: String) -> Json {
     let text = match readFile(path) {
         Ok(t) => t,
@@ -601,6 +627,63 @@ gen fn rpcConfig(dir: String) -> RpcConfig {
     let nested = fieldAt(fieldsOf(doc), "rpc")
     let applied = rpcApplyConfig(cfg, doc)
     return rpcApplyConfig(applied, nested)
+}
+
+/// What is wrong in the config `doc` of an api with the procedures `keys`, or `""`. `inner`
+/// says that `doc` is in the `rpc` field of a wrapper.
+fn rpcConfigFault(doc: Json, keys: Array<String>, inner: Bool) -> String {
+    if let JObj(_) = doc {} else {
+        return "the config is no object"
+    }
+    for f in fieldsOf(doc) {
+        let text = tagOf(f.value)
+        if f.key == "rpc" && !inner {
+            let fault = rpcConfigFault(f.value, keys, true)
+            if fault != "" {
+                return fault
+            }
+        } else if f.key == "prefix" {
+            if !text.startsWith("/") || text.endsWith("/") {
+                return "`prefix` is a path such as `/api`, with a slash before it and none after it"
+            }
+        } else if f.key == "path" {
+            if text == "" {
+                return "`path` is a text such as `{module}/{name}`"
+            }
+        } else if f.key == "pin" {
+            for pin in fieldsOf(f.value) {
+                if !keys.includes(pin.key) {
+                    return "`pin` names `\{pin.key}`, and no such procedure exists"
+                }
+                if !tagOf(pin.value).startsWith("/") {
+                    return "the pin of `\{pin.key}` is no path: it starts with `/`"
+                }
+            }
+        } else {
+            return "`\{f.key}` is no setting: they are `prefix`, `path` and `pin`"
+        }
+    }
+    return ""
+}
+
+/// What is wrong in the `rpc.json` of `dir`, reported at the file, or `None`.
+gen fn rpcConfigErr(dir: String, mods: Array<RpcModule>) -> Option<Code> {
+    let file = dir + "/rpc.json"
+    let text = readFile(file) ?? ""
+    if text == "" {
+        return None
+    }
+    let mut keys: Array<String> = []
+    for m in mods {
+        for f in moduleInterface(m.modPath).functions {
+            keys.push(m.rel + "/" + f.name)
+        }
+    }
+    let fault = match parseJson(text) {
+        Ok(doc) => rpcConfigFault(doc, keys, false),
+        Err(why) => why,
+    }
+    return if fault == "" { None } else { Some(report(Error, file, 1, 1, fault)) }
 }
 
 fn rpcTemplatePath(cfg: RpcConfig, rel: String, name: String) -> String {
@@ -673,6 +756,20 @@ gen fn rpcValidateAll(mods: Array<RpcModule>) -> Option<Code> {
         Some(_) => typeClash,
         None => rpcQualifiedCollision(mods),
     }
+}
+
+/// [`rpcClientName`] for each module of a directory.
+gen fn rpcClientNames(mods: Array<RpcModule>) -> Option<Code> {
+    for m in mods {
+        let err = rpcClientName(moduleInterface(m.modPath))
+        match err {
+            Some(_) => {
+                return err
+            },
+            None => {},
+        }
+    }
+    return None
 }
 
 /// One type name the directory defines, its canonical declaration, and the declaring file.
@@ -862,10 +959,13 @@ fn rpcHasPair(mods: Array<String>, names: Array<String>, spec: String, name: Str
     return false
 }
 
-/// The first objection to an api directory: each module against `Api`, then the
+/// The first objection to an api directory: each module against `Api`, then its `rpc.json`, then the
 /// config's routes against each other.
-gen fn rpcRefusal(mods: Array<RpcModule>, cfg: RpcConfig) -> Option<Code> {
-    return match rpcValidateAll(mods) {
+gen fn rpcRefusal(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Option<Code> {
+    if let Some(err) = rpcValidateAll(mods) {
+        return Some(err)
+    }
+    return match rpcConfigErr(dir, mods) {
         Some(err) => Some(err),
         None => rpcCollision(rpcRoutesOf(mods, cfg)),
     }
@@ -875,7 +975,11 @@ gen fn rpcRefusal(mods: Array<RpcModule>, cfg: RpcConfig) -> Option<Code> {
 gen fn rpcDirForm(dir: String, client: Bool) -> Code {
     let mods = rpcScan(dir, "")
     let cfg = rpcConfig(dir)
-    return match rpcRefusal(mods, cfg) {
+    let why = match rpcRefusal(dir, mods, cfg) {
+        Some(err) => Some(err),
+        None => if client { rpcClientNames(mods) } else { None },
+    }
+    return match why {
         Some(err) => err,
         None => if client { rpcDirClient(dir, mods, cfg) } else { rpcDirServer(dir, mods, cfg) },
     }
@@ -892,7 +996,7 @@ gen fn rpcDirServer(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
 
         """
     out = out + rpcDirImports(mods) + vyrn"""
-        import { Request, Response } from "std/http"
+        import { Request as RpcHttpRequest, Response as RpcHttpResponse } from "std/http"
 
         type RpcIssues = { issues: Array<Issue> }
 
@@ -959,7 +1063,7 @@ export to "std/web/openapi" gen fn rpcMounted(source: String) -> Result<RpcMount
     }
     let mods = rpcScan(source, "")
     let cfg = rpcConfig(source)
-    if let Some(err) = rpcRefusal(mods, cfg) {
+    if let Some(err) = rpcRefusal(source, mods, cfg) {
         return Err(err)
     }
     let mut operations: Array<RpcOperation> = []
@@ -1031,7 +1135,11 @@ gen fn rpcDirClient(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
 /// root swaps one import line.
 export gen fn clientInProcess(dir: String) -> Code {
     let mods = rpcScan(dir, "")
-    return match rpcValidateAll(mods) {
+    let why = match rpcValidateAll(mods) {
+        Some(err) => Some(err),
+        None => rpcClientNames(mods),
+    }
+    return match why {
         Some(err) => err,
         None => rpcDirInProcess(mods),
     }
@@ -1058,6 +1166,37 @@ gen fn rpcDirInProcess(mods: Array<RpcModule>) -> Code {
 test "rpcQualified camel-joins the relative path and the export name" {
     assertEq(rpcQualified("orders/refund", "run"), "ordersRefundRun")
     assertEq(rpcQualified("pastes", "list"), "pastesList")
+}
+
+/// The fault of the config `text` in an api with one procedure, `acct/pay`.
+fn faultOf(text: String) -> String {
+    return match parseJson(text) {
+        Ok(doc) => rpcConfigFault(doc, ["acct/pay"], false),
+        Err(why) => "no JSON",
+    }
+}
+
+test "a config of an api says only what the router reads" {
+    for fine in [
+        "{}",
+        "{\"prefix\": \"/api\", \"path\": \"{name}\", \"pin\": {\"acct/pay\": \"/pay\"}}",
+        "{\"rpc\": {\"prefix\": \"/api\"}}",
+    ] {
+        assertEq(faultOf(fine), "")
+    }
+    for broken in [
+        "{\"prefix\": \"/api\",}",
+        "[]",
+        "{\"prefx\": \"/api\"}",
+        "{\"prefix\": \"api\"}",
+        "{\"prefix\": \"/api/\"}",
+        "{\"path\": 1}",
+        "{\"pin\": {\"acct/pya\": \"/pay\"}}",
+        "{\"pin\": {\"acct/pay\": \"pay\"}}",
+        "{\"rpc\": {\"rpc\": {}}}",
+    ] {
+        assert(faultOf(broken) != "")
+    }
 }
 
 test "distinct module/export pairs can derive one qualified name" {
