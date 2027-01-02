@@ -12,6 +12,12 @@ static inline void vyrn_take(int64_t at, int64_t count, int64_t release, int64_t
         (void*)(uintptr_t)at, (uint64_t)count, (uint64_t)number);
 }
 
+/* Ends the program because of `why`, a text of a call that another thread made. */
+void vyrn_stop(const char* why);
+static inline void vyrn_fail(int64_t why) {
+    vyrn_stop((const char*)(uintptr_t)why);
+}
+
 /* Copies `n` bytes for the library that called a function of the program, which gives them back
    with the function that stands first. 0 if there is no memory. */
 static inline int64_t vyrn_give(const uint8_t* from, unsigned _BitInt(31) n) {

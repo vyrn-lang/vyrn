@@ -1,0 +1,53 @@
+/// Waits for a call of a foreign library that runs on a thread of its own.
+///
+/// The compiler writes the calls of this module around a declaration with `effects waits`, so no
+/// module but the one of a GPU's table may import it.
+
+export module to "./foreign-work", "std/gpu/device-table"
+
+import { Handed, lent, taken } from "std/runtime/foreign"
+import { holdOn, letGo } from "std/task"
+
+/// Calls a function of a library on a thread of the host and waits for it while the program runs
+/// other tasks. `request` is 24 bytes: the function's address and its two arguments.
+intrinsic fn hostForeign(request: Array<UInt8>) -> Array<UInt8> effects waits
+
+/// Ends the program because of the text at `why`, which ends in a NUL.
+extern "vyrn" fn vyrn_fail(why: Int64)
+
+/// `hostForeign` of the function at `words[from]` with the two arguments after it.
+export fn calledAside(words: Array<Int64>, from: Int64) {
+    let mut request: Array<UInt8> = []
+    for k in 0..24 {
+        request.push(UInt8(words[from + k / 8] >> (k % 8 * 8) & 255))
+    }
+    let done = await hostForeign(request)
+}
+
+/// Starts a call that nothing can stop: what it is lent has to stay until it ends. If the task is
+/// cancelled meanwhile, `ended` ends it.
+export fn begin() {
+    await holdOn()
+}
+
+/// Runs the call that `Job` of `std/foreign` describes, at `job`, and answers what it put in slot
+/// 0, `size` bytes of it.
+export fn worked<T>(job: Int64, size: Int64) -> T {
+    let head: Array<Int64> = lent(job, 2, 16)
+    await calledAside([head[0], job, 0], 0)
+    let why: Array<Int64> = lent(job + 16, 1, 8)
+    if why[0] != 0 {
+        vyrn_fail(why[0])
+    }
+    let slot: Handed<T> = Handed { words: [job + 24, 1, size, head[1], job] }
+    let mut value = taken(slot)
+    return value.swapRemove(0)
+}
+
+/// Reads `x`, which a library was lent, so that it stays until then.
+export fn still<T>(x: T) {}
+
+/// Ends what `begin` started.
+export fn ended() {
+    await letGo()
+}

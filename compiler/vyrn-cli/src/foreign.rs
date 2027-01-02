@@ -459,6 +459,7 @@ const BUILT_IN: &[(&str, &str, Call)] = &[
     ("gpu", "vyrn_gpu_work", work),
     ("vyrn", "vyrn_take", take),
     ("vyrn", "vyrn_give", give),
+    ("vyrn", "vyrn_fail", fail),
 ];
 
 /// `vyrn_take` of `std/c/kept.h` in that shape.
@@ -478,6 +479,12 @@ unsafe extern "C" fn take(memory: *mut u8, slots: *mut u64) -> *const std::ffi::
         }
     }
     std::ptr::null()
+}
+
+/// `vyrn_fail` in that shape.
+unsafe extern "C" fn fail(_: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
+    // SAFETY: the address of a text that stays, which a library said.
+    unsafe { *slots as usize as *const std::ffi::c_char }
 }
 
 /// What `vyrn_give` of `std/c/kept.h` answers, before the bytes.

@@ -79,6 +79,22 @@ meter_each(m, value -> print(value))
 
 If C calls it later, or on another thread, the program ends with a message.
 
+## Let other tasks run {#waits}
+
+A call blocks all tasks until it returns. For a function that takes long, write `effects waits`. The call then runs on another thread, and you `await` it:
+
+```vyrn
+extern "meter" fn meter_scan(from: Int32, to: Int32) -> Float64 effects waits
+
+fn scan() -> Float64 {
+    return await meter_scan(0, 1000)
+}
+```
+
+Calls can then run at the same time. Check in the documentation of the library that it allows this, because the compiler cannot.
+
+Another thread costs about 25 microseconds, so leave short calls as they are.
+
 ## Wrap it in a type {#wrap}
 
 A function cannot be exported. The module exports a type instead:
@@ -129,7 +145,7 @@ fn main() -> Int64 {
 
 - C code can write outside its memory. Vyrn cannot prevent that.
 - C must not keep a `String` or an array after the call, because Vyrn frees it.
-- A call to C blocks all tasks until it returns.
+- Calls with `effects waits` can run at the same time. The library must allow it.
 
 A program that calls C needs `clang` to build and to run with `vyrn run`. It cannot be built for WebAssembly.
 

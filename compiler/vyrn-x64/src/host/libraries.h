@@ -22,6 +22,12 @@ void vyrn_x64_c_vyrn_take(const void* none, u64 at, u64 count, u64 release, u64 
     if (release) ((void (*)(void*, u64, u64))(uintptr_t)release)((void*)(uintptr_t)at, count, number);
 }
 
+/* `vyrn_fail` of `std/c/kept.h`. */
+void vyrn_x64_c_vyrn_fail(const void* none, u64 why) {
+    (void)none;
+    stop((const char*)(uintptr_t)why);
+}
+
 /* `vyrn_give` of `std/c/kept.h`. */
 u64 vyrn_x64_c_vyrn_give(const void* none, guest from, u64 n) {
     (void)none;

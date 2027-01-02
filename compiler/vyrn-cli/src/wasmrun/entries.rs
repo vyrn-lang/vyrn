@@ -8,7 +8,7 @@ use wasmtime::{Memory, MemoryType};
 
 /// The store the entries of a session run in.
 pub struct Entries {
-    store: Store<Host>,
+    store: Opened,
     /// Made with the first entry, whose module says how wide an address is.
     memory: Option<Memory>,
     run: Run,
@@ -71,7 +71,7 @@ impl Entries {
         let gen = vyrn_genwasm::GenState::default();
         let store = wasi::store(engine(Gauge::Stop), &policy, &run.argv, gen, extra)?;
         Ok(Entries {
-            store,
+            store: Opened::new(store),
             memory: None,
             run,
         })

@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 pub mod shapes;
+pub mod waits;
 
 pub fn narrow(a: i8, b: u8, c: i16, d: u16, e: i32, f: u32, g: u64) -> i64 {
     a as i64 + b as i64 + c as i64 + d as i64 + e as i64 + f as i64 + (g >> 32) as i64

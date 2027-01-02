@@ -1,0 +1,4 @@
+extern "z" fn each(f: fn(Int64) -> Int64) -> Int64 effects waits
+extern "z" fn even(x: Int32) -> Bool effects waits + trap
+extern "z" fn odd(x: Int32) -> Bool effects nonsense
+fn main() -> Int64 { return 0 }

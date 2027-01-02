@@ -1,5 +1,6 @@
 #include "shapes.h"
 
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -93,6 +94,14 @@ void each_word(const char* text, void (*see)(const char*)) {
 void counter_visit(counter* c, void* data, void (*see)(counter*, void*)) {
     see(c, data);
     see(NULL, c);
+}
+static atomic_bool gate;
+void open_gate(void) { atomic_store(&gate, true); }
+double gate_total(const double* xs, size_t n) {
+    while (!atomic_load(&gate)) {
+    }
+    atomic_store(&gate, false);
+    return total(xs, n);
 }
 static int64_t (*held)(int64_t);
 void keep(int64_t (*by)(int64_t)) { held = by; }

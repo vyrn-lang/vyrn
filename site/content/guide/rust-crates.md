@@ -87,6 +87,23 @@ pub fn rewrite(text: &str, by: impl Fn(&str) -> String) -> String {
 
 Rust can call the function until `rewrite` returns. A crate that keeps it, or calls it on another thread, does not compile.
 
+## Let other tasks run {#waits}
+
+A call blocks all tasks until it returns. For a function that takes long, write `effects waits`. The call then runs on another thread, and you `await` it:
+
+```vyrn
+extern "images" fn shrink(picture: Array<UInt8>, width: Int64) -> Array<UInt8> effects waits
+
+fn thumbnails(a: Array<UInt8>, b: Array<UInt8>) -> Int64 {
+    let small = await both(fork shrink(a, 200), fork shrink(b, 200))
+    return small.first.length + small.second.length
+}
+```
+
+Both pictures shrink at the same time. rustc refuses a type that may not be used from another thread, such as one that holds an `Rc`.
+
+Another thread costs about 25 microseconds, so leave short calls as they are.
+
 ## Write some Rust yourself {#sources}
 
 Some functions have no form in Vyrn, such as one that returns an iterator of structs. Write a small Rust function around it, and name the file in `sources`:
@@ -113,7 +130,8 @@ The record `Span` is declared in Vyrn alone, and the Rust file uses it as `crate
 ## Good to know {#limits}
 
 - If a Rust function panics, the program ends and prints the message.
-- A call to Rust blocks all tasks until it returns.
+- A call to Rust blocks all tasks until it returns, unless its declaration says `effects waits`.
+- A call that runs on another thread cannot be stopped. A cancelled task ends when the call returns.
 - A program with a crate needs Cargo to build, and to run with `vyrn run`. On Windows it needs `clang` too. It cannot be built for WebAssembly.
 
 See [Projects and dependencies](/tooling/projects.html#c) for the keys of `vyrn.json`.
