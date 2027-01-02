@@ -1,0 +1,10 @@
+// A page calls an `export extern fn` by its name, so a second one of that name is out of reach.
+import * as lib from "./two_modules_export_one_name_to_the_host_lib"
+
+export extern fn refresh() -> Int64 {
+    return 2
+}
+
+fn main() -> Int64 {
+    return lib.answer()
+}

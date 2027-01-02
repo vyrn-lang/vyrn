@@ -1,0 +1,1 @@
+two_modules_export_one_name_to_the_host.vyrn:4:0: `two_modules_export_one_name_to_the_host_lib.vyrn` also has an `export extern fn refresh`, and the host finds a function by its name alone: give one of them another name

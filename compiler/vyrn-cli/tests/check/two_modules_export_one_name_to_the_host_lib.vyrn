@@ -1,0 +1,7 @@
+export extern fn refresh() -> Int64 {
+    return 1
+}
+
+export fn answer() -> Int64 {
+    return 42
+}

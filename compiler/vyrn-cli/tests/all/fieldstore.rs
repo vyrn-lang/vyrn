@@ -1727,3 +1727,24 @@ fn a_loop_over_a_map_asks_for_holes_once() {
     );
     assert_eq!(whole.matches("br").count(), 2, "{body}");
 }
+
+/// A local of the same name makes the link rename the function, which the host does not see.
+#[test]
+fn a_host_finds_an_export_by_the_name_its_module_wrote() {
+    let dir = scratch("host-export-name");
+    let (lib, file) = (dir.join("lib.vyrn"), dir.join("p.vyrn"));
+    std::fs::write(
+        lib,
+        "export extern fn refresh() -> Int64 {\n    return 1\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &file,
+        "import * as lib from \"./lib\"\n\nfn main() -> Int64 {\n    let refresh = 4\n    \
+         return lib.refresh() + refresh\n}\n",
+    )
+    .unwrap();
+    let out = vyrn().arg("emit-wat").arg(&file).output().unwrap();
+    let wat = String::from_utf8_lossy(&out.stdout);
+    assert!(wat.contains("(export \"refresh\""), "{wat}");
+}

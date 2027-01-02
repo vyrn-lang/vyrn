@@ -1250,10 +1250,10 @@ fn compile_linked(
                     roots.push((main, None));
                 }
                 roots.push((sig.index, done.map(|d| d.1)));
-                m.export(&f.name, step);
+                m.export(host_name(program, f), step);
             }
             _ if f.is_export_extern => {
-                m.export(&f.name, sig.index);
+                m.export(host_name(program, f), sig.index);
             }
             _ => {}
         }
@@ -1477,6 +1477,15 @@ fn abi_kind(ty: &Type) -> &'static str {
     }
 }
 
+/// The name the host reaches `f` by: the one its module wrote, or the linked one of a
+/// module the compiler adds, which its host spells in full.
+fn host_name<'a>(program: &'a Program, f: &'a Function) -> &'a str {
+    match f.name.contains('$') {
+        true => &f.name,
+        false => program.spellings.written(&f.name),
+    }
+}
+
 /// Writes the `vyrn:exports` custom section: the declared signature of every function
 /// that crosses the JS boundary, in both directions.
 ///
@@ -1524,14 +1533,14 @@ fn abi_section(
         leb(out, s.len() as u32);
         out.extend_from_slice(s.as_bytes());
     }
-    fn sig(out: &mut Vec<u8>, f: &Function) {
-        name(out, &f.name);
+    let sig = |out: &mut Vec<u8>, f: &Function| {
+        name(out, host_name(program, f));
         name(out, abi_kind(&f.ret));
         leb(out, f.params.len() as u32);
         for p in &f.params {
             name(out, abi_kind(&p.ty));
         }
-    }
+    };
     let exports: Vec<&&Function> = user.iter().filter(|f| f.is_export_extern).collect();
     let imports: Vec<&Function> = (program.functions.iter())
         .filter(|f| f.is_host_import())

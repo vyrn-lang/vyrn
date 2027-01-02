@@ -7615,6 +7615,21 @@ fn resolve_aliases(
         }
     }
 
+    // The host finds an `export extern fn` by the name its module wrote, however the
+    // link names it, so two of one name leave it one it can't reach.
+    let mut to_host: HashMap<&str, &Module> = HashMap::new();
+    let root_last = |m: &&Module| m.key == root_key;
+    let (root, others): (Vec<&Module>, Vec<&Module>) = modules.iter().partition(root_last);
+    for m in others.into_iter().chain(root) {
+        for f in m.program.functions.iter().filter(|f| f.is_export_extern) {
+            let first = *to_host.entry(&f.name).or_insert(m);
+            if crate::guard!(ExportedToHostTwice, home(first) != home(m)) {
+                let rule = rule!(ExportedToHostTwice, name = f.name, first = first.key);
+                errors.push(load_error(&m.key, root_key, f.line, rule));
+            }
+        }
+    }
+
     // Namespace renames: a namespaced module's exports stay out of the
     // flat namespace, so an export whose name another module also declares is
     // renamed to a fresh symbol. `ns.member` and a selective importer both

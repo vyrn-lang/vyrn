@@ -1646,6 +1646,9 @@ rules! {
     DeclaredByBothLinked { name, first, second }
         "`{name}` is declared by both `{first}` and `{second}`, and the link renames \
         neither apart: a module sees both, or the name keeps its spelling, as an `extern` does";
+    ExportedToHostTwice { name, first }
+        "`{first}` also has an `export extern fn {name}`, and the host finds a function by \
+        its name alone: give one of them another name";
     SourceTooLong { src_len } "src_len {src_len} exceeds the input buffer";
     NotUtf8 {} "the source is not valid UTF-8";
     UnicodeEscapeBrace {} "`\\u` must be followed by `{{HEX}}`";
