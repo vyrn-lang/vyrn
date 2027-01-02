@@ -572,12 +572,13 @@ pub enum Role {
     Contains,
     Lanes,
     FromItems,
+    FromArray,
 }
 
 /// The roles whose members the language calls where no body spells them: a
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
 /// fact, a literal, a key probe. `MustUse` and `Scoped` have no members, and a program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 14] = [
+const UNSPELLED: [Role; 15] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -592,7 +593,11 @@ const UNSPELLED: [Role; 14] = [
     Role::Contains,
     Role::Lanes,
     Role::FromItems,
+    Role::FromArray,
 ];
+
+/// The roles an array literal is a value of a type by: of any length, and of the one the type has.
+pub const FROM_LITERAL: [Role; 2] = [Role::FromItems, Role::FromArray];
 
 /// Whether `name` is the protocol of a role in [`UNSPELLED`] or of an
 /// operator, whose member a body calls without its name.
@@ -3160,6 +3165,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Contains",
                 "Lanes",
                 "FromItems",
+                "FromArray",
                 "Div",
                 "Rem",
                 "BitAnd",
@@ -3419,6 +3425,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         let roles = [
             Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
             Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains, Lanes, FromItems,
+            FromArray,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

@@ -10969,7 +10969,7 @@ impl<'a> Builder<'a> {
                 Ok(Rhs::Make(Ctor::Try(name.clone()), vs))
             }
             // A part crosses into its slot's type as a stored value does.
-            // The literal of a type with a `FromItems` impl is the call the
+            // The literal of a type with a `FromItems` or a `FromArray` impl is the call the
             // checker typed (`project::from_items`).
             Expr::ArrayLit { .. } if let Some(call) = self.array_call(e) => self.rhs(call, out),
             Expr::ArrayLit { elems, line, id: _ } => {

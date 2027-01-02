@@ -441,6 +441,11 @@ impl Expansions {
         for (_, b) in t.stores.iter_mut().filter(|(k, _)| held(k)) {
             put(b, &mut f);
         }
+        for (_, made) in t.arrays.iter_mut().filter(|(k, _)| held(k)) {
+            for (_, e) in made {
+                put(e, |e| expr(e, &mut f));
+            }
+        }
     }
 
     /// Returns the literal [`Expansions::schema`] expanded for `call`.

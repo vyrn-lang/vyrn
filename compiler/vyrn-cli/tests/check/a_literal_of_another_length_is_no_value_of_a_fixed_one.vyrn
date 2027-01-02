@@ -1,0 +1,12 @@
+type Spot<N: UInt32> = { at: Array<Float64, N> }
+
+impl<N: UInt32> FromArray for Spot<N> {
+    fn fromArray(items: consume Array<Float64, N>) -> Spot<N> { return Spot { at: items } }
+}
+
+fn main() -> Int64 {
+    let good: Spot<2> = [1.0, 2.0]
+    let bad: Spot<2> = [1.0, 2.0, 3.0]
+    let text: Spot<2> = ["a", "b"]
+    return 0
+}

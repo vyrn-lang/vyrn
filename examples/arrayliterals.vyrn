@@ -1,4 +1,5 @@
-// An array literal builds a value of any type with a `FromItems` impl.
+// An array literal builds a value of any type with a `FromItems` impl, or a `FromArray` impl
+// for a type that fixes how many elements it takes.
 
 import { print } from "std/io"
 import { Set } from "std/collections/set"
@@ -18,6 +19,32 @@ impl<T> FromItems for Stack<T> {
 }
 
 type Names = Stack<String>
+
+type Point<N: UInt32> = { at: Array<Float32, N> }
+type Spot = Point<2>
+
+impl<N: UInt32> FromArray for Point<N> {
+    fn fromArray(items: consume Array<Float32, N>) -> Point<N> {
+        return Point { at: items }
+    }
+}
+
+type Line<N: UInt32> = { from: Point<N>, to: Point<N> }
+
+fn dot<N: UInt32>(p: Point<N>, q: Point<N>) -> Float32 {
+    let mut sum: Float32 = 0.0
+    for i in 0..p.at.length {
+        sum += p.at[i] * q.at[i]
+    }
+    return sum
+}
+
+impl<N: UInt32> Point<N> {
+    // The first number, `by` times.
+    fn first(self, by: Int64 = 2) -> Int64 {
+        return by * Int64(self.at[0])
+    }
+}
 
 fn total(s: Stack<Int64>) -> Int64 {
     let mut sum = 0
@@ -55,6 +82,15 @@ fn main() -> Int64 {
     let step = steps.items[0]
     print(step(1))
     print(pair("p\{1}", "q\{2}").items[1])
+
+    // Two numbers are a `Spot`, and three are not. A record's field expects its type.
+    let here: Spot = [1.0, 2.0]
+    print(dot(here, [3.0, 4.0]))
+    let edge: Line<3> = Line { from: [0.0, 0.0, 0.0], to: [1.0, 2.0, 3.0] }
+    print(edge.to.at[2])
+    // An element may be a call that leaves an argument out.
+    let firsts: Set<Int64> = [here.first(), here.first(3)]
+    print(firsts.length)
 
     // With no type to build, a literal is an array.
     let plain = [1, 2]

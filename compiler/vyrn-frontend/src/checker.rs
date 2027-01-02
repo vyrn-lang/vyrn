@@ -5374,10 +5374,8 @@ impl<'a> Checker<'a> {
     /// `ty` builds it, and the impl's type arguments, up to the first that
     /// `ty` leaves open. `None` where no impl is for `ty`.
     fn from_items(&self, ty: &Type) -> Option<(String, Vec<Arg>)> {
-        let role = crate::prelude::Role::FromItems;
-        if !self.impls.has_member(role.name(), ty, role.member(0)) {
-            return None;
-        }
+        let has = |r: &Role| self.impls.has_member(r.name(), ty, r.member(0));
+        let role = crate::prelude::FROM_LITERAL.into_iter().find(has)?;
         let key = crate::types::type_key(ty)?;
         let imp = (self.impls.of_key(&key)).find(|i| i.protocol == role.name())?;
         let mut solved = HashMap::new();
@@ -6842,8 +6840,9 @@ impl<'a> Checker<'a> {
                 };
                 let first = self.expr(&elems[lead], scope, hint, fn_ret)?;
                 // An open parameter settles nothing; the first element does.
+                let settles = |t: &Type| type_still_open(t) && !type_still_open(&first);
                 let mut elem_ty = match elem_expected {
-                    Some(t) if self.is_open_param(&t) => first.clone(),
+                    Some(t) if self.is_open_param(&t) || settles(&t) => first.clone(),
                     other => other.unwrap_or(first.clone()),
                 };
                 // The lead is not typed twice: that doubles what it records.
@@ -10482,6 +10481,14 @@ impl<'a> Checker<'a> {
                 subst.insert(f.clone(), a.clone().into());
             }
             let mut atys: Vec<Type> = vec![Type::Err; args.len()];
+            // What the call is for, which an array literal is read at where no argument says
+            // more: `let b: Box<Float32, 3> = Box.around([0.0, 0.0, 1.0])`.
+            let asked = (expected.filter(|_| args.iter().any(is_literal))).and_then(|want| {
+                let mut from: HashMap<String, Bound> = HashMap::new();
+                self.unify(ret, want, &mut from, line).ok()?;
+                from.retain(|_, t| !still_open(t));
+                Some(from)
+            });
             // Pass 1: the non-`fn` arguments bind first, so the lambda in
             // `map<T, U>(xs: Array<T>, f: fn(T) -> U)` sees a concrete `T` and
             // its body infers `U`.
@@ -10498,7 +10505,10 @@ impl<'a> Checker<'a> {
                 }
                 // The parameter type is the expectation, so a bare `None`,
                 // `Ok`, `Err` or `[]` types from it.
-                let want = crate::types::substitute(pty, &subst);
+                let mut want = crate::types::substitute(pty, &subst);
+                if let (Some(from), true) = (&asked, is_literal(arg)) {
+                    want = crate::types::substitute(&want, from);
+                }
                 // An unsolved bare parameter is no expectation: a `match`
                 // would unify its arms against `T`. Other shapes still name
                 // their constructor.
@@ -12175,13 +12185,21 @@ fn mentions_param(ty: &Type, is: impl Fn(&str) -> bool) -> bool {
 /// Whether `b` mentions a parameter that a call or a literal around it renamed
 /// apart ([`Checker::rename_apart`]) and has not solved.
 fn still_open(b: &Bound) -> bool {
-    let mut found = false;
-    let mut see = |n: &str| found |= n.contains('\'');
     match b {
-        Bound::Type(t) => crate::types::each_param(t, &mut see),
-        Bound::Const(n) => n.each_param(&mut |p| see(p)),
-        _ => {}
+        Bound::Type(t) => type_still_open(t),
+        Bound::Const(n) => {
+            let mut found = false;
+            n.each_param(&mut |p| found |= p.contains('\''));
+            found
+        }
+        _ => false,
     }
+}
+
+/// [`still_open`] of a type.
+fn type_still_open(t: &Type) -> bool {
+    let mut found = false;
+    crate::types::each_param(t, &mut |p| found |= p.contains('\''));
     found
 }
 
