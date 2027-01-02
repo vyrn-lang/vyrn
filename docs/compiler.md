@@ -990,8 +990,9 @@ The module's shape:
   A body waits when its core holds an awaited call and the program waits.
   Each awaited call row is a resume point, numbered in source order; one
   into a frame that does not wait is a plain call, never suspended at. A
-  suspension saves every local into the frame (`Frame::save_locals`) and
-  returns. A resume restores them, and at each structured construct on the
+  suspension saves into the frame each local that the body may read before it
+  writes it (`Frame::save_locals`, `live::first_read`), or every local in a
+  debugger's module, and returns. A resume restores them, and at each structured construct on the
   path to the point a `br_table` enters the arm that holds it
   (`Fn_::resume_dispatch`), so no relooper exists. A cancelled callee sends
   the caller down the row's cancellation edge, then out with status 1
@@ -1433,19 +1434,30 @@ cancellation runs what unblocks it (`vyrn_op_blocks`, `Abort::blocks`).
 `hostSocket`'s request is an operation on the module's sockets: `lookup` a
 host's addresses; `connect`, `listen` or `bind` an address, a host as digits and
 a port, or a path and no port for a Unix socket; `accept`; `read`, `write` and
-`finish` a connection; `receive` and `send` datagrams; or `close`. A socket is a
-number. A reply is `ok` and what the operation gives, or `error`, the word that
+`finish` a connection; `answer` on one, which writes an answer and then reads the
+next request within a time, or answers `late`; `enough`, after which a connection's
+reads end as if the other side sent no more; `receive` and `send` datagrams; or
+`close`. A socket is a number. A reply is `ok` and what the operation gives, or `error`, the word that
 `std/sockets` reads as a `NetError`, and the system's sentence. `std/sockets` packs them
 all, `std/web/server` stands on it and `std/web/http-messages` reads HTTP, so a host holds no
 protocol: the embedded one is `vyrn-cli/src/sockets.rs`, the native one
 `wasi_socket.c`.
 
 No socket blocks. An operation runs as far as it can when it starts; one that has
-to wait says for what, and the event loop polls all of those at once
+to wait says for what, and the event loop waits for all of those at once
 (`fetch::Net::wait`, `vyrn_op_wait`) and runs each again when its socket is ready
-or its time came. So a connection that waits costs no thread, a read waits beside
-a write, and a cancelled read leaves its bytes for the next. A name lookup alone
-takes a thread, whose reply wakes the poll through a socket of the loop's own.
+or its time came. A native program hears only of the sockets with news, so a silent
+connection costs it nothing. On Linux (`epoll`) and macOS (`kqueue`) it names each
+socket to the system once. On Windows 11 it does so too for the
+sockets it reads (`ProcessSocketNotifications`). Every other wait there, and each one on
+Windows 10, leaves one request with the driver of the system's sockets (AFD). Both
+answer at a completion port.
+The embedded host hands the whole list to `poll` each time. So a connection that waits costs no thread, a read waits beside
+a write, and a cancelled read leaves its bytes for the next. While replies are
+there, the loop polls once for each batch the last poll found and 16 replies more,
+so a program that never waits holds up no socket. The native host keeps the lines of
+`answer` for standard error until it polls, and writes them in one call. A name lookup alone
+takes a thread, whose reply wakes the loop, through a socket of its own or the completion port.
 
 `hostTls` turns bytes into bytes and touches no socket, so each of its operations
 is done when it starts: a `step` takes what came off the wire and what the

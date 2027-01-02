@@ -26,8 +26,8 @@ pub struct Net {
     watched: Vec<Watch>,
     /// The replies not yet delivered, in arrival order.
     held: VecDeque<(i64, Vec<u8>, Undo)>,
-    /// The replies delivered since the sockets were last looked at.
-    since: u32,
+    /// How many more replies are delivered before the sockets are looked at.
+    turns: usize,
     /// Whether a [`Bell`] rang since [`Net::rang`] was last asked.
     rung: bool,
     /// The sockets the module holds.
@@ -118,10 +118,10 @@ impl Bell {
 pub type Job = Box<dyn FnOnce(&Abort) -> Vec<u8> + Send>;
 
 impl Net {
-    /// How many replies are delivered before the sockets are looked at again
-    /// while more replies are there: operations that never wait hold up none
-    /// that do.
-    const TURNS: u32 = 16;
+    /// How many replies are delivered, beside those the last look at the sockets
+    /// found, before the next one while more replies are there: operations that
+    /// never wait hold up none that do.
+    const TURNS: usize = 16;
 
     /// No request in flight; `test_roots` are trusted beside `webpki-root-certs`.
     pub fn new(test_roots: Vec<Vec<u8>>) -> Self {
@@ -138,7 +138,7 @@ impl Net {
             parked: Vec::new(),
             watched: Vec::new(),
             held: VecDeque::new(),
-            since: 0,
+            turns: 0,
             rung: false,
             tls: Clients::new(test_roots),
             sessions: Sessions::default(),
@@ -161,7 +161,7 @@ impl Net {
     pub fn socket(&mut self, id: i64, request: Vec<u8>) {
         let step = self.sockets.start(&request);
         self.begin(id, step);
-        if let Some(conn) = self.sockets.closed.take() {
+        if let Some(conn) = self.sockets.woken.take() {
             self.again(|p| p.act.of() == Some(conn));
         }
     }
@@ -319,7 +319,7 @@ impl Net {
             }
             return;
         }
-        self.since = 0;
+        self.turns = self.held.len() + Net::TURNS;
         let now = Instant::now();
         // A write that ended made the next one on its connection due.
         for conn in std::mem::take(&mut self.sockets.turns) {
@@ -348,6 +348,7 @@ impl Net {
                 self.retry(k);
             }
         }
+        self.turns = self.held.len() + Net::TURNS;
     }
 
     /// The next reply, waited for at most `left`, or until one comes when
@@ -361,7 +362,7 @@ impl Net {
         let mut last = false;
         loop {
             self.gather();
-            if self.since >= Net::TURNS && !self.parked.is_empty() {
+            if self.turns == 0 && !self.parked.is_empty() {
                 self.wait(Some(Duration::ZERO));
             }
             if self.rung {
@@ -376,7 +377,7 @@ impl Net {
             };
             if let Some(got) = at.and_then(|at| self.held.remove(at)) {
                 self.flying.remove(&got.0);
-                self.since += 1;
+                self.turns = self.turns.saturating_sub(1);
                 return Some((got.0, got.1));
             }
             if self.flying.is_empty() || last {

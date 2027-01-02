@@ -7,9 +7,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <winternl.h>
 typedef SOCKET sock_t;
-typedef WSAPOLLFD poll_t;
-#define sock_poll WSAPoll
 #define NO_SOCK INVALID_SOCKET
 #define sock_close closesocket
 #define SHUT_BOTH SD_BOTH
@@ -19,12 +18,15 @@ typedef WSAPOLLFD poll_t;
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
+#ifdef __linux__
+#include <sys/epoll.h>
+#else
+#include <sys/event.h>
+#endif
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
 typedef int sock_t;
-typedef struct pollfd poll_t;
-#define sock_poll poll
 #define NO_SOCK (-1)
 #define sock_close close
 #define SHUT_BOTH SHUT_RDWR
@@ -77,8 +79,11 @@ SHARED void put_s(struct buf* b, const char* s) {
 /* One field of the host boundary's encoding. */
 SHARED void field(struct buf* b, const void* p, size_t n) {
     char len[24];
-    snprintf(len, sizeof len, "%zu:", n);
-    put_s(b, len);
+    size_t at = sizeof len, left = n;
+    len[--at] = ':';
+    do len[--at] = (char)('0' + left % 10);
+    while (left /= 10);
+    put(b, len + at, sizeof len - at);
     put(b, p, n);
 }
 
@@ -100,8 +105,7 @@ SHARED size_t fields(const uint8_t* p, size_t n, struct span** out) {
             len = len * 10 + (size_t)(p[j++] - '0');
         }
         if (j == i || j == n || p[j] != ':' || len > n - j - 1) return 0;
-        *out = realloc(*out, (k + 1) * sizeof **out);
-        if (!*out) oom();
+        if (k % 8 == 0 && !(*out = realloc(*out, (k + 8) * sizeof **out))) oom();
         (*out)[k].p = p + j + 1;
         (*out)[k++].n = len;
         i = j + 1 + len;
@@ -121,11 +125,14 @@ struct op {
     int64_t id;
     uint8_t* bytes;
     size_t len;
+    struct span* f; /* the fields of `bytes`, once `now` split them */
+    size_t nf;
     int (*now)(struct op*);
     void (*run)(struct op*);
     /* What an operation that waits keeps between two calls of `now`. */
     size_t sent;       /* how much of a write went out */
     int began;         /* whether `now` ran before */
+    int wrote;         /* whether an exchange sent its bytes and reads */
     uint64_t deadline; /* when what it does ends, in `vyrn_ms` */
     /* What it waits for: `at` becomes ready for `events`, where `at` is one, or
        the time is `until`, where that is not 0. `of` is the number it is on. */
@@ -133,7 +140,9 @@ struct op {
     short events;
     uint64_t until;
     size_t of;
-    size_t place; /* where it is parked, from 1 */
+    size_t place;             /* where it is parked, from 1 */
+    struct op *kin, *beside; /* the next that is parked on `of`, and on `at` */
+    struct news* asked;      /* what it asked of Windows while it is parked */
     void (*stop)(intptr_t);
     void (*end)(intptr_t);
     intptr_t on;
@@ -161,8 +170,19 @@ int vyrn_op_on(struct op* q, sock_t s, int close);
    back what a cancelled operation took. */
 void vyrn_ops_again(size_t of);
 
+/* The parked `q` is due at the event loop's next look. */
+void vyrn_op_due(struct op* q);
+
+/* A read of `s` filled its room, so more may be there. */
+void vyrn_sock_more(sock_t s);
+
 /* Milliseconds that only grow. */
 uint64_t vyrn_ms(void);
+
+/* Keeps `n` bytes for standard error until the event loop waits, and writes those
+   it keeps. What else writes there calls `vyrn_say` first, so the order holds. */
+void vyrn_keep(const void* p, size_t n);
+void vyrn_say(void);
 
 /* No call on `s` waits from here, and no child process inherits it. */
 void vyrn_sock_open(sock_t s);

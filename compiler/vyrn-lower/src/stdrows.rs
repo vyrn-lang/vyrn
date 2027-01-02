@@ -1678,11 +1678,14 @@ mod tests {
     /// `panic` is its fixed trap, never stamped with a site.
     #[test]
     fn a_stored_row_names_its_sites_as_the_importer_does() {
-        let calls = row_calls("runtime.vyrn", "intStr");
-        assert!(calls.iter().any(|c| c == "panic"), "intStr calls {calls:?}");
+        let calls = row_calls("runtime.vyrn", "arenaAlloc");
+        assert!(
+            calls.iter().any(|c| c == "panic"),
+            "arenaAlloc calls {calls:?}"
+        );
         assert!(
             !calls.iter().any(|c| c.contains("panicAt")),
-            "intStr calls {calls:?}"
+            "arenaAlloc calls {calls:?}"
         );
     }
 
