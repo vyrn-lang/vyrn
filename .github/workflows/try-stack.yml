@@ -36,5 +36,7 @@ jobs:
             compiler/vyrn-genwasm
           shared-key: checks
           save-if: false
+      - name: Build
+        run: cd compiler && cargo test --quiet -p vyrn-cli --no-run
       - name: The tests
         run: cd compiler && sh ../scripts/ci/nextest.sh debug run --no-fail-fast -E 'package(vyrn-cli) & test(/^boundaries::/)'
