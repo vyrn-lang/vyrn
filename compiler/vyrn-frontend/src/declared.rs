@@ -662,9 +662,10 @@ fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
             if seen.contains(ty) {
                 return true;
             }
-            // An undeclared name owns nothing. `Code` is such a name: a handle
-            // into the generator's piece arena, with nothing guest-side to free.
-            let Some(d) = types.decl(n) else {
+            // No program declares a record of generation alone. Any other undeclared name
+            // owns nothing: `Code` is a handle into the generator's piece arena, with
+            // nothing guest-side to free.
+            let Some(d) = types.decl(n).or_else(|| crate::prelude::gen_record(n)) else {
                 return false;
             };
             // What its `release` ends counts as heap: a file, a socket or a C

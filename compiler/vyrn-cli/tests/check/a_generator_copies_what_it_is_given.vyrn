@@ -1,0 +1,12 @@
+// A copy of a record that only generation reads shares no memory with it.
+import { show, Mark } from "./copied_parts_gen"
+
+@show
+type Box = {
+    @Mark { text: "hi" }
+    n: Int64,
+}
+
+fn main() -> Int64 {
+    return shown().byteLength
+}
