@@ -938,6 +938,9 @@ fn fragLookaround(bd: modify Builder, pattern: String, l: rx.RegexLook) -> Frag 
         bd.dotAll = dotAll
         bd.lines = lines
         k = addLook(bd, key, behind, f, bd.irregular == irregular)
+    } else if !bd.lookRegular[k] {
+        // A body around this one has no pass either, though it did not build it.
+        bd.irregular = bd.irregular + 1
     }
     return fragAssert(bd, k, negate)
 }
@@ -3905,6 +3908,17 @@ test "a whole match backtracks where the pattern needs it" {
     assert(matchesWhole("", "(a?)\\1"))
     assert(matchesWhole("aa", "(a?)\\1"))
     assert(!matchesWhole("a", "(a)\\1"))
+}
+
+test "a body that asserts a backtracking body twice built once backtracks" {
+    for look in ["(?=(?>a|ab)c)", "(?<=(?>a|ab))", "(?=a*+a)"] {
+        let twice = rxOf("(?:" + look + "|x)(?=" + look + "a)a|.(?=" + look + ")")
+        for l in twice.looks {
+            assertEq(l.regular, false)
+        }
+    }
+    assertEq(firstMatch("(?=(?>a|ab)c)a|(?=(?=(?>a|ab)c)a)a", "abc"), "none")
+    assertEq(firstMatch("(?=(?>a)b)(?=(?=(?>a)b)a)a", "ab"), "0..1")
 }
 
 test "an atomic group and a possessive repeat keep what they took" {
