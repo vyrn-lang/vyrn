@@ -1,0 +1,6 @@
+type Box<T> = { x: T }
+export type Meters = Box<Int64>
+impl<T> Box<T> {
+    fn of(x: consume T) -> Box<T> { return Box { x: x } }
+    fn unit(self) -> String { return "m" }
+}

@@ -1,0 +1,11 @@
+// Each module keeps its own record `Box` private and exports an alias of it.
+import { Inches } from "./aliases_of_two_records_of_one_name_each_keep_their_functions_a_lib"
+import { Meters } from "./aliases_of_two_records_of_one_name_each_keep_their_functions_b_lib"
+import { assertEq } from "std/assert"
+
+test "each alias calls the functions of the record it names" {
+    assertEq(Inches.of(1).unit(), "in")
+    assertEq(Meters.of(2).unit(), "m")
+}
+
+fn main() -> Int64 { return 0 }

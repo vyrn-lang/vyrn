@@ -687,9 +687,31 @@ fn build_by_alias(program: &mut Program, aliases: &HashMap<String, TypeDecl>) {
         Type::App(Head::Decl(r), args) => Some((r.to_string(), args)),
         _ => None,
     };
-    let owned: HashSet<String> = (program.functions.iter())
-        .filter(|f| crate::ast::owner_of(&f.name).is_some())
-        .map(|f| f.name.to_string())
+    // Each own function by its type's module and its written name: two modules may each
+    // declare a type of one name, and a link renames the two and their functions apart.
+    let spellings = &program.spellings;
+    let home = |m: &Option<crate::ast::Name>| {
+        (m.as_deref().map(crate::loader::declares_for))
+            .filter(|m| *m != spellings.root)
+            .map(str::to_string)
+    };
+    let owned: HashMap<(Option<String>, String), crate::ast::Name> = (program.functions.iter())
+        .filter_map(|f| {
+            let written = spellings.written(&f.name);
+            crate::ast::owner_of(written)?;
+            Some(((home(&f.module), written.to_string()), f.name.clone()))
+        })
+        .collect();
+    let homes: HashMap<String, (Option<String>, String)> = (program.type_decls.iter())
+        .filter(|d| {
+            aliases
+                .values()
+                .any(|a| crate::types::decl_name(&a.base) == Some(&*d.name))
+        })
+        .map(|d| {
+            let written = spellings.written(&d.name).to_string();
+            (d.name.to_string(), (home(&d.module), written))
+        })
         .collect();
     let mut build = |e: &mut Expr| match e {
         Expr::StructLit { name, alias, .. } => {
@@ -710,10 +732,12 @@ fn build_by_alias(program: &mut Program, aliases: &HashMap<String, TypeDecl>) {
             if aliases[head.as_str()].type_params.is_empty() && type_args.is_empty() {
                 *type_args = args.as_slice().to_vec();
             }
-            let own = crate::ast::owned_name(&r, name);
-            match owned.contains(&own) {
-                true => (*name, *form) = (own.into(), CallForm::Plain),
-                false => *head = r,
+            let own = homes.get(&r).and_then(|(home, ty)| {
+                owned.get(&(home.clone(), crate::ast::owned_name(ty, name)))
+            });
+            match own {
+                Some(own) => (*name, *form) = (own.to_string(), CallForm::Plain),
+                None => *head = r,
             }
         }
         _ => {}
