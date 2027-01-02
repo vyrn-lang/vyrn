@@ -2969,3 +2969,32 @@ fn the_names_of_a_component_meet_none_of_the_module() {
         "the view of `Match.vyx` is a function `match`, and `match` is a word of the language";
     assert!(out.contains(says), "{out}");
 }
+
+/// Two rules of one weight, the later wins: the caller's class over the component's own.
+#[test]
+fn a_rule_of_the_caller_stands_after_those_of_the_component() {
+    let dir = scratch("sheet");
+    write(
+        &dir.join("comp/kit/Btn.vyx"),
+        "<template>\n<button class=\"b\"><slot/></button>\n</template>\n<style>\n.b { color: red; }\n</style>\n",
+    );
+    write(
+        &dir.join("comp/Widget.vyx"),
+        "<script>\nimport * as kit from components(\"./kit\")\nimport { components } from \"std/vyx\"\n</script>\n\
+         <template>\n<p><kit.Btn class=\"wide\">x</kit.Btn></p>\n</template>\n<style>\n.wide { color: blue; }\n</style>\n",
+    );
+    write(
+        &dir.join("app.vyrn"),
+        "import { components } from \"std/vyx\"\n\
+         import { vyxCss } from components(\"./comp\")\n\
+         import { print } from \"std/io\"\n\
+         fn main() -> Int64 {\n    print(String.join(vyxCss(), \"\"))\n    return 0\n}\n",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    let at = |color: &str| {
+        out.find(color)
+            .unwrap_or_else(|| panic!("no {color}:\n{out}"))
+    };
+    assert!(at("blue") > at("red"), "{out}");
+}

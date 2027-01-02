@@ -11,7 +11,7 @@ A `<style>` block contains plain CSS. Its selectors match elements written in th
 
 [Two components can use the same class name](../../pictures.von#scoped)
 
-The root element of a component also counts as an element of the caller. A caller can set its margin, but not the style of elements inside it.
+The root element of a component also counts as an element of the caller. A caller can set its margin, but not the style of elements inside it. The caller's rules come later in the sheet, so its class wins over the component's own.
 
 ## Reach further {#global}
 

@@ -52,7 +52,7 @@
 /// class the template does not name, unless a `:class` builds classes at run time.
 ///
 /// Every written module exports `vyxCss() -> Array<String>`: one chunk of scoped
-/// rules per component with a block, in directory order, then the chunks of each
+/// rules per component with a block, in directory order, after the chunks of each
 /// components module its scripts import. `std/web/pages`'s router serves the
 /// chunks of every page, layout and error page it routes, each once, at
 /// `/vyx.css` from `route` (the `routes()` mount tree holds pages only), and links that sheet first in every document's head when it holds a
@@ -2603,9 +2603,10 @@ gen fn vyxCssImports(pulls: Array<VyxCssPull>) -> Code {
     return join(out, vyrn"\n")
 }
 
-/// `export fn vyxCss() -> Array<String>`: the scoped rules of each component of
-/// `comps` that has a style block, one chunk each in source order, then the chunks
-/// of each of `pulls`, and of each of the `folders` it calls. `std/web/pages`'s router serves every chunk its pages reach, each
+/// `export fn vyxCss() -> Array<String>`: the chunks of each of `pulls` and of each of the
+/// `folders` it calls, then the scoped rules of each component of `comps` that has a style
+/// block, one chunk each in source order. So a class that a caller puts on a component wins
+/// over a rule of that component. `std/web/pages`'s router serves every chunk its pages reach, each
 /// once, at `/vyx.css`.
 gen fn vyxEmitCss(comps: Array<VyxComp>, pulls: Array<VyxCssPull>, folders: Array<String>) -> Code {
     let mut own: Array<Code> = []
@@ -2635,8 +2636,9 @@ gen fn vyxEmitCss(comps: Array<VyxComp>, pulls: Array<VyxCssPull>, folders: Arra
     let pulled = join(more, vyrn"\n")
     return vyrn"""
         export fn vyxCss() -> Array<String> {
-            let mut out: Array<String> = [\{list}]
+            let mut out: Array<String> = []
             \{pulled}
+            out.append([\{list}])
             return out
         }
         """
