@@ -333,6 +333,11 @@ fn emit_von_refuses_a_name_or_a_number_it_cannot_spell() {
             "VInt(\"1_000\")",
             "is not a usable integer",
         ),
+        (
+            "int-too-large",
+            "VInt(\"18446744073709551616\")",
+            "is not a usable integer",
+        ),
         ("int-empty", "VInt(\"\")", "is not a usable integer"),
         ("float-no-point", "VFloat(\"1\")", "is not a usable float"),
         (
