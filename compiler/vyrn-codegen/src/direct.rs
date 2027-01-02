@@ -9177,7 +9177,8 @@ impl<'p> Fn_<'_, 'p> {
             None => None,
         };
         // `clear` and `copyFrom` release the elements they drop, `copyFrom` gives each copied
-        // element its own heap, and `append` frees the buffer it moved the elements out of.
+        // element its own heap, and `append` frees the buffer it moved the elements out of,
+        // if the array did not take it.
         // `a.copyFrom(a)` moves nothing, so it walks nothing.
         let other = match (verb, arg) {
             ("copyFrom", Some(x)) if self.walks(false, &elem) => {
@@ -9219,10 +9220,11 @@ impl<'p> Fn_<'_, 'p> {
                     self.arr_elems_if(m, b, other, false, to, stride, &elem, line)?;
                 }
             }
-            ("append", Some(x)) => {
+            ("append", Some(x)) => self.moved_if(b, x, to, |c, b| {
                 b.ins(&Instruction::LocalGet(x));
-                b.ins(&Instruction::Call(self.cx.rt.free));
-            }
+                b.ins(&Instruction::Call(c.cx.rt.free));
+                Ok(())
+            })?,
             _ => {}
         }
         b.ins(&Instruction::LocalGet(to));

@@ -3433,6 +3433,48 @@ fn main() -> Int64 {
     assert_eq!(audited_run("copiedpart", src), (Some(0), want.to_string()));
 }
 
+// An array with no block takes the one it appends, and one with a block copies it: each
+// block is freed once.
+#[test]
+fn an_array_takes_the_block_it_appends_or_copies_it() {
+    let src = r#"import { print } from "std/io"
+fn build(n: Int64) -> Array<String> {
+    let mut out: Array<String> = []
+    out.append(["a\{n}", "b"])
+    out.append([])
+    out.append(["c\{n}"])
+    return out
+}
+fn main() -> Int64 {
+    let mut xs: Array<String> = []
+    xs.append([])
+    print(xs.length)
+    for i in 0..3 {
+        xs.append(build(i))
+        xs.push("p\{i}")
+    }
+    print(String.join(xs, " "))
+    let mut kept = ["x\{1}"]
+    let _ = kept.pop()
+    kept.append(build(9))
+    print(String.join(kept, " "))
+    region {
+        let mut r: Array<Int64> = []
+        r.append([1, 2, 3])
+        r.push(4)
+        print(r.length)
+    }
+    let mut big: Array<Array<Int64>> = []
+    big.append([[1], [2, 3]])
+    big[0].append([7])
+    print("\{big[0].length} \{big[1].length}")
+    return 0
+}
+"#;
+    let want = "0\na0 b c0 p0 a1 b c1 p1 a2 b c2 p2\na9 b c9\n4\n2 2\n";
+    assert_eq!(audited_run("taken", src), (Some(0), want.to_string()));
+}
+
 // The bytes of the part are one `memory.copy`, which costs wasmtime one unit of fuel a byte.
 // A turn of a loop for each element costs more than ten.
 #[test]

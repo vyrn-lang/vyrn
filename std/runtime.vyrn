@@ -1246,9 +1246,13 @@ export fn arrReserve(h: Addr, stride: Addr, n: Int64) -> Addr {
 }
 
 /// `append`: the elements of the block `x` after the receiver's; one growth
-/// to the larger of `cap * 2` and the need. The caller frees `x`, which is
-/// never the receiver, because `append` consumes it.
+/// to the larger of `cap * 2` and the need. A receiver with no block takes `x`
+/// for its own. The caller frees `x` if it is not the result; it is never the
+/// receiver, because `append` consumes it.
 export fn arrAppend(h: Addr, stride: Addr, x: Addr) -> Addr {
+    if h == 0 {
+        return x
+    }
     let xlen = Int64(load64At(x, "Array.len"))
     if xlen == 0 {
         return h
