@@ -727,7 +727,7 @@ export to "std/test/values" fn joined(parts: Array<String>, between: String) -> 
 
 /// `n` in hexadecimal, without zeros in front.
 fn shortHex(n: Int64) -> String where n >= 0 {
-    let digit = String.fromBytesOr(["0123456789abcdef" [n % 16]], "")
+    let digit = String.fromBytesOr(["0123456789abcdef"[n % 16]], "")
     return if n < 16 { digit } else { shortHex(n / 16) + digit }
 }
 

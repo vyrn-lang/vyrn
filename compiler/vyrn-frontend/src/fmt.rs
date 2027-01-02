@@ -279,6 +279,8 @@ struct Roles {
     unary_minus: bool,
     /// The `*` of a contract's open rule `fn *(..)`, tight after: it lexes as multiply.
     open_rule_star: bool,
+    /// The bracket of an index or of arguments, tight after the value it is for.
+    attached: bool,
 }
 
 /// Whether `t` can end a type, so a tight `>`/`>>` after it can close a generic
@@ -452,6 +454,11 @@ fn compute_roles(text: &Text) -> Vec<Roles> {
             }
         }
     }
+    // An index or the arguments after a value attach to it, whatever token ends the value.
+    for l in text.laid.iter().filter(|l| l.form == Form::Link) {
+        let i = text.at[l.from as usize] as usize;
+        roles[i].attached = matches!(text.tok(i), Some(Tok::LParen | Tok::LBracket));
+    }
     roles
 }
 
@@ -551,6 +558,7 @@ fn print(text: &Text, style: &Style) -> String {
                 && !text.items[i].spaced
                 && matches!(pt, Tok::Ident(_));
             space[i] = !tagged
+                && !roles[i].attached
                 && wants_space(
                     pt,
                     t,
@@ -1146,6 +1154,23 @@ mod tests {
     #[test]
     fn record_braces_get_inner_spaces() {
         assert_eq!(f("let n = Box{value: 41}\n"), "let n = Box { value: 41 }\n");
+    }
+
+    #[test]
+    fn an_index_is_tight_after_any_value() {
+        for line in ["let c = \"abc\"[Int64(b) - 7]\n", "let d = open[0].2[1]\n"] {
+            assert_eq!(f(line), line);
+        }
+        let fit = Style {
+            breaks: Breaks::Fit,
+            width: 20,
+            ..Style::default()
+        };
+        let broken = "let c = \"abc\"[\n    Int64(b) - 7\n]\n";
+        assert_eq!(
+            fmt("let c = \"abc\"[Int64(b) - 7]\n", &fit).ok().as_deref(),
+            Some(broken)
+        );
     }
 
     #[test]
