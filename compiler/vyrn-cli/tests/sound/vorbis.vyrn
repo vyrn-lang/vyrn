@@ -66,6 +66,15 @@ fn main() -> Int64 {
     print("\{starts(data, false, 100)} \{starts(data, true, 100) > 2}")
     let (played, refused) = damaged(data)
     print(played > 0 && refused > 0 && played + refused == 300)
+    // The rate of the head, as 1.
+    let mut slow = data.copy()
+    for k in 0..4 {
+        slow[40 + k] = if k == 0 { 1 } else { 0 }
+    }
+    match VorbisFile.open(slow) {
+        Ok(_) => print("read"),
+        Err(why) => print("\{why}"),
+    }
     match VorbisFile.open([1, 2, 3]) {
         Ok(_) => print("read"),
         Err(why) => print("\{why}"),

@@ -29,9 +29,8 @@ import { assert, assertEq, panic } from "std/assert"
 import { readUInt, writeUInt } from "std/bytes"
 import { float32FromBits } from "std/numbers"
 import {
-    Converter, Limiter, Stereo, addTo, blockFrames, wipe, closer, finite, loudest, sampleAt,
-    silence,
-    weights,
+    Converter, Limiter, Stereo, addTo, badRate, blockFrames, wipe, closer, finite, isRate, loudest,
+    sampleAt, silence, weights,
 } from "std/sound/samples"
 import { Duration } from "std/time/duration"
 
@@ -94,8 +93,11 @@ impl Sound {
                 }
             }
             if name == 0x61746164 {
-                if rows < 1 || rows > 2 || kind.bytes < 1 || rate < 1 || rate > 768000 {
+                if rows < 1 || rows > 2 || kind.bytes < 1 {
                     return Err(NotSound { why: "only a WAV file of one or two rows is read" })
+                }
+                if !isRate(rate) {
+                    return Err(NotSound { why: badRate(rate) })
                 }
                 return Ok(wavRows(file, from, end, rate, rows, kind))
             }
@@ -1026,6 +1028,21 @@ test "what is rewritten is what is then heard" {
     let first = rewritten(mixer, 0, 4800)
     let second = rewritten(mixer, 640, 4800)
     assertEq(first.slice(1280), second.slice(0, 9600 - 1280))
+}
+
+test "a WAV file with a rate that no speaker has is refused" {
+    for rate in [1, 999, 768001] {
+        assert(match Sound.wav(Sound.mono(rate, [0.5]).toWav()) {
+            Ok(_) => false,
+            Err(_) => true,
+        })
+    }
+    for rate in [1000, 768000] {
+        assert(match Sound.wav(Sound.mono(rate, [0.5]).toWav()) {
+            Ok(_) => true,
+            Err(_) => false,
+        })
+    }
 }
 
 test "a WAV file is read and written" {

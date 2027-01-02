@@ -1,6 +1,7 @@
 /// The decoder of `std/sound/vorbis`, from the packets of a file to samples.
 export module to "std/sound/vorbis"
 
+import { badRate, isRate } from "std/sound/samples"
 import { readUInt } from "std/bytes"
 import { cos, exp, max, min, pi, sin } from "std/math"
 
@@ -559,9 +560,10 @@ impl Decoder {
         f.hertz = Int64(readUInt<32>(head, 12))
         f.short = 1 << Int64(head[28] & 15)
         f.long = 1 << Int64(head[28] >> 4)
-        if f.short < 64 || f.long > 8192 || f.short > f.long || f.channels == 0 || f.hertz == 0 {
+        if f.short < 64 || f.long > 8192 || f.short > f.long || f.channels == 0 {
             return Err(bad)
         }
+        if !isRate(f.hertz) { return Err(badRate(f.hertz)) }
         if f.channels > 2 {
             return Err("the file has \{f.channels} channels, and one or two are read")
         }
