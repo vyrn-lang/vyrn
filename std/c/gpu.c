@@ -553,9 +553,8 @@ static int is_exact(const struct gpu* g, const uint8_t* code, size_t words) {
 }
 
 /* The first form of the kernel `*code` that `g` runs with the CPU's results, and its bytes in `*len`; 0 if
-   there is none. Each form is a module after its number of words (`std/gpu/spirv`). After one whose turns
-   are groups stands the same kernel with a lane for each turn, and `lanes` turns choose. */
-static int pick_form(const struct gpu* g, const uint8_t** code, size_t* len, uint32_t lanes) {
+   there is none. Each form is a module after its number of words (`std/gpu/spirv`). */
+static int pick_form(const struct gpu* g, const uint8_t** code, size_t* len) {
     const uint8_t* at = *code;
     because("%s has no form of it to run", g->name);
     for (size_t left = *len; left >= 4;) {
@@ -564,7 +563,7 @@ static int pick_form(const struct gpu* g, const uint8_t** code, size_t* len, uin
         at += 4;
         left -= 4;
         if (words > left / 4) break;
-        if (is_able(g, at, words) && is_exact(g, at, words) && (lanes < VYRN_MANY_TURNS || !has_groups(at, words))) {
+        if (is_able(g, at, words) && is_exact(g, at, words)) {
             *code = at;
             *len = 4 * (size_t)words;
             return 1;
@@ -575,9 +574,9 @@ static int pick_form(const struct gpu* g, const uint8_t** code, size_t* len, uin
     return 0;
 }
 
-/* The kernel `code` for `lanes` turns, made on first use; NULL where the device refuses it. */
-static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uint32_t buffers, uint32_t lanes) {
-    if (!pick_form(g, &code, &len, lanes)) return NULL;
+/* The kernel `code`, made on first use; NULL where the device refuses it. */
+static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uint32_t buffers) {
+    if (!pick_form(g, &code, &len)) return NULL;
     for (uint32_t i = 0; i < g->made; i++) {
         struct kernel* k = &g->kernels[i];
         if (k->len == len && k->buffers == buffers && !memcmp(k->code, code, len))
@@ -1682,7 +1681,7 @@ static int run_kernel(uint32_t mask, const struct run* r) {
             because("it uses %u buffers, and %s allows %u", r->count, g->name, g->of.limits.maxPerStageDescriptorStorageBuffers);
             continue;
         }
-        struct kernel* k = kernel(g, r->code, r->len, r->count, r->lanes);
+        struct kernel* k = kernel(g, r->code, r->len, r->count);
         if (!k) continue;
         parts[of].on = g;
         parts[of++].kernel = k;
@@ -1806,7 +1805,7 @@ static void drawn_shared(void* gpu) {
         if (!g_held[i].key.memory && g_held[i].on == gpu) forget(&g_held[i]);
 }
 
-static int pick_shared(const void* gpu, const uint8_t** code, size_t* len) { return pick_form(gpu, code, len, 0); }
+static int pick_shared(const void* gpu, const uint8_t** code, size_t* len) { return pick_form(gpu, code, len); }
 
 /* What `hostForeign` calls. The jobs of a device that is lost are done. */
 static void wait_shared(void* gpu, uint64_t number) { wait_for(gpu, number, UINT64_MAX); }

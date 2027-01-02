@@ -805,6 +805,8 @@ fn tables(dev: Device, xs: DeviceArray<Int32>, out: modify DeviceArray<Int32>) {
 The inner loops wait for nothing outside the turn, so they have no `await`. The
 rules for a write are the ones above: a turn writes its own elements or adds to a
 total. A parallel loop inside an inner one runs its turns in order on a GPU.
+Inner loops of this kind are faster on a GPU if the outer loop has up to about a
+thousand turns. With more, `for` inside is faster (`docs/design/devices.md`).
 `vyrn check` refuses an inner loop that a GPU may run if it reads an element
 through a name from before it, as `row` after `let row = kept[g]`. Write
 `let row = kept[g].copy()` instead.

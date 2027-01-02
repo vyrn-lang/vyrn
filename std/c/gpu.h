@@ -13,9 +13,6 @@
 #define VYRN_ENTRY "main"
 /* The entry point of a kernel whose every turn is a group of lanes. */
 #define VYRN_ENTRY_TURNS "turns"
-/* From this many turns on, a lane for each fills a GPU, and a group for each is slower: measured on a
-   Tesla T4 (docs/design/devices.md). */
-#define VYRN_MANY_TURNS 2048
 /* Those of the module of a pipeline (`scene.c`): for a corner or a patch, and for a pixel. */
 #define VYRN_ENTRY_CORNER "corner"
 #define VYRN_ENTRY_PIXEL "pixel"

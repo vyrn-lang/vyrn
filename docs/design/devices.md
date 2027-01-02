@@ -115,21 +115,24 @@ same on CPU threads, where the inner loops run in order.
 
 `std/gpu/spirv` gives each outer turn one workgroup of 64 lanes, which take the numbers of an inner
 loop 64 at a time. A GPU promises 16,384 bytes of such memory. A kernel that shares more gives each
-outer turn one lane, which runs its inner loops in order. A kernel of groups holds both forms, and
-`std/c/gpu.c` takes the second from 2,048 outer turns on, because they fill a GPU by themselves.
-Best of 7 on a Tesla T4, in ms, for 16,777,216 numbers counted into a table of 256 per group:
-
-| Groups | 64 lanes each | One lane each |
-|---|---|---|
-| 16 | 11.2 | 154 |
-| 256 | 1.9 | 11.7 |
-| 1,024 | 2.4 | 3.6 |
-| 4,096 | 4.0 | 1.9 |
-| 16,384 | 26.0 | 3.1 |
-
-So does `std/gpu/wgsl` always: WGSL
+outer turn one lane, which runs its inner loops in order. So does `std/gpu/wgsl` always: WGSL
 refuses a barrier inside a branch or a loop if it cannot prove that all lanes reach it, and the
 failed checks of a kernel are such branches.
+
+Groups pay where the outer turns are too few to fill the GPU. Best of 7 on a Tesla T4, in ms: a
+table of 256 counts per group over 16,777,216 numbers, and the pull of 256 bodies on each other in
+each group. "`for`" is the same program with `for` as its inner loops, so one lane does a group.
+
+| Groups | Counts, `parallel` | Counts, `for` | Pull, `parallel` | Pull, `for` |
+|---|---|---|---|---|
+| 16 | 11.2 | 154 | 0.12 | 1.35 |
+| 256 | 1.9 | 11.7 | 0.49 | 1.41 |
+| 1,024 | 2.4 | 3.6 | 1.53 | 1.44 |
+| 4,096 | 4.0 | 1.9 | 5.5 | 2.4 |
+| 16,384 | 26.0 | 3.1 | 21.5 | 22.5 |
+
+So write `for` inside if the groups are thousands. A form with one lane per outer turn, which the
+host took for many turns, was tried and dropped: it took 17.9 ms for the pull of 4,096 groups.
 
 ## Results
 

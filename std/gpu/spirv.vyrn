@@ -3178,7 +3178,7 @@ fn module(floats: Bool, halves: Bool, plain: Bool) -> Module {
     }
 }
 
-/// Appends each module of `code` to `out`, after its number of words, or answers why there is none.
+/// Appends a module of `code` to `out`, after its number of words, or answers why there is none.
 fn write(
     out: modify Array<Int64>,
     code: CheckedCode,
@@ -3215,12 +3215,12 @@ fn write(
         Some(why) => { return Some(why.copy()) }
         None => {},
     }
-    if !m.groups.on || m.groups.bytes <= MOST_SHARED() {
-        finish(out, m, main, inputs)
+    if m.groups.on && m.groups.bytes > MOST_SHARED() {
+        // Each lane runs turns of the entry alone then, and has such arrays to itself.
+        return write(out, code, floats, halves, plain, false)
     }
-    // After a module of groups stands one whose lanes each run turns of the entry alone, with such
-    // arrays to themselves. The host takes it if the turns are many.
-    return if m.groups.on { write(out, code, floats, halves, plain, false) } else { None }
+    finish(out, m, main, inputs)
+    return None
 }
 
 /// Appends `m` with its entry point `main`, which reads `inputs`, to `out`, after its number of
