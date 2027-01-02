@@ -54,6 +54,7 @@ impl Entries {
         let extra = Extra {
             checks: Arc::default(),
             waits: Waits::new(&run),
+            trapped: false,
             sampler: None,
             limiter: None,
             record: None,
