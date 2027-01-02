@@ -8165,6 +8165,104 @@ crate::body_scope_descent!(
     mut
 );
 
+/// Writes each generic function used as a value as a lambda that calls it, `xs.map(sin)` as
+/// `xs.map(x -> sin(x))`: a value has one signature, and a lambda takes its own from the context.
+/// A function that reads not all its parameters stays, and the checker refuses it as a value.
+fn call_generic_values(p: &mut Program) {
+    let fits = |f: &&Function| {
+        !(f.type_params.is_empty() || f.is_gen || f.is_extern || f.caller_line)
+            && (f.params.iter()).all(|q| {
+                q.capability == Capability::Read
+                    && q.clause.is_none()
+                    && !matches!(q.ty, Type::Fn(..))
+            })
+    };
+    let generic: HashMap<&str, &Function> = (p.functions.iter().filter(fits))
+        .map(|f| (f.name.as_str(), f))
+        .collect();
+    if generic.is_empty() {
+        return;
+    }
+    // Most programs name none, and then no body is walked with its scopes.
+    let mut named: HashMap<String, (usize, bool)> = HashMap::new();
+    let mut look = |e: &Expr| {
+        if let Expr::Var { name, .. } = e {
+            if let Some(f) = generic.get(name.as_str()) {
+                named.insert(name.to_string(), (f.params.len(), f.writes_await()));
+            }
+        }
+        true
+    };
+    // The clause of a function about itself runs nothing and names it ([`crate::ast::claim_name`]).
+    let runs = |f: &Function| crate::ast::claimed(&f.name).is_none();
+    let written = (p.functions.iter().filter(|f| runs(f))).filter_map(|f| f.body.written());
+    let tests = (p.tests.iter().map(|t| &t.body)).chain(p.benches.iter().map(|b| &b.body));
+    written.chain(tests).for_each(|b| each_expr(b, &mut look));
+    (p.globals.iter()).for_each(|g| each_expr_in(&g.init, &mut look));
+    if named.is_empty() {
+        return;
+    }
+    let mut v = GenericValues(named);
+    for f in p.functions.iter_mut().filter(|f| runs(f)) {
+        let params = f.params.iter().filter(|q| v.shadows(&q.name));
+        let mut locals = params.map(|q| q.name.to_string()).collect();
+        if let Some(b) = f.body.written_mut() {
+            body_block_mut(b, &mut locals, &mut v);
+        }
+    }
+    let tests =
+        (p.tests.iter_mut().map(|t| &mut t.body)).chain(p.benches.iter_mut().map(|b| &mut b.body));
+    tests.for_each(|b| body_block_mut(b, &mut HashSet::new(), &mut v));
+    (p.globals.iter_mut()).for_each(|g| body_expr_mut(&mut g.init, &HashSet::new(), &mut v));
+}
+
+/// The generic functions some body uses as a value, each with its number of parameters and whether
+/// it waits.
+struct GenericValues(HashMap<String, (usize, bool)>);
+
+impl BodyVisitMut for GenericValues {
+    fn shadows(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
+    fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
+        let (line, col) = (e.line(), e.col());
+        let Expr::Var { name, .. } = e else {
+            return true;
+        };
+        let Some((n, waits)) = self
+            .0
+            .get(name.as_str())
+            .filter(|_| !locals.contains(&**name))
+        else {
+            return true;
+        };
+        let names = (0..*n).map(|i| format!("{GENERIC_VALUE}{i}"));
+        let args = names.clone().map(|x| Expr::var(x, line)).collect();
+        let mut call = Expr::call(name.as_str(), args, line);
+        if let (Expr::Call { mark, .. }, true) = (&mut call, *waits) {
+            *mark = Mark::Await;
+        }
+        let params = names.map(|name| LambdaParam {
+            binder: Binder {
+                name,
+                line,
+                col: 0,
+                id: Id::NEW,
+            },
+            ty: None,
+        });
+        *e = Expr::Lambda {
+            params: params.collect(),
+            body: LambdaBody::Expr(Box::new(call)),
+            line,
+            col,
+            id: Id::NEW,
+        };
+        false
+    }
+}
+
 /// Resolves namespace-qualified references (`ns.member`) in one
 /// importing module to program-wide decl symbols. A namespace is a compile-time
 /// name, not a value: a bare use of it is an error.
@@ -8315,7 +8413,7 @@ impl NsResolver<'_> {
         for bounds in f.type_bounds.values_mut() {
             for b in bounds.iter_mut() {
                 self.resolve_bound(&mut b.protocol, f.line);
-                for (_, t) in &mut b.fixes {
+                for t in b.fixes.iter_mut().filter_map(|(_, t)| t.ty_mut()) {
                     self.rewrite_type(t);
                 }
             }
@@ -9268,7 +9366,7 @@ fn link(
             for bounds in f.type_bounds.values() {
                 for b in bounds {
                     check_name(&b.protocol, f.line, "protocol", &mut errors);
-                    for (_, t) in &b.fixes {
+                    for t in b.fixes.iter().filter_map(|(_, t)| t.ty()) {
                         type_heads(t, &mut |n| check_name(n, f.line, "type", &mut errors));
                     }
                 }
@@ -9441,6 +9539,8 @@ fn link(
     program.module_hashes = module_hashes;
     program.unclosed = unclosed;
     crate::mock::weave(&mut program, &mut spellings)?;
+    // After the mocks, which name a function and take no value.
+    call_generic_values(&mut program);
     program.spellings = std::sync::Arc::new(spellings);
     program.homes = (homes.into_iter())
         .map(|(t, k)| (t.to_string(), k))
@@ -10626,6 +10726,50 @@ fn drop_unreached(
     program.functions = functions.filter_map(|(f, k)| k.then_some(f)).collect();
 }
 
+/// Writes each named part the checker met as the place it is, `v.parts[0]` for `v.x`: every pass
+/// after it reads and stores a place it knows.
+fn write_parts(p: &mut Program, record: &crate::checker::Recorded) {
+    let (parts, stores) = (&record.parts, &record.part_stores);
+    if parts.is_empty() && stores.is_empty() {
+        return;
+    }
+    crate::body_scope_descent!(PartVisit, part_block, part_stmt, part_expr, mut);
+    struct Parts<'a>(&'a NodeMap<Expr>, &'a NodeMap<(Vec<Step>, Step)>);
+    impl PartVisit for Parts<'_> {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
+            if let Stmt::Store { base, leaf, id, .. } = s {
+                if let Some((b, l)) = self.1.get(&id.0) {
+                    (*base, *leaf) = (b.clone(), l.clone());
+                }
+            }
+        }
+        fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+            while let Some(place) = self.0.get(&e.id()) {
+                *e = place.clone();
+            }
+            true
+        }
+    }
+    let mut visit = Parts(parts, stores);
+    let impls = (p.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
+    let bodies = (p.functions.iter_mut().chain(impls)).filter_map(|f| f.body.written_mut());
+    let blocks = (p.tests.iter_mut().chain(&mut p.benches)).map(|t| &mut t.body);
+    for b in bodies.chain(blocks) {
+        part_block(b, &mut HashSet::new(), &mut visit);
+    }
+    let predicates = (p.type_decls.iter_mut()).filter_map(|t| t.predicate.as_deref_mut());
+    for e in (p.globals.iter_mut().map(|g| &mut g.init)).chain(predicates) {
+        part_expr(e, &HashSet::new(), &mut visit);
+    }
+    let nodes = parts.keys().chain(stores.keys());
+    let units: HashSet<u32> =
+        (nodes.map(|n| n.unit()).filter(|u| *u >= NodeId::EXPANDED)).collect();
+    if !units.is_empty() {
+        (p.expansions).rewrite(&units, |b| part_block(b, &mut HashSet::new(), &mut visit));
+    }
+}
+
 /// Writes the callee of each call the checker resolved to another name, by
 /// call node, into the call: `x.f()` calls `T.f` or `x::T.f()` does, which a
 /// `Method` call then names, and `f(a)` calls `f`'s short function. Where each
@@ -10633,6 +10777,7 @@ fn drop_unreached(
 /// `f` itself, so it is the call that writes them. A statement the parser made
 /// a store of the call ([`Stmt::stored_call`]) is the call.
 pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Recorded) {
+    write_parts(p, record);
     let (callees, placed) = (&record.owned, &record.placed);
     if callees.is_empty() && placed.is_empty() {
         return;
@@ -11644,7 +11789,7 @@ fn theorems_mut<V: TheoremRefs>(p: &mut Program, imported: &HashSet<String>, v: 
         for bounds in t.type_bounds.values_mut() {
             for b in bounds.iter_mut() {
                 v.bound(&mut b.protocol, t.line);
-                b.fixes.iter_mut().for_each(|(_, t)| v.ty(t));
+                (b.fixes.iter_mut().filter_map(|(_, t)| t.ty_mut())).for_each(|t| v.ty(t));
             }
         }
         let params: HashSet<String> = t.params.iter().map(|p| p.name.to_string()).collect();

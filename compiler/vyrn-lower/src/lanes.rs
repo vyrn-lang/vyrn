@@ -19,7 +19,7 @@ use vyrn_frontend::core::check::{Atom, Check, Guard, Operand, Raises, Side, Verd
 use vyrn_frontend::core::{
     rows, Arg, Body, Lanes, Lit, Name, NameInfo, Old, Op, Place, Rhs, Said, St, Use, Val,
 };
-use vyrn_frontend::prelude::{Spec, LENGTH};
+use vyrn_frontend::prelude::{Away, Spec, LENGTH};
 use vyrn_frontend::rule;
 use vyrn_frontend::types;
 
@@ -96,9 +96,26 @@ pub(crate) fn reads_of(names: &[NameInfo], ss: &[St]) -> Reads {
             St::Let(n, Rhs::Val(Val::Name(m))) if names[n.index()].borrow => {
                 Some((*n, Place::Name(*m)))
             }
+            St::Let(n, rhs) => Some((*n, asks_element(rhs)?)),
             _ => None,
         })
         .collect()
+}
+
+/// The element that a call of `at` reads. An editor's program keeps the call where a build puts
+/// the body of a type's own `at` in its place.
+fn asks_element(rhs: &Rhs) -> Option<Place> {
+    let Rhs::Call { callee, args, .. } = rhs else {
+        return None;
+    };
+    match &args[..] {
+        [(Arg::Val(Val::Name(of)), _), (Arg::Val(i), _)]
+            if callee == vyrn_frontend::project::AT =>
+        {
+            Some(Place::Elem(Box::new(Place::Name(*of)), i.clone()))
+        }
+        _ => None,
+    }
 }
 
 /// The path of `p` up to its first element, and that element's index where it has one.
@@ -736,13 +753,64 @@ pub fn claims(callee: &str) -> bool {
 
 /// The array the row `s` claims an element of.
 fn claim(reads: &Reads, s: &St) -> Option<Path> {
+    asked_of(reads, s, |spec| matches!(spec, Spec::Claims))
+}
+
+/// The array of which the row `s` asks where it is or how many elements it has, which reads none.
+pub fn asks_where(reads: &Reads, s: &St) -> Option<Path> {
+    asked_of(reads, s, |spec| {
+        matches!(spec, Spec::Away(Away::Home | Away::Count))
+    })
+}
+
+/// The arrays from outside the loop `body` of `b` that a row of it asks where they are, and whether
+/// it writes an element of each.
+pub fn asked(b: &Body, body: &[St]) -> Vec<(Path, bool)> {
+    if !rows(body).any(|(s, _)| asks(s)) {
+        return Vec::new();
+    }
+    let (reads, inner) = (reads(b), bound(body));
+    let mut out: Vec<(Path, bool)> = Vec::new();
+    for at in rows(body).filter_map(|(s, _)| asks_where(&reads, s)) {
+        if !inner.contains(&at.0) && !out.iter().any(|(p, _)| *p == at) {
+            out.push((at, false));
+        }
+    }
+    for (s, _) in rows(body) {
+        if let St::Store { place, .. } = s {
+            if let Some((at, Some(_))) = path(&reads, place) {
+                let of = out.iter_mut().filter(|(p, _)| *p == at);
+                of.for_each(|(_, written)| *written = true);
+            }
+        }
+    }
+    out
+}
+
+/// Whether the row `s` asks where an array is. Allocates nothing.
+fn asks(s: &St) -> bool {
+    let (St::Let(_, Rhs::Call { callee, .. })
+    | St::Do {
+        rhs: Rhs::Call { callee, .. },
+        ..
+    }) = s
+    else {
+        return false;
+    };
+    let op = vyrn_frontend::prelude::intrinsic_op(callee);
+    matches!(op.map(|o| &o.spec), Some(Spec::Away(Away::Home)))
+}
+
+/// The array the row `s` gives first to an intrinsic `is` holds of.
+fn asked_of(reads: &Reads, s: &St, is: fn(&Spec) -> bool) -> Option<Path> {
     let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
         return None;
     };
     let Rhs::Call { callee, args, .. } = rhs else {
         return None;
     };
-    let (a, _) = args.first().filter(|_| claims(callee))?;
+    let op = || vyrn_frontend::prelude::intrinsic_op(callee);
+    let (a, _) = args.first().filter(|_| op().is_some_and(|o| is(&o.spec)))?;
     let named;
     let p = match a {
         Arg::Place(p) => p,
@@ -782,10 +850,15 @@ const MOST: usize = 8;
 fn whole(b: &Body, reads: &Reads, body: &[St], f: &mut dyn FnMut(Path, bool, usize)) {
     let borrows = |n: Name| b.names[n.index()].borrow || b.names[n.index()].heap;
     for (s, _) in rows(body) {
-        if claim(reads, s).is_some() {
+        if claim(reads, s).is_some() || matches!(s, St::Let(_, rhs) if asks_element(rhs).is_some())
+        {
             continue;
         }
         let line = crate::verdict::line_of(s, b).unwrap_or(0);
+        if let Some(at) = asks_where(reads, s) {
+            f(at, true, line);
+            continue;
+        }
         let mut read = |p: &Place| match (path(reads, p), p) {
             (Some((mut at, None)), Place::Field(_, name)) if name == LENGTH => {
                 at.1.pop();
@@ -889,7 +962,8 @@ pub(crate) fn joins(b: &Body, body: &[St]) -> BTreeSet<Name> {
     };
     let (every, within) = (uses(&b.stmts), uses(body));
     let bound = bound(&b.stmts);
-    let made = |n: &Name| b.names[n.index()].source.starts_with('@') && !bound.contains(n);
+    let given = |n: &Name| bound.contains(n) || b.params.contains(n);
+    let made = |n: &Name| b.names[n.index()].source.starts_with('@') && !given(n);
     (within.into_iter())
         .filter(|(n, k)| made(n) && every.get(n) == Some(k))
         .map(|(n, _)| n)

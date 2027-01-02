@@ -1,0 +1,1 @@
+error: a device cannot run the `parallel` loop of line 12: it reads module state, or an element borrowed before it

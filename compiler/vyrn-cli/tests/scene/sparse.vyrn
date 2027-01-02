@@ -2,7 +2,7 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
 import { Ink, Pixel, Placed, Renderer, Size, Triangle, flat, ink, solid } from "std/graphics/scene"
-import { Vec4, vec3 } from "std/graphics/vector"
+import { Vec4 } from "std/graphics/vector"
 
 /// Patch `p` is a square on pixel `p % 4096`, if it is a multiple of `step` past `first`.
 type Page = { step: Int64, first: Int64, sizes: Array<Int64>, bad: Int64 }
@@ -28,7 +28,7 @@ fn corner(page: Page, p: Int64, i: Int64) -> Corner {
     return Corner { at: flat(x, y) }
 }
 
-fn color(page: Page, c: Corner, pixel: Pixel) -> Ink { return ink(vec3(1.0, 1.0, 1.0)) }
+fn color(page: Page, c: Corner, pixel: Pixel) -> Ink { return ink([1.0, 1.0, 1.0]) }
 
 fn main() -> Int64 {
     let Some(gpu) = Gpu.open() else { return 1 }

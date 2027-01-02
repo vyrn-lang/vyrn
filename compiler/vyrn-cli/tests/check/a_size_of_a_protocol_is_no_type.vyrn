@@ -1,0 +1,41 @@
+// An associated type is a type, or a constant of the integer type the protocol names.
+protocol Shape {
+    type Number
+    type Size: UInt32
+    fn middle(self) -> Array<Number, Size>
+}
+
+protocol Text {
+    type Long: String
+    fn f(self) -> Int64
+}
+
+protocol Count {
+    type Size: UInt32
+    fn count(self) -> Size
+}
+
+type Dot = { at: Array<Float64, 2> }
+
+impl Shape for Dot {
+    type Size = Float64
+    fn middle(self) -> Array<Float64, 2> { return self.at.copy() }
+}
+
+type Spot = { at: Array<Float64, 2> }
+
+impl Shape for Spot {
+    type Size = 3
+    fn middle(self) -> Array<Float64, 2> { return self.at.copy() }
+}
+
+type Far = { at: Array<Float64, 2> }
+
+impl Shape for Far {
+    type Size = 5000000000
+    fn middle(self) -> Array<Float64, 2> { return self.at.copy() }
+}
+
+fn a<S: Shape<Size = Float64>>(s: S) -> Int64 { return 0 }
+fn b<S: Shape<Number = 2>>(s: S) -> Int64 { return 0 }
+fn main() -> Int64 { return 0 }

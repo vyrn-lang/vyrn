@@ -1406,6 +1406,7 @@ pub fn translate(
     };
     let code = Expr::StructLit {
         id: crate::ast::Id::NEW,
+        alias: None,
         name: "CheckedCode".into(),
         fields: code.to_vec(),
         line: 0,

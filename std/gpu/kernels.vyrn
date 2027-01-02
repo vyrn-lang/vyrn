@@ -1,7 +1,7 @@
 /// A device that runs one function over many indexes, and the CPU's threads as one.
 
 import { panic } from "std/assert"
-import { askElement, askHost, stepped } from "std/gpu/device-table"
+import { askElement, askHost, stepped, textOf } from "std/gpu/device-table"
 import { parallelMap, parallelRuns, workers } from "std/parallel"
 import { runOf, unrun } from "std/parallel/turns"
 
@@ -117,14 +117,18 @@ intrinsic fn arrayCount<T>(xs: Array<T>) -> Int64
 intrinsic fn arrayForget<T>(xs: Array<T>)
 
 /// An array a device holds. A kernel of that device reads `a[i]` with no copy. Elsewhere
-/// `await a.get(i)` brings one element back and `await a.toArray()` all of them. It never
-/// changes, so where its elements are shows in the time alone.
+/// `await a.get(i)` brings one element back and `await a.toArray()` all of them. The
+/// turns of a `parallel` loop may write their own elements of it, and on its device these
+/// stay there too. Where its elements are shows in the time alone.
 export type DeviceArray<T> = { xs: Array<T> }
 
 // The words of a table about an array, and what they ask for (`gpu.h`).
 let goodAt = 11
+let handleAt = 12
+let bytesAt = 13
 let askWhy = 4
 let askNext = 8
+let askGive = 11
 let inMemory = 0
 let onDevice = 1
 
@@ -187,6 +191,16 @@ impl<T> Index for DeviceArray<T> {
     }
 }
 
+/// A turn of a `parallel` loop writes its own elements where they are, on the device too.
+impl<T> IndexStore for DeviceArray<T> {
+    fn atSet(modify self, i: Int64) -> modify T {
+        if i >= self.xs.length && !arrayHeld(self.xs) {
+            lost()
+        }
+        return self.xs[i]
+    }
+}
+
 impl<T> Length for DeviceArray<T> {
     fn length(self) -> Int64 {
         return arrayCount(self.xs)
@@ -229,6 +243,28 @@ impl<T> DeviceArray<T> {
         return self.xs[i].copy()
     }
 
+    /// Opens the array's memory to another graphics or compute API on the same GPU, such as
+    /// OpenGL, CUDA or a second user of Vulkan, which then reads and writes the elements with no
+    /// copy. The first call moves the array once to memory that can be shared. Later loops change
+    /// the elements in that memory. Nothing orders the two APIs: wait for the other one before a
+    /// kernel reads the array.
+    fn share(self) -> Result<SharedMemory, String> {
+        if !await came(self.xs, onDevice) {
+            lost()
+        }
+        let answer = askHost(self.xs, askGive, 0)
+        if answer[goodAt] == 0 {
+            return Err(textOf(askHost(self.xs, askWhy, 0)) ?? "the array is not on a GPU")
+        }
+        return Ok(
+            SharedMemory {
+                handle: answer[handleAt],
+                bytes: answer[bytesAt],
+                device: textOf(answer) ?? "?",
+            },
+        )
+    }
+
     /// The elements as an array of the program's, and the end of the device's hold.
     fn toArray(consume self) -> Array<T> {
         if !await came(self.xs, inMemory) {
@@ -236,6 +272,17 @@ impl<T> DeviceArray<T> {
         }
         return taken(self)
     }
+}
+
+/// Memory of a GPU that another API can open. Its elements lie as in an array of the program's.
+export type SharedMemory = {
+    /// A descriptor of a file, or on Windows a `HANDLE`. The API that opens it takes it over: call
+    /// `share` again for a second one.
+    export handle: Int64,
+    /// The bytes to open, which may be more than the elements take.
+    export bytes: Int64,
+    /// The `id` of the GPU's `DeviceInfo`, by which the other API finds the same GPU.
+    export device: String,
 }
 
 /// The elements a kernel computes since its `start`.
@@ -259,6 +306,14 @@ export to "std/gpu" fn started<T>(xs: consume DeviceArray<T>) -> Started<T> {
 /// The array whose elements a run left in `xs` or on the device.
 export to "std/gpu" fn deviceArray<T>(xs: consume Array<T>) -> DeviceArray<T> {
     return DeviceArray { xs: xs }
+}
+
+/// A copy of the elements of `xs`, which are in memory as a `Cpu` left them, or come at once.
+export to "std/gpu/rearrange" fn elementsOf<T>(xs: DeviceArray<T>) -> Array<T> {
+    if !arrayHome(xs.xs) {
+        lost()
+    }
+    return xs.xs.copy()
 }
 
 /// Lets a turn of a `parallel` loop store element `i` of `xs` with no proof that no other
@@ -412,6 +467,13 @@ export protocol Shares: Kernels {
 /// Devices of one type that run each kernel together. A faster one takes more of the lanes, and
 /// the results are those of one device.
 export type DeviceGroup<D: Shares> = { each: Array<D> }
+
+/// `group[i]` is device `i` of the group.
+impl<D: Shares> Index for DeviceGroup<D> {
+    fn at(read self, i: Int64) -> read D {
+        return self.each[i]
+    }
+}
 
 impl<D: Shares> DeviceGroup<D> {
     fn of(each: Array<D> where value.length > 0) -> DeviceGroup<D> {

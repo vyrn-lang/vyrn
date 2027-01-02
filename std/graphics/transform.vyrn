@@ -1,0 +1,202 @@
+/// How a thing is moved, turned and stretched: one value that takes each of its points to where it is drawn.
+///
+/// A program that only moves and turns things needs a `Pose`. A `Transform` can also stretch and lean, a
+/// shader reads it, and that of a thing in space takes 48 bytes as `Transform<Float32, 3>`.
+
+import { filled } from "std/arrays/fixed"
+import { assert, assertEq, panic } from "std/assert"
+import { Vec } from "std/graphics/vector"
+import { Real, abs } from "std/math"
+import { isNone } from "std/option"
+
+/// The `N` rows of a matrix. Row 0 gives the `x` of a point's new place, row 1 its `y`, and so on. The
+/// last number of a row is added.
+export type Transform<T, N: UInt32> = { export rows: Array<Vec<T, N + 1>, N> }
+
+impl<T: Real, N: UInt32> Transform<T, N> {
+    /// The transform that changes nothing.
+    fn none() -> Transform<T, N> {
+        let same: Vec<T, N> = Vec.all(T.of(1))
+        return Transform.stretch(same)
+    }
+
+    /// Moves by `by`.
+    fn move(by: Vec<T, N>) -> Transform<T, N> {
+        let mut out: Transform<T, N> = Transform.none()
+        for i in 0..Int64(N) {
+            out.rows[i].parts[Int64(N)] = by.parts[i].copy()
+        }
+        return out
+    }
+
+    /// Makes things `by.x` times as large along `x`, and so on.
+    fn stretch(by: Vec<T, N>) -> Transform<T, N> {
+        let row: Vec<T, N + 1> = Vec.all(T.of(0))
+        let mut out: Transform<T, N> = Transform { rows: filled(row) }
+        for i in 0..Int64(N) {
+            out.rows[i].parts[i] = by.parts[i].copy()
+        }
+        return out
+    }
+
+    /// Takes the point 1 along `x` to `to[0]`, the one 1 along `y` to `to[1]`, and so on, and then moves by `by`.
+    fn axes(to: Array<Vec<T, N>, N>, by: Vec<T, N> = Vec.all(T.of(0))) -> Transform<T, N> {
+        let mut out = Transform.move(by)
+        for i in 0..Int64(N) {
+            for k in 0..Int64(N) {
+                out.rows[i].parts[k] = to[k].parts[i].copy()
+            }
+        }
+        return out
+    }
+
+    /// Where the point `p` goes.
+    fn point(self, p: Vec<T, N>) -> Vec<T, N> {
+        let mut out = self.direction(p)
+        for i in 0..Int64(N) {
+            out.parts[i] = out.parts[i] + self.rows[i].parts[Int64(N)]
+        }
+        return out
+    }
+
+    /// The way from one point to another after the transform, if `v` was the way before. Moving both
+    /// changes nothing.
+    fn direction(self, v: Vec<T, N>) -> Vec<T, N> {
+        let mut out = v.copy()
+        for i in 0..Int64(N) {
+            let mut sum = self.rows[i].parts[0] * v.parts[0]
+            for k in 1..Int64(N) {
+                sum = sum + self.rows[i].parts[k] * v.parts[k]
+            }
+            out.parts[i] = sum
+        }
+        return out
+    }
+
+    /// This transform and then `next`.
+    fn then(self, next: Transform<T, N>) -> Transform<T, N> {
+        let mut out = next.copy()
+        for i in 0..Int64(N) {
+            let mut row: Vec<T, N + 1> = Vec.all(T.of(0))
+            row.parts[Int64(N)] = next.rows[i].parts[Int64(N)].copy()
+            for k in 0..Int64(N) {
+                row = row + self.rows[k] * next.rows[i].parts[k]
+            }
+            out.rows[i] = row
+        }
+        return out
+    }
+
+    /// The transform that undoes this one, or `None` if this one makes everything flat.
+    fn back(self) -> Option<Transform<T, N>> {
+        // Each step makes one column of `left` that of the transform that changes nothing.
+        let mut left = self.copy()
+        let mut out: Transform<T, N> = Transform.none()
+        for k in 0..Int64(N) {
+            let mut best = k
+            for i in (k + 1)..Int64(N) {
+                if abs(left.rows[i].parts[k]) > abs(left.rows[best].parts[k]) {
+                    best = i
+                }
+            }
+            let (a, b) = (left.rows[best].copy(), out.rows[best].copy())
+            left.rows[best] = left.rows[k].copy()
+            out.rows[best] = out.rows[k].copy()
+            let size = T.of(1) / a.parts[k]
+            if size - size != T.of(0) {
+                return None
+            }
+            left.rows[k] = a * size
+            out.rows[k] = b * size
+            for i in 0..Int64(N) {
+                if i != k {
+                    let much = left.rows[i].parts[k].copy()
+                    left.rows[i] = left.rows[i] - left.rows[k] * much
+                    out.rows[i] = out.rows[i] - out.rows[k] * much
+                }
+            }
+        }
+        for i in 0..Int64(N) {
+            out.rows[i].parts[Int64(N)] = -left.rows[i].parts[Int64(N)]
+        }
+        return Some(out)
+    }
+
+    /// The transform `k` times as large, to add up to a mean with others.
+    fn times(self, k: T) -> Transform<T, N> {
+        let mut out = self.copy()
+        for i in 0..Int64(N) {
+            out.rows[i] = out.rows[i] * k
+        }
+        return out
+    }
+
+    fn plus(self, other: Transform<T, N>) -> Transform<T, N> {
+        let mut out = self.copy()
+        for i in 0..Int64(N) {
+            out.rows[i] = out.rows[i] + other.rows[i]
+        }
+        return out
+    }
+}
+
+fn first<T: Real>(row: Vec<T, 4>) -> Vec<T, 3> { return [row.x.copy(), row.y.copy(), row.z.copy()] }
+
+impl<T: Real> Transform<T, 3> {
+    /// The direction that stands on a surface after the transform, for one that stood on it before.
+    /// Its length changes.
+    fn normal(self, n: Vec<T, 3>) -> Vec<T, 3> {
+        let (a, b, c) = (first(self.rows[0]), first(self.rows[1]), first(self.rows[2]))
+        return [b.cross(c).dot(n), c.cross(a).dot(n), a.cross(b).dot(n)]
+    }
+
+    /// How many times as large the transform makes a volume. Less than 0 if it also mirrors, and 0 if
+    /// it makes everything flat.
+    fn volume(self) -> T {
+        return first(self.rows[0]).dot(first(self.rows[1]).cross(first(self.rows[2])))
+    }
+}
+
+type Space = Transform<Float64, 3>
+
+type Place = Vec<Float64, 3>
+
+fn near(a: Place, b: Place) -> Bool { return (a - b).length() < 0.00001 }
+
+test "the first of two transforms comes first" {
+    let big: Space = Transform.stretch([2.0, 2.0, 2.0])
+    let up: Space = Transform.move([0.0, 1.0, 0.0])
+    assertEq(big.then(up).point([1.0, 1.0, 1.0]), [2.0, 3.0, 2.0])
+    assertEq(up.then(big).point([1.0, 1.0, 1.0]), [2.0, 4.0, 2.0])
+    assertEq(up.then(big).direction([1.0, 1.0, 1.0]), [2.0, 2.0, 2.0])
+}
+
+test "the way back takes each point to where it was" {
+    let lean: Space = Transform.axes(
+        [[1.0, 0.5, 0.0], [0.0, 2.0, -1.0], [0.25, 0.0, 3.0]],
+        [4.0, 5.0, 6.0],
+    )
+    let Some(back) = lean.back() else { panic("it makes nothing flat") }
+    let p: Place = [1.0, -2.0, 3.0]
+    assert(near(back.point(lean.point(p)), p))
+    assert(near(lean.point(back.point(p)), p))
+    let flat: Space = Transform.stretch([1.0, 1.0, 0.0])
+    assert(isNone(flat.back()))
+    // In a plane, a quarter of a turn that no row starts with.
+    let turn: Transform<Float64, 2> = Transform.axes([[0.0, 1.0], [-1.0, 0.0]])
+    assertEq(turn.point([1.0, 0.0]), [0.0, 1.0])
+    let Some(undo) = turn.back() else { panic("a turn makes nothing flat") }
+    assertEq(undo.point([0.0, 1.0]), [1.0, 0.0])
+}
+
+test "a normal stays at a right angle to its surface" {
+    let wide: Space = Transform.stretch([4.0, 1.0, 1.0])
+    // A slope of 45 degrees, and the way down it.
+    assertEq(wide.normal([1.0, 1.0, 0.0]).dot(wide.direction([1.0, -1.0, 0.0])), 0.0)
+}
+
+test "a mean of two transforms is halfway" {
+    let a: Space = Transform.move([2.0, 0.0, 0.0])
+    let b: Space = Transform.move([0.0, 4.0, 0.0])
+    assertEq(a.times(0.5).plus(b.times(0.5)).point([0.0, 0.0, 0.0]), [1.0, 2.0, 0.0])
+}

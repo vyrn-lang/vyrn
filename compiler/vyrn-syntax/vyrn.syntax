@@ -322,7 +322,7 @@ TacArms = '{' list TacArm sep ',' until '}' '}'
 TacArm = (Ident / 'true' / 'false') ('(' list Ident sep ',' until ')' ')')? (',' Ident)* '=>' many TacItem until (',' / '}')
 
 Protocol = 'protocol' pname:DeclName (':' Ident ('+' Ident)*)? '{' (Alone / many PAssoc until (doc* !'type') many PItem until '}') '}'
-PAssoc = doc* 'type' TName ('=' Type)? ';'?
+PAssoc = doc* 'type' TName (':' Type / '=' Type)? ';'?
 PItem = doc* ( &'}'
              / &'@' ^AnnotationTarget
              / t:'type' n:Ident ^AssocTypeAfterMethods(aname=n, name=pname)@t
@@ -387,7 +387,8 @@ ITheorem = &('theorem' ident) 'theorem' Ident Tactics
 ILet = 'let' Ident ':' Type '=' Expr ';'?
 IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig Effects? SkimBody
 ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type +nostruct(Clause)?)?
-// A type's own function: a method takes `self` first, a static takes none.
+// A type's own function: a method takes `self` first, a static takes none. One whose
+// result is a place, `-> modify T`, is a named part, which reads as a field does.
 OItem = doc* (&'}' / &'@' ^AnnotationTarget / OIntrinsic / OFn)
 // A builtin's declaration. No name in an `impl` is a PName: a method answers its own
 // receivers alone, so it takes the builtin's spelling from no other type.

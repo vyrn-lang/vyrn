@@ -2431,6 +2431,10 @@ const SPAN_CHANGED: i32 = 2;
 const SPAN_PARTS: i32 = 1 << 16;
 /// The bit of the role of an array that other code may write while the kernel runs.
 const SPAN_LOOSE: i64 = 17;
+/// What the host adds to the role of an array a loop changes that a device held: the device alone
+/// has it from here on, or the program's memory does.
+const SPAN_STAYS: i64 = 1 << 18;
+const SPAN_HERE: i64 = 1 << 19;
 /// A kernel the program waits for, which may read its arrays where they are (`gpu.h`).
 const HOW_LENT: i64 = 3;
 
@@ -3364,13 +3368,13 @@ fn mem_ins(
 
 /// The end of an aggregate store, with the destination's address and the
 /// value's on the stack: two drops when the value was built `in_place`, and
-/// the copy of `size` bytes otherwise.
-fn agg_landed(b: &mut Frame, size: u32, in_place: bool) {
+/// the copy of a value of the layout `l` otherwise.
+fn agg_landed(b: &mut Frame, l: &Layout, in_place: bool) {
     if in_place {
         b.ins(&Instruction::Drop);
         b.ins(&Instruction::Drop);
     } else {
-        b.copy(size);
+        b.copy_of(l);
     }
 }
 
@@ -4024,7 +4028,7 @@ fn lower_body(
                     let off = b.alloc(l.size, l.align);
                     b.slot(off);
                     b.ins(&Instruction::LocalGet(local));
-                    b.copy(l.size);
+                    b.copy_of(&l);
                     Place::Slot(off)
                 }
                 _ => Place::Local(local),
@@ -4241,7 +4245,7 @@ fn lower_fnval_copy(m: &mut Log, cx: &Cx<'_>, dup: Dup) -> Result<Frame, String>
                 b.ins(&Instruction::Call(cx.rt.malloc));
                 b.ins(&Instruction::LocalTee(dst));
                 b.ins(&Instruction::LocalGet(pay));
-                b.copy(bl.size);
+                b.copy_of(&bl);
             }
             Dup::Moved => f.moved(&mut b, pay, dst),
         }
@@ -4488,7 +4492,7 @@ fn lower_fork_root(m: &mut Log, cx: &Cx<'_>, r: &ForkRoot, k: usize) -> Result<F
                 .offset(l.fields[2])
                 .ins(&Instruction::LocalGet(blk))
                 .offset(l.fields[3 + i]);
-            b.copy(al.size);
+            b.copy_of(&al);
         }
         _ => {}
     }
@@ -4586,7 +4590,7 @@ fn lower_dispatcher(m: &mut Log, cx: &Cx<'_>, sig_ty: &Type, dsig: &Sig) -> Resu
                 let off = b.alloc(l.size, l.align);
                 b.slot(off);
                 b.ins(&Instruction::LocalGet(local));
-                b.copy(l.size);
+                b.copy_of(&l);
                 Place::Slot(off)
             }
             Repr::Scalar(_) => Place::Local(local),
@@ -4652,7 +4656,7 @@ fn lower_dispatcher(m: &mut Log, cx: &Cx<'_>, sig_ty: &Type, dsig: &Sig) -> Resu
             let blk = b.alloc(bl.size, bl.align);
             b.slot(blk);
             b.ins(&Instruction::LocalGet(pl));
-            b.copy(bl.size);
+            b.copy_of(&bl);
             for (ci, ct) in cap_tys.iter().enumerate() {
                 let at_off = blk + bl.fields[ci];
                 let place = match cx.repr(ct, 0)? {
@@ -4705,7 +4709,7 @@ fn lower_dispatcher(m: &mut Log, cx: &Cx<'_>, sig_ty: &Type, dsig: &Sig) -> Resu
             }
             (Ret::Out(l), Repr::Agg(_), _) => {
                 f.coerce(m, &mut b, &got, ret, 0)?;
-                b.copy(l.size);
+                b.copy_of(&l);
             }
             // A Unit-signature slot may hold a value-returning function; the result is dropped.
             (Ret::Unit, Repr::Scalar(_) | Repr::Agg(_), _) => {
@@ -5458,7 +5462,7 @@ impl<'p> Fn_<'_, 'p> {
                 let at = b.alloc(l.size, l.align);
                 b.slot(at);
                 Dest::Addr(a, k).addr(b, 0);
-                b.copy(l.size);
+                b.copy_of(&l);
                 Place::Slot(at)
             }
             Repr::Scalar(v) => {
@@ -5670,6 +5674,45 @@ impl<'p> Fn_<'_, 'p> {
             self.core_val(m, b, v, t, line)?;
             b.copy(bytes);
             at += bytes;
+        }
+        b.slot(off);
+        Ok(ty)
+    }
+
+    /// `filled(x)`: an inline array with a copy of `x` as each element, in a slot of the call's own.
+    /// Each copy of bytes doubles what is there.
+    fn filled(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        x: &Val,
+        ret: Option<&Type>,
+        line: usize,
+    ) -> Result<Type, String> {
+        let Some(ty) = ret.map(|t| self.cx.resolve(t)) else {
+            return internal("a filled array the checker did not type", line);
+        };
+        let Some((Intrinsic::ArrayN, inner, n)) = ty.as_inline() else {
+            return internal("a `filled` that is no fixed array", line);
+        };
+        let l = self.cx.layout(&ty, line)?;
+        let off = b.alloc(l.size, l.align);
+        let (all, mut done) = (self.extent(inner, n, line)?, self.stride(inner, line)?);
+        if n > 0 {
+            self.fixed_elems(m, b, Dest::Slot(off), inner, std::slice::from_ref(x), line)?;
+        }
+        while done < all {
+            let more = done.min(all - done);
+            b.slot(off + done);
+            b.slot(off);
+            b.copy(more);
+            done += more;
+        }
+        if self.dups(&ty) {
+            let at = b.addr_local();
+            b.slot(off);
+            b.ins(&Instruction::LocalSet(at));
+            self.copy_at(m, b, at, &ty, line)?;
         }
         b.slot(off);
         Ok(ty)
@@ -5995,6 +6038,17 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     fn field_of(&self, ty: &Type, field: &str, line: usize) -> Result<(u32, Type), String> {
+        // The case of a union and its words, and an element of a fixed array, as a caller that
+        // copies a value cell by cell names them
+        // (`vyrn_lower::verdict::cells`).
+        if let Some(cell) = vyrn_lower::verdict::cell_of(field) {
+            return Ok((8 * cell as u32, Type::Int));
+        }
+        if let Some(k) = vyrn_lower::verdict::item_of(field) {
+            let (elem, _) = vyrn_lower::verdict::fixed(ty, self.cx.types)
+                .ok_or_else(|| defect(&format!("an element of `{ty}`"), line))?;
+            return Ok((k as u32 * self.stride(&elem, line)?, elem));
+        }
         let fs = self
             .cx
             .fields(ty)
@@ -6174,7 +6228,7 @@ impl<'p> Fn_<'_, 'p> {
                             b.slot(off + dl.fields[i]);
                             b.ins(&Instruction::LocalGet(src));
                             b.offset(sl.fields[j]);
-                            b.copy(fl.size);
+                            b.copy_of(&fl);
                         }
                         Repr::Unit => return unsupported("a Unit field", line),
                     }
@@ -6283,7 +6337,7 @@ impl<'p> Fn_<'_, 'p> {
                 Word::Inline2 => {
                     b.slot(word);
                     addr(b);
-                    b.copy(self.cx.layout(&f.ty, line)?.size);
+                    b.copy_of(&*self.cx.layout(&f.ty, line)?);
                     continue;
                 }
                 Word::Boxed => {
@@ -7200,7 +7254,7 @@ impl<'p> Fn_<'_, 'p> {
         if !home {
             d.addr(b, 0);
             push(self, b)?;
-            b.copy(l.size);
+            b.copy_of(&l);
         }
         d.addr(b, 0);
         Ok(())
@@ -7486,7 +7540,7 @@ impl<'p> Fn_<'_, 'p> {
                     Repr::Agg(fl) => {
                         at.addr(b, 0);
                         self.part(m, b, caps, i, ty, line)?;
-                        b.copy(fl.size);
+                        b.copy_of(&fl);
                         if dup {
                             let a = b.addr_local();
                             at.addr(b, 0);
@@ -7743,7 +7797,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::I64Store(at(off + sl.fields[1])));
         b.slot(off + sl.fields[2]);
         b.ins(&Instruction::LocalGet(fv));
-        b.copy(fl.size);
+        b.copy_of(&fl);
         b.ins(&Instruction::LocalGet(b.base()));
         b.ins(&Instruction::LocalGet(c0));
         b.ins(&Instruction::I64Store(at(off + sl.fields[4])));
@@ -7824,7 +7878,7 @@ impl<'p> Fn_<'_, 'p> {
         if self.cx.resolved(&got).stream_of().is_none() {
             return unsupported(&format!("`boxStream` of `{got}`"), line);
         }
-        b.copy(sl.size);
+        b.copy_of(&sl);
         b.ins(&Instruction::LocalGet(p));
         b.i64_of_addr();
         Ok(Type::Int)
@@ -7846,7 +7900,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalGet(a));
         b.addr(8);
         b.addr_add();
-        b.copy(sl.size);
+        b.copy_of(&sl);
         b.ins(&Instruction::LocalGet(a));
         b.ins(&Instruction::I64Const(0));
         b.ins(&Instruction::I64Store(at(0)));
@@ -8115,7 +8169,7 @@ impl<'p> Fn_<'_, 'p> {
             (Place::Slot(off), Repr::Agg(el)) => {
                 b.slot(off);
                 b.ins(&Instruction::LocalGet(addr));
-                b.copy(el.size);
+                b.copy_of(&el);
             }
             _ => return unsupported("a stream of Unit", line),
         }
@@ -8193,7 +8247,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.slot(d);
                 src.addr(b, 0)
                     .ok_or_else(|| gap("a stream payload in a local", line))?;
-                b.copy(el.size);
+                b.copy_of(&el);
             }
             _ => return unsupported("a stream element of this shape", line),
         }
@@ -8825,7 +8879,7 @@ impl<'p> Fn_<'_, 'p> {
                     self.part(m, b, elems, i, elem, line)?;
                     b.ins(&self.cx.store(elem, k));
                 }
-                Repr::Agg(_) => self.agg_part(m, b, elems, i, dest.at(at), stride, elem, line)?,
+                Repr::Agg(l) => self.agg_part(m, b, elems, i, dest.at(at), &l, elem, line)?,
                 Repr::Unit => {}
             }
         }
@@ -8856,7 +8910,7 @@ impl<'p> Fn_<'_, 'p> {
                 }
                 Repr::Agg(fl) => {
                     let at = dest.at(l.fields[i]);
-                    self.agg_part(m, b, parts, order[i], at, fl.size, &f.ty, line)?;
+                    self.agg_part(m, b, parts, order[i], at, &fl, &f.ty, line)?;
                 }
                 // No bytes: the part's row already ran its effects.
                 Repr::Unit => {}
@@ -8889,7 +8943,7 @@ impl<'p> Fn_<'_, 'p> {
         parts: &[Val],
         i: usize,
         dest: Dest,
-        size: u32,
+        l: &Layout,
         ty: &Type,
         line: usize,
     ) -> Result<(), String> {
@@ -8898,7 +8952,7 @@ impl<'p> Fn_<'_, 'p> {
         }
         dest.addr(b, 0);
         self.core_val(m, b, &parts[i], ty, line)?;
-        agg_landed(b, size, false);
+        agg_landed(b, l, false);
         Ok(())
     }
 
@@ -9433,7 +9487,7 @@ impl<'p> Fn_<'_, 'p> {
             Repr::Agg(el) => {
                 self.elem_addr(b, &w, idx);
                 self.core_val(m, b, v, &w.elem, line)?;
-                b.copy(el.size);
+                b.copy_of(&el);
             }
         }
         give(b, taken);
@@ -9463,7 +9517,7 @@ impl<'p> Fn_<'_, 'p> {
                 let off = b.alloc(el.size, el.align);
                 b.slot(off);
                 self.elem_addr(b, w, idx);
-                b.copy(el.size);
+                b.copy_of(&el);
                 Some(Place::Slot(off))
             }
         })
@@ -9575,7 +9629,7 @@ impl<'p> Fn_<'_, 'p> {
                 let off = b.alloc(l.size, l.align);
                 b.slot(off);
                 b.ins(&Instruction::LocalGet(src));
-                b.copy(l.size);
+                b.copy_of(&l);
                 let a = b.addr_local();
                 b.slot(off);
                 b.ins(&Instruction::LocalSet(a));
@@ -10040,7 +10094,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalSet(got))
                     .ins(&Instruction::LocalGet(a))
                     .ins(&Instruction::LocalGet(got));
-                b.copy(l.size);
+                b.copy_of(&l);
             }
             Repr::Unit => {}
         }
@@ -10231,7 +10285,7 @@ impl<'p> Fn_<'_, 'p> {
             let p = self.offset_local(b, rec, from as i32);
             if self.word2(&t)? == Word::Inline2 {
                 b.offset(word).ins(&Instruction::LocalGet(p));
-                b.copy(self.cx.layout(&t, line)?.size);
+                b.copy_of(&*self.cx.layout(&t, line)?);
                 continue;
             }
             self.push_at(b, p, &t, line)?;
@@ -10298,7 +10352,7 @@ impl<'p> Fn_<'_, 'p> {
                 Repr::Agg(fl) => {
                     b.offset(to);
                     self.push_place(b, held, &field.ty, line)?;
-                    b.copy(fl.size);
+                    b.copy_of(&fl);
                 }
                 _ => {
                     self.push_place(b, held, &field.ty, line)?;
@@ -10397,7 +10451,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::Call(malloc));
                 b.ins(&Instruction::LocalTee(p));
                 b.ins(&Instruction::LocalGet(src));
-                b.copy(l.size);
+                b.copy_of(&l);
                 b.ins(&Instruction::LocalGet(p));
             }
             Repr::Unit => return unsupported("a Unit payload", line),
@@ -10736,7 +10790,7 @@ impl<'p> Fn_<'_, 'p> {
                         let slot = b.alloc(l.size, l.align);
                         b.slot(slot);
                         b.ins(&Instruction::LocalGet(p));
-                        b.copy(l.size);
+                        b.copy_of(&l);
                         Place::Slot(slot)
                     }
                     Repr::Unit => return unsupported("a Unit payload", line),
@@ -11039,7 +11093,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&self.cx.store(val, 0));
             }
             Repr::Agg(vl) => {
-                b.copy(vl.size);
+                b.copy_of(&vl);
             }
             Repr::Unit => return unsupported("a Map of Unit", line),
         }
@@ -11235,7 +11289,7 @@ impl<'p> Fn_<'_, 'p> {
                 let e = b.addr_local();
                 b.ins(&Instruction::LocalTee(e));
                 b.ins(&Instruction::LocalGet(k));
-                b.copy(self.cx.layout(key_t, line)?.size);
+                b.copy_of(&*self.cx.layout(key_t, line)?);
                 if dup {
                     self.copy_at(m, b, e, key_t, line)?;
                 }
@@ -11360,10 +11414,10 @@ impl<'p> Fn_<'_, 'p> {
             }
             return Ok(());
         }
-        let sz = self.cx.layout(ty, line)?.size;
+        let sz = self.cx.layout(ty, line)?;
         Dest::Addr(dst, off).addr(b, 0);
         Dest::Addr(src, off).addr(b, 0);
-        b.copy(sz);
+        b.copy_of(&sz);
         Ok(())
     }
 
@@ -13684,7 +13738,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                     b.ins(&Instruction::LocalSet(from));
                                     b.slot(off);
                                     b.ins(&Instruction::LocalGet(from));
-                                    agg_landed(b, l.size, false);
+                                    agg_landed(b, &l, false);
                                     Place::Slot(off)
                                 }
                                 _ => {
@@ -13866,7 +13920,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     dest.addr(b, 0);
                     let (_, off) = self.core_addr(m, b, p, line)?;
                     self.core_step(b, off);
-                    agg_landed(b, l.size, false);
+                    agg_landed(b, &l, false);
                 }
                 // A header a loop walks, taken apart once so every element and length read in
                 // the loop reads the parts. The kernel ends the borrow at any write under the
@@ -13945,7 +13999,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.slot(slot);
                     let (_, off) = self.core_addr(m, b, &p, line)?;
                     self.core_step(b, off);
-                    agg_landed(b, l.size, false);
+                    agg_landed(b, &l, false);
                     self.core_bind(b, *n, Place::Slot(slot), ty);
                     self.core_cross_check(m, b, *n, rhs)?;
                 }
@@ -14058,7 +14112,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             self.core_bind(b, *n, Place::Local(a), ty);
                         }
                         (Some(_), place) => {
-                            agg_landed(b, l.size, used);
+                            agg_landed(b, &l, used);
                             match place {
                                 Some(place) => self.core_bind(b, *n, place, ty),
                                 None if part.is_some() => {}
@@ -14265,7 +14319,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         _ => {
                             self.core_val(m, b, value, &ty, *line)?;
                             match r {
-                                Repr::Agg(l) => agg_landed(b, l.size, false),
+                                Repr::Agg(l) => agg_landed(b, &l, false),
                                 _ => {
                                     b.ins(&self.cx.store(&ty, k));
                                 }
@@ -14283,7 +14337,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     body: inner, lanes, ..
                 } => {
                     let out = match lanes {
-                        Some(l) => self.turns_out(m, b, *l, body.names[l.turn.index()].line)?,
+                        Some(l) => {
+                            let line = body.names[l.turn.index()].line;
+                            self.take_turns_home(m, b, *l, inner, line)?;
+                            self.turns_out(m, b, *l, line)?
+                        }
                         None => false,
                     };
                     let over = self.core_w.over.len();
@@ -14353,7 +14411,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     self.leave(b, scope);
                 }
                 St::Return { value, line, .. } => {
-                    match (value, self.ret.out().map(|l| l.size)) {
+                    match (value, self.ret.out().cloned()) {
                         // The parts, into the locals the function leaves them in.
                         (Some(Val::Name(n)), _) if matches!(self.ret, Ret::Words(_)) => {
                             self.core_words_out(b, *n, *line)?;
@@ -14366,14 +14424,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             let out = self.core_out(*line)?;
                             self.core_words_into(b, *n, out, *line)?;
                         }
-                        (Some(Val::Name(n)), Some(size)) => {
+                        (Some(Val::Name(n)), Some(l)) => {
                             let out = self.core_out(*line)?;
                             let home =
                                 self.core_place(*n).map(|(p, _)| p) == Some(Place::Local(out));
                             if self.core_w.landed.take() != Some(*n) && !home {
                                 Dest::Addr(out, 0).addr(b, 0);
                                 self.core_addr_of(b, *n, *line)?;
-                                agg_landed(b, size, false);
+                                agg_landed(b, &l, false);
                             }
                         }
                         (Some(v), _) => {
@@ -14985,7 +15043,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Repr::Agg(al) => {
                     b.ins(&Instruction::LocalGet(blk)).offset(*off);
                     self.core_val(m, b, v, p, line)?;
-                    b.copy(al.size);
+                    b.copy_of(&al);
                 }
             }
         }
@@ -15124,7 +15182,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 };
                 dest.addr(b, 0);
                 b.ins(&Instruction::LocalGet(blk)).offset(at);
-                b.copy(l.size);
+                b.copy_of(&l);
                 self.dest_used = used;
                 Some(match dest {
                     Dest::Slot(off) => Place::Slot(off),
@@ -15194,7 +15252,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.ins(&self.cx.store(&t, 0));
                 }
                 None => {
-                    b.copy(self.cx.layout(&t, line)?.size);
+                    b.copy_of(&*self.cx.layout(&t, line)?);
                 }
             }
             return Ok(Type::Unit);
@@ -15335,28 +15393,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 ty
             }
             Away::Home => {
-                let n = b.local(ValType::I64);
-                arr_capacity(b, xs);
-                b.ins(&Instruction::I64Const(0))
-                    .ins(&Instruction::I64LtS)
-                    .ins(&Instruction::If(BlockType::Result(ValType::I32)));
-                self.ask(b, &hosts, Asked::Home, None, (from, bytes));
-                b.ins(&Instruction::If(BlockType::Result(ValType::I32)));
-                arr_count(b, xs);
-                b.ins(&Instruction::LocalSet(n))
-                    .ins(&Instruction::LocalGet(xs))
-                    .ins(&Instruction::LocalGet(n))
-                    .ins(&Instruction::I64Store(at(arr_len())))
-                    .ins(&Instruction::LocalGet(xs))
-                    .ins(&Instruction::LocalGet(n))
-                    .ins(&Instruction::I64Store(at(arr_cap())))
-                    .ins(&Instruction::I32Const(1))
-                    .ins(&Instruction::Else)
-                    .ins(&Instruction::I32Const(0))
-                    .ins(&Instruction::End)
-                    .ins(&Instruction::Else)
-                    .ins(&Instruction::I32Const(1))
-                    .ins(&Instruction::End);
+                self.bring_home(b, &hosts, xs, (from, bytes));
                 Type::Bool
             }
             Away::About => {
@@ -15395,6 +15432,70 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             Away::Ask | Away::Element => unreachable!(),
         })
+    }
+
+    /// Copies the array at the local `xs` back if the device alone has it, where `pair` holds the
+    /// bytes the host names it by, and pushes whether its elements are here.
+    fn bring_home(&mut self, b: &mut Frame, hosts: &[u32], xs: u32, pair: (u32, u32)) {
+        arr_capacity(b, xs);
+        b.ins(&Instruction::I64Const(0))
+            .ins(&Instruction::I64LtS)
+            .ins(&Instruction::If(BlockType::Result(ValType::I32)));
+        self.ask(b, hosts, Asked::Home, None, pair);
+        b.ins(&Instruction::If(BlockType::Result(ValType::I32)));
+        let n = b.local(ValType::I64);
+        arr_count(b, xs);
+        b.ins(&Instruction::LocalSet(n));
+        for off in [arr_len(), arr_cap()] {
+            b.ins(&Instruction::LocalGet(xs))
+                .ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I64Store(at(off)));
+        }
+        b.ins(&Instruction::I32Const(1))
+            .ins(&Instruction::Else)
+            .ins(&Instruction::I32Const(0))
+            .ins(&Instruction::End)
+            .ins(&Instruction::Else)
+            .ins(&Instruction::I32Const(1))
+            .ins(&Instruction::End);
+    }
+
+    /// Readies the array of `elem` at the local `xs` for turns that write it here: it comes back
+    /// if the device alone has it, and no device holds what it was. One that is lost stays away,
+    /// and the turns stop at their first index of it.
+    fn take_home(
+        &mut self,
+        b: &mut Frame,
+        xs: u32,
+        elem: &Type,
+        written: bool,
+        line: usize,
+    ) -> Result<(), String> {
+        let hosts = self.device_hosts()?;
+        if hosts.is_empty() {
+            return Ok(());
+        }
+        let size = self.stride(elem, line)?;
+        let (from, bytes) = (b.local(ValType::I64), b.local(ValType::I64));
+        arr_data(b, xs);
+        b.i64_of_addr().ins(&Instruction::LocalSet(from));
+        arr_count(b, xs);
+        b.ins(&Instruction::I64Const(size.into()))
+            .ins(&Instruction::I64Mul)
+            .ins(&Instruction::LocalSet(bytes));
+        self.bring_home(b, &hosts, xs, (from, bytes));
+        if !written {
+            b.ins(&Instruction::Drop);
+            return Ok(());
+        }
+        b.ins(&Instruction::If(BlockType::Empty))
+            .ins(&Instruction::LocalGet(from))
+            .ins(&Instruction::I64Const(1))
+            .ins(&Instruction::I64Add)
+            .ins(&Instruction::LocalSet(bytes));
+        self.ask(b, &hosts, Asked::Drop, None, (from, bytes));
+        b.ins(&Instruction::Drop).ins(&Instruction::End);
+        Ok(())
     }
 
     /// Pushes whether the array at the local `xs`, whose elements are `elem`, may be module state
@@ -15690,7 +15791,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let mut captures = Vec::new();
         for (v, _) in args.get(4..).unwrap_or_default() {
             let ty = cx.sub(&self.core_ty(v, &Type::Int)).into_owned();
-            for (path, leaf) in vyrn_lower::verdict::leaves(&ty, cx.types) {
+            for (path, leaf) in vyrn_lower::verdict::captured(&ty, cx.types) {
                 captures.push((v, path, leaf));
             }
         }
@@ -15746,7 +15847,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// What the role of a span says of elements of `elem`: [`SPAN_PARTS`] or nothing.
     fn span_parts(&self, elem: &Type) -> i32 {
-        match vyrn_lower::verdict::leaves(elem, self.cx.types).len() {
+        match vyrn_lower::verdict::cells(elem, self.cx.types).len() {
             0 | 1 => 0,
             _ => SPAN_PARTS,
         }
@@ -15792,6 +15893,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&Instruction::I64Store(at(0)));
         };
         let mut bound = 1 + u32::from(results.is_some());
+        let mut changed = Vec::new();
         for (i, t) in types.iter().enumerate() {
             let slot = slots + 8 * i as u32;
             // The kernel takes every sequence ([`crate::fncode`]), and each keeps its elements
@@ -15820,6 +15922,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     0 => 0,
                     is => is | self.span_parts(&w.elem),
                 };
+                if is != 0 && self.cx.resolve(t).array_of().is_some() {
+                    changed.push((w.data, span + 16));
+                }
                 let loose = b.local(ValType::I32);
                 match self.cx.resolve(t).array_of() {
                     Some(of) => self.is_state(m, b, w.data, &of.clone(), line)?,
@@ -15884,9 +15989,38 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::LocalGet(l)).i64_of_addr();
             });
         }
-        b.slot(work)
-            .ins(&Instruction::Call(host))
-            .slot(lane + 16)
+        b.slot(work).ins(&Instruction::Call(host));
+        for (xs, role) in changed {
+            let n = b.local(ValType::I64);
+            let is = |b: &mut Frame, bits: i64| {
+                b.slot(role)
+                    .ins(&Instruction::I64Load(at(0)))
+                    .ins(&Instruction::I64Const(bits))
+                    .ins(&Instruction::I64And)
+                    .ins(&Instruction::I64Eqz);
+            };
+            is(b, SPAN_STAYS | SPAN_HERE);
+            b.ins(&Instruction::I32Eqz)
+                .ins(&Instruction::If(BlockType::Empty));
+            arr_count(b, xs);
+            b.ins(&Instruction::LocalSet(n))
+                .ins(&Instruction::LocalGet(xs))
+                .ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I64Const(0));
+            is(b, SPAN_STAYS);
+            b.ins(&Instruction::Select)
+                .ins(&Instruction::I64Store(at(arr_len())))
+                .ins(&Instruction::LocalGet(xs))
+                .ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I64Const(0))
+                .ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I64Sub);
+            is(b, SPAN_STAYS);
+            b.ins(&Instruction::Select)
+                .ins(&Instruction::I64Store(at(arr_cap())))
+                .ins(&Instruction::End);
+        }
+        b.slot(lane + 16)
             .ins(&Instruction::I32Load(word_at(0)))
             .ins(&Instruction::I32GtU);
         Ok(())
@@ -16097,6 +16231,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     ("concat", [(x, _), (y, _)]) => self.concat(m, b, x, y, line),
                     ("bounded", [(v, _)]) => self.bounded(m, b, v, ret, hint, line),
                     ("heaped", [(v, _), (more, _)]) => self.heaped(m, b, v, more, line),
+                    ("filled", [(v, _)]) => self.filled(m, b, v, ret, line),
                     ("stringOf", _) => self.string_of(m, b, range, args, line),
                     ("fromArray", [(v, _)]) => {
                         let aty = self.core_ty(v, &Type::Int);

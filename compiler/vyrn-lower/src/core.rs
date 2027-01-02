@@ -1399,11 +1399,11 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     return Some(rule!(CallArity, shown, want, got));
                 }
                 // A type argument to a callee that declares none would look
-                // honoured if accepted. A method call reads none.
-                if !d.recv && !type_args.is_empty() && d.type_params == 0 {
+                // honoured if accepted.
+                if !type_args.is_empty() && d.type_params == 0 {
                     return Some(rule!(NoTypeParams, shown));
                 }
-                if !d.recv && type_args.len() > d.type_params {
+                if type_args.len() > d.type_params {
                     let (want, got) = (d.type_params, type_args.len());
                     return Some(rule!(TypeArity, name = shown, want, got));
                 }
@@ -7141,6 +7141,7 @@ impl<'a> Builder<'a> {
                 .flatten()
                 .map(|(p, b)| (p.clone(), b.clone())),
         );
+        crate::solve_consts(g, &self.program.impls, &mut subst);
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
             .collect()
@@ -10968,7 +10969,7 @@ impl<'a> Builder<'a> {
                 Ok(Rhs::Make(Ctor::Try(name.clone()), vs))
             }
             // A part crosses into its slot's type as a stored value does.
-            // The literal of a type with a `FromItems` impl is the call the
+            // The literal of a type with a `FromItems` or a `FromArray` impl is the call the
             // checker typed (`project::from_items`).
             Expr::ArrayLit { .. } if let Some(call) = self.array_call(e) => self.rhs(call, out),
             Expr::ArrayLit { elems, line, id: _ } => {
@@ -10987,10 +10988,7 @@ impl<'a> Builder<'a> {
                 Ok(Rhs::Make(Ctor::Array, vs))
             }
             Expr::StructLit {
-                name,
-                fields,
-                line,
-                id: _,
+                name, fields, line, ..
             } => {
                 let ty = self.ty_of(e).ok();
                 if let Some(to) = &ty {

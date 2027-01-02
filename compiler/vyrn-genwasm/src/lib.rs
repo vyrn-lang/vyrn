@@ -992,6 +992,7 @@ impl Decoders {
                                 ))
                             };
                             Expr::StructLit {
+                                alias: None,
                                 id: Id::NEW,
                                 name: v.name.to_string(),
                                 fields: fields.iter().map(&mut value).collect::<Option<_>>()?,
@@ -1035,6 +1036,7 @@ impl Decoders {
                 }
                 vec![Stmt::ret(
                     Expr::StructLit {
+                        alias: None,
                         id: Id::NEW,
                         name: rec.to_string(),
                         fields: lit,

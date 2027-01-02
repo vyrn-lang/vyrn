@@ -1,5 +1,3 @@
 a_bounds_member_that_waits_needs_await.vyrn:24:0: `Far.next` waits, and its call has no `await` or `fork`
   fix: write `await` to wait for it here, or `fork` to run it in a task of its own
-a_bounds_member_that_waits_needs_await.vyrn:27:0: `forgets` waits, and its call has no `await` or `fork`
-  fix: write `await` to wait for it here, or `fork` to run it in a task of its own
 a_bounds_member_that_waits_needs_await.vyrn:27:0: `await` marks a call that waits, and `Here.next` does not wait

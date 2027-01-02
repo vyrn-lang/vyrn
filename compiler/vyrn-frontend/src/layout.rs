@@ -529,16 +529,10 @@ pub fn payload_boxed(ty: &Type, types: &dyn Decls) -> bool {
         return false;
     }
     let t = resolved(ty, types);
-    !t.is_string()
+    !t.is_scalar()
         && !matches!(
             *t,
-            Type::Int
-                | Type::IntN { bits: 64, .. }
-                | Type::Bool
-                | Type::Unit
-                | Type::Never
-                | Type::Param(_)
-                | Type::App(Head::Param(_), _)
+            Type::Unit | Type::Never | Type::Param(_) | Type::App(Head::Param(_), _)
         )
 }
 

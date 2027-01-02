@@ -11,6 +11,8 @@
 
 /* The entry point of a kernel's module. */
 #define VYRN_ENTRY "main"
+/* The entry point of a kernel whose every turn is a group of lanes. */
+#define VYRN_ENTRY_TURNS "turns"
 /* Those of the module of a pipeline (`scene.c`): for a corner or a patch, and for a pixel. */
 #define VYRN_ENTRY_CORNER "corner"
 #define VYRN_ENTRY_PIXEL "pixel"
@@ -34,6 +36,10 @@ enum { VYRN_SPAN_READ, VYRN_SPAN_RESULTS, VYRN_SPAN_CHANGED };
 #define VYRN_SPAN_PARTS (1u << 16)
 /* Set where other code of the program may write the array while the kernel runs. */
 #define VYRN_SPAN_LOOSE (1u << 17)
+/* What the host adds to an array a loop changes that a device held: the device alone has it once
+   the loop is done, or the program's memory does and no device. */
+#define VYRN_SPAN_STAYS (1u << 18)
+#define VYRN_SPAN_HERE (1u << 19)
 enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XOR };
 /* The most buffers one kernel binds: what every Vulkan device allows a stage. */
 #define VYRN_MOST_SPANS 16
@@ -114,14 +120,17 @@ enum { VYRN_TELL_KIND = VYRN_TEXT_END, VYRN_TELL_MAKER, VYRN_TELL_LARGEST, VYRN_
    `VYRN_WORK_HOW` is whether the program waited for it before; to go
    one step towards having what the turns of a loop wrote in the program's memory, where
    `VYRN_WORK_HOW` is the loop's number, or 0 for the one started last; to end that loop, which
-   then writes nothing. */
-enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED, VYRN_ASKED_SHARED, VYRN_ASKED_NEXT, VYRN_ASKED_LAND, VYRN_ASKED_LEAVE };
+   then writes nothing; to give another API the memory of the span on its device. */
+enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED, VYRN_ASKED_SHARED, VYRN_ASKED_NEXT, VYRN_ASKED_LAND, VYRN_ASKED_LEAVE, VYRN_ASKED_GIVE };
 /* The answer to `VYRN_ASKED_NEXT`, after its one span: whether the device has the array and no
    lane that made it failed; then what to wait for before the next step:
    the address of a function that waits on any thread, and its two arguments (`hostForeign`). The
    address is 0 after the last step. About a loop the first word is a `VYRN_TURNS_*`, and the
    table's `VYRN_WORK_HOW` is the loop's number. */
 enum { VYRN_NEXT_GOOD = VYRN_WORK_SPANS + 3, VYRN_NEXT_WAIT, VYRN_NEXT_WORDS = VYRN_NEXT_WAIT + 3 };
+/* The answer to `VYRN_ASKED_GIVE`: whether there is a handle, a descriptor of a file or on Windows a
+   `HANDLE`, which the caller owns, and the bytes of its memory. The text is the device's id. */
+enum { VYRN_GIVEN_GOOD = VYRN_WORK_SPANS + 3, VYRN_GIVEN_HANDLE, VYRN_GIVEN_BYTES, VYRN_GIVEN_WORDS = VYRN_TEXT_END };
 enum { VYRN_TURNS_DONE, VYRN_TURNS_RUN, VYRN_TURNS_FAILED };
 
 /* The text `id` of a module of `words` words (`OpString`). */

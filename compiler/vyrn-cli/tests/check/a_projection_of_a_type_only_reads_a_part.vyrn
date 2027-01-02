@@ -6,8 +6,6 @@ type Model = { inner: Parts }
 impl Model {
     fn at(self, i: Int64) -> read String { return self.inner.names[i] }
 
-    fn change(modify self) -> modify Parts { return self.inner }
-
     fn named(self, i: Int64 = 0) -> read String { return self.inner.names[i] }
 
     fn inner(self) -> read Parts { return self.inner }

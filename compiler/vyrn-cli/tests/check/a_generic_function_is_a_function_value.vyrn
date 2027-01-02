@@ -1,0 +1,28 @@
+//! A generic function is a value where the context gives its types: an argument, a field, a stored
+//! value and an annotated name.
+import { print } from "std/io"
+import { max, sin } from "std/math"
+
+type Step = { run: fn(Float64) -> Float64 }
+
+fn twice<T: Num>(x: T) -> T { return x + x }
+
+fn words<T: Show>(x: T) -> String { return "<\{x}>" }
+
+fn apply<A, B>(x: A, f: fn(A) -> B) -> B { return f(x) }
+
+fn main() -> Int64 {
+    print([1, 2].map(twice).map(words))
+    print(apply("a", words))
+    let steps: Array<Step> = [Step { run: twice }, Step { run: sin }]
+    for s in steps {
+        let run = s.run
+        print(run(0.5))
+    }
+    let most: fn(Int64, Int64) -> Int64 = max
+    print(most(3, 7))
+    // A local name of the same spelling is that value.
+    let sin = (x: Int64) -> x + 1
+    print([1, 2].map(sin))
+    return 0
+}

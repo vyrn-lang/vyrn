@@ -1,0 +1,55 @@
+//! `parallel` loops in functions that take functions: each call's loop is a kernel of its own, and
+//! what the given function captures crosses with it.
+
+import { print } from "std/io"
+import { Device, Gpu } from "std/gpu"
+import { Cpu, DeviceArray, Kernels } from "std/gpu/kernels"
+
+fn each(dev: Device, xs: modify Array<Int64>, f: fn(Int64) -> Int64) {
+    await parallel i in dev.lanes(xs.length) {
+        let y = f(xs[i])
+        xs[i] = y
+    }
+}
+
+/// Two functions in one loop, over an array that stays on the device.
+fn both<T>(
+    dev: Device,
+    n: Int64,
+    make: fn(Int64) -> T effects trap,
+    join: fn(T, T) -> T effects trap,
+) -> DeviceArray<T> {
+    let mut out = await dev.keep(n, i -> make(i))
+    await parallel i in dev.lanes(n) {
+        out[i] = join(out[i], make(i + 1))
+    }
+    return out
+}
+
+fn triple(x: Int64) -> Int64 {
+    return x * 3
+}
+
+fn show(xs: Array<Int64>) {
+    let mut s = 0
+    for x in xs {
+        s = s * 31 + x
+    }
+    print("\{s}")
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let mut xs: Array<Int64> = []
+    for i in 0..500 {
+        xs.push(i)
+    }
+    await each(dev, xs, triple)
+    let k = 7
+    let table = [2, 3, 5]
+    await each(dev, xs, x -> x * k + table[x % 3])
+    show(xs)
+    let sums = await both(dev, 300, i -> i * k, (a, b) -> a * 2 + b % table[1])
+    show(await sums.toArray())
+    return 0
+}

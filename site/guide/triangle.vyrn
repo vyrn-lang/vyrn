@@ -1,7 +1,7 @@
 import { Gpu } from "std/gpu"
 import { Duration } from "std/time/duration"
 import { Ink, Pixel, Placed, Renderer, ink } from "std/graphics/scene"
-import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
+import { Vec3, Vec4 } from "std/graphics/vector"
 import { Closed, Window, windowEvents } from "std/graphics/window"
 
 type Scene = { corners: Array<Vec3> }
@@ -14,7 +14,7 @@ impl Placed for Corner {
 
 fn corner(scene: Scene, i: Int64) -> Corner {
     let p = scene.corners[i]
-    return Corner { at: vec4(p.x, p.y, 0.5, 1.0), tint: p * 0.5 + vec3(0.5, 0.5, 0.5) }
+    return Corner { at: [p.x, p.y, 0.5, 1.0], tint: p * 0.5 + [0.5, 0.5, 0.5] }
 }
 
 fn color(scene: Scene, c: Corner, pixel: Pixel) -> Ink { return ink(c.tint) }
@@ -25,7 +25,7 @@ fn main() -> Int64 {
     let Ok(renderer) = Renderer.of(gpu, window) else { return 1 }
     let Ok(pipeline) = renderer.pipeline(corner, color) else { return 1 }
     let scene = Scene {
-        corners: [vec3(0.0, 0.7, 0.0), vec3(-0.7, -0.7, 0.0), vec3(0.7, -0.7, 0.0)],
+        corners: [[0.0, 0.7, 0.0], [-0.7, -0.7, 0.0], [0.7, -0.7, 0.0]],
     }
     let mut open = true
     while open {
@@ -35,7 +35,7 @@ fn main() -> Int64 {
             }
         }
         if let Some(frame) = renderer.next() {
-            frame.background(vec3(0.01, 0.01, 0.02))
+            frame.background([0.01, 0.01, 0.02])
             frame.draw(pipeline, 3, scene)
         }
     }

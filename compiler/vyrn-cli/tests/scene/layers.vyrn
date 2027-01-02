@@ -3,7 +3,7 @@ import { print } from "std/io"
 import { args } from "std/env"
 import { Gpu } from "std/gpu"
 import { Ink, Picture, Pixel, Placed, Renderer, flat, ink, nothing, solid } from "std/graphics/scene"
-import { Vec4, vec3, vec4 } from "std/graphics/vector"
+import { Vec4 } from "std/graphics/vector"
 
 type Page = { layers: Array<Picture> }
 
@@ -24,7 +24,7 @@ fn numbers(page: Page, c: Corner, pixel: Pixel) -> Ink {
     if pixel.x < 32.0 {
         return nothing()
     }
-    return ink(vec3(1.0, 2.0, 3.0), 4.0).beside(vec4(5.0, 6.0, 7.0, 8.0), vec4(-9.0, -10.0, -11.0, -12.0), vec4(pixel.x, pixel.y, 15.0, 16.0))
+    return ink([1.0, 2.0, 3.0], 4.0).beside([5.0, 6.0, 7.0, 8.0], [-9.0, -10.0, -11.0, -12.0], [pixel.x, pixel.y, 15.0, 16.0])
 }
 
 fn near(a: Vec4, b: Vec4) -> Bool { return (a - b).dot(a - b) < 0.0001 }
@@ -37,13 +37,13 @@ fn check(page: Page, c: Corner, pixel: Pixel) -> Ink {
     let b = page.layers[1].crisp().sharp(x, y)
     let d = page.layers[2].crisp().sharp(x, y)
     let e = page.layers[3].crisp().sharp(x, y)
-    let none = vec4(0.0, 0.0, 0.0, 0.0)
+    let none: Vec4 = [0.0, 0.0, 0.0, 0.0]
     let right = if pixel.x < 32.0 {
-        near(a, vec4(0.5, 0.25, 0.0, 1.0)) && near(b, none) && near(d, none) && near(e, none)
+        near(a, [0.5, 0.25, 0.0, 1.0]) && near(b, none) && near(d, none) && near(e, none)
     } else {
-        near(a, vec4(1.0, 2.0, 3.0, 4.0)) && near(b, vec4(5.0, 6.0, 7.0, 8.0)) && near(d, vec4(-9.0, -10.0, -11.0, -12.0)) && near(e, vec4(pixel.x, pixel.y, 15.0, 16.0))
+        near(a, [1.0, 2.0, 3.0, 4.0]) && near(b, [5.0, 6.0, 7.0, 8.0]) && near(d, [-9.0, -10.0, -11.0, -12.0]) && near(e, [pixel.x, pixel.y, 15.0, 16.0])
     }
-    return if right { ink(vec3(1.0, 1.0, 1.0)) } else { nothing() }
+    return if right { ink([1.0, 1.0, 1.0]) } else { nothing() }
 }
 
 fn main() -> Int64 {
@@ -62,9 +62,9 @@ fn main() -> Int64 {
     let Ok(one) = renderer.pipeline(whole, check) else { return 1 }
     for _ in 0..3 {
         if let Some(frame) = renderer.next() {
-            frame.intoAll(layers, vec3(0.5, 0.25, 0.0))
+            frame.intoAll(layers, [0.5, 0.25, 0.0])
             frame.draw(four, 6, Page { layers: layers.copy() })
-            frame.background(vec3(0.0, 0.0, 0.0))
+            frame.background([0.0, 0.0, 0.0])
             frame.draw(one, 6, Page { layers: layers.copy() })
         }
     }
@@ -77,7 +77,7 @@ fn main() -> Int64 {
     print("\{wrong} pixels are wrong")
     let Some(frame) = renderer.next() else { return 1 }
     if args().length > 0 {
-        frame.intoAll([layers[0], small], vec3(0.0, 0.0, 0.0))
+        frame.intoAll([layers[0], small], [0.0, 0.0, 0.0])
     }
     frame.draw(four, 6, Page { layers: layers.copy() })
     return 0
