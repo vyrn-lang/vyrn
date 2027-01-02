@@ -10379,11 +10379,8 @@ impl<'a> Checker<'a> {
             }
             if name == "@remove" {
                 // A receiver declared without `mut` is refused as for `pop`.
-                let Some((_, root, _)) = crate::parser::place_steps(&args[0]) else {
+                if crate::parser::place_steps(&args[0]).is_none() {
                     return Err(cerr!(line, MapRemoveReceiver));
-                };
-                if self.lookup(scope, root).is_some_and(|b| !b.mutable) {
-                    return self.judged();
                 }
                 self.record_modify_place(&args[0], scope, fn_ret, line);
             }
@@ -12423,7 +12420,9 @@ impl<'a> Checker<'a> {
         let Some((_, root, _)) = crate::parser::place_steps(recv) else {
             return Err(cerr!(line, ArrayOpReceiver, op));
         };
-        let Some(b) = self.lookup(scope, root).filter(|b| b.mutable) else {
+        // The typed judgment refuses a root declared without `mut`: what holds the answer
+        // is typed as any other, so that judgment sees the whole body.
+        let Some(b) = self.lookup(scope, root) else {
             return self.judged();
         };
         let ty = match recv {

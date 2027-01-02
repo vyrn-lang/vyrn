@@ -1,0 +1,4 @@
+a_removal_in_a_pattern_needs_mut.vyrn:6:0: cannot `pop` from `xs` (declared without `mut`)
+a_removal_in_a_pattern_needs_mut.vyrn:10:0: cannot `pop` from `xs` (declared without `mut`)
+a_removal_in_a_pattern_needs_mut.vyrn:15:0: cannot `swapRemove` from `xs` (declared without `mut`)
+a_removal_in_a_pattern_needs_mut.vyrn:19:0: cannot `remove` from `m` (declared without `mut`)

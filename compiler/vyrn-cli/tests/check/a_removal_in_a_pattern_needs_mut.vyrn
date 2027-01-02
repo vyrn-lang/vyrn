@@ -1,0 +1,22 @@
+// Where the answer goes does not change what the refusal says.
+type Parts = { xs: Array<Int64>, n: Int64 }
+
+fn last(v: consume Parts) -> Int64 {
+    let Parts { xs, n } = consume v
+    return xs.pop() ?? n
+}
+
+fn first(xs: Array<Int64>) -> Int64 {
+    if let Some(x) = xs.pop() { return x }
+    return 0
+}
+
+fn swap(xs: Array<Int64>) -> Int64 {
+    return match xs.swapRemove(0) { 0 => 1, _ => 2 }
+}
+
+fn gone(m: Map<String, Int64>) -> Int64 {
+    return if m.remove("a") { 1 } else { 0 }
+}
+
+fn main() -> Int64 { return last(Parts { xs: [1], n: 2 }) + first([1]) + swap([1]) + gone([:]) }
