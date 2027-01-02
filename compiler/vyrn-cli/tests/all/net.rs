@@ -127,3 +127,89 @@ done
 "
     );
 }
+
+/// A TLS 1.2 server of openssl behind a door. After the client's line `go` the server asks for a
+/// new handshake and says `payday`, and for three seconds the door lets nothing more in.
+#[cfg(unix)]
+fn asks_again(dir: &std::path::Path) -> Option<u16> {
+    use std::process::{Command, Stdio};
+    let fetch = net_dir().join("../fetch");
+    Command::new("openssl").arg("version").output().ok()?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a port");
+    let port = listener.local_addr().expect("the bound port").port();
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        for (k, mut client) in listener.incoming().flatten().enumerate() {
+            let path = dir.join(format!("{k}.sock"));
+            let mut server = Command::new("openssl")
+                .args(["s_server", "-tls1_2", "-naccept", "1", "-unix"])
+                .arg(&path)
+                .args(["-certform", "DER", "-keyform", "DER", "-cert"])
+                .arg(fetch.join("server.der"))
+                .arg("-key")
+                .arg(fetch.join("server.key.der"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("start openssl");
+            let mut inner = loop {
+                match std::os::unix::net::UnixStream::connect(&path) {
+                    Ok(s) => break s,
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                }
+            };
+            let (mut from, mut to) = (inner.try_clone().unwrap(), client.try_clone().unwrap());
+            std::thread::spawn(move || std::io::copy(&mut from, &mut to));
+            let (shut, shuts) = std::sync::mpsc::channel();
+            let mut tell = server.stdin.take().expect("its input");
+            let mut said = server.stdout.take().expect("its output");
+            std::thread::spawn(move || {
+                let (mut all, mut b) = (Vec::new(), [0]);
+                while !all.ends_with(b"go\n") {
+                    said.read_exact(&mut b).expect("the line");
+                    all.push(b[0]);
+                }
+                shut.send(()).expect("shut the door");
+                tell.write_all(b"r\n").expect("ask again");
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                tell.write_all(b"payday\n").expect("say it");
+                let _ = std::io::copy(&mut said, &mut std::io::sink());
+            });
+            let mut b = [0; 65536];
+            while let Ok(n @ 1..) = client.read(&mut b) {
+                if inner.write_all(&b[..n]).is_err() {
+                    break;
+                }
+                if shuts
+                    .recv_timeout(std::time::Duration::from_millis(1))
+                    .is_ok()
+                {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                }
+            }
+            let _ = (server.kill(), server.wait());
+        }
+    });
+    Some(port)
+}
+
+/// A read that gives up keeps what came with a request for a new handshake, whose refusal waits
+/// behind a write that the server does not take.
+#[cfg(unix)]
+#[test]
+fn a_tls_read_waits_for_no_write_on_both_engines() {
+    let dir = scratch("net-tls-again");
+    let Some(port) = asks_again(&dir) else {
+        eprintln!("NOTE: no openssl, so a request for a new handshake is unverified here");
+        return;
+    };
+    let src = std::fs::read_to_string(net_dir().join("asked-again.vyrn")).expect("the program");
+    let root = include_str!("../fetch/root.pem")
+        .replace('\r', "")
+        .replace('\n', "\\n");
+    let src = (src.replace("return 1\n", &format!("return {port}\n"))).replace("PEM", &root);
+    std::fs::write(dir.join("asked-again.vyrn"), src).expect("write the program");
+    let said = on_both_engines(&dir, "asked-again.vyrn");
+    assert_eq!(said, "exit Some(0)\nheard payday\n");
+}
