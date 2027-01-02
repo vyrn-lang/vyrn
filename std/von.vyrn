@@ -1228,6 +1228,9 @@ fn jsonArrayToVon(items: Array<Json>) -> Result<Von, String> {
 /// `Map<String, V>` is always a correct reading. The author promotes a map to
 /// a record.
 fn jsonObjectToVon(fields: Array<JsonField>) -> Result<Von, String> {
+    if let Some(key) = repeatedKey(fields) {
+        return Err(": duplicate key `\{key}`")
+    }
     let mut es: Array<VonEntry> = []
     for f in fields {
         match jsonValueToVon(f.value) {
@@ -1240,8 +1243,23 @@ fn jsonObjectToVon(fields: Array<JsonField>) -> Result<Von, String> {
     return Ok(VMap(es))
 }
 
+/// The first key that `fields` hold twice. `parseJson` refuses one; a program can build it.
+fn repeatedKey(fields: Array<JsonField>) -> Option<String> {
+    let mut seen: Map<String, Bool> = [:]
+    for f in fields {
+        if isSome(seen[f.key]) {
+            return Some(f.key.copy())
+        }
+        seen[f.key.copy()] = true
+    }
+    return None
+}
+
 /// The document's top object as the record `typeName`.
 fn jsonTopToVon(fields: Array<JsonField>, typeName: String) -> Result<Von, String> {
+    if let Some(key) = repeatedKey(fields) {
+        return Err("duplicate key `\{key}`")
+    }
     let mut fs: Array<VonField> = []
     for f in fields {
         if isWord(f.key) == false {
@@ -1632,6 +1650,16 @@ test "the conversion refuses what VON has no spelling for" {
             },
         ])),
         "ERR: n: `18446744073709551616` is an integer no Vyrn type holds, from -9223372036854775808 to 18446744073709551615",
+    )
+    let twice = JObj([
+        JsonField { key: "a", value: JBool(true) },
+        JsonField { key: "A", value: JBool(true) },
+        JsonField { key: "a", value: JBool(true) },
+    ])
+    assertEq(converted(twice), "ERR: duplicate key `a`")
+    assertEq(
+        converted(JObj([JsonField { key: "m", value: twice.copy() }])),
+        "ERR: m: duplicate key `a`",
     )
     assertEq(
         converted(JArr([])),
