@@ -9,7 +9,7 @@ knucleotide	13395515
 pidigits	362784
 mandelbrot	49364411
 regexredux	26296406
-jsondecode	65491088
+jsondecode	65440768
 brainfuck	86073263
 matmul	49655668
 sorting	1112718624
@@ -18,7 +18,7 @@ lrucache	72774985
 calculator	262369094
 huffman	421845407
 graphsearch	253376876
-jsoncoords	440631689
+jsoncoords	440031656
 sha256chain	441486735
 matrixlanes	27147440
 measurements	5275357

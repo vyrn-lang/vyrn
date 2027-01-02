@@ -1,6 +1,8 @@
 //! `std/sound/speakers` over an SDL of our own, `tests/sound/fake_sdl.c`, whose speakers write what
 //! they play to a file. The mixer's own tests are in `std/sound.vyrn`.
 
+#![cfg(target_os = "linux")]
+
 use crate::common;
 use common::*;
 use std::path::Path;
@@ -41,7 +43,6 @@ fn parts(samples: &[f32]) -> Vec<(f32, usize)> {
 
 /// The sound goes on while the program does something else, and each sample is heard once.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_busy_program_does_not_stop_the_sound() {
     let Some((prints, samples)) = heard("sound", &[]) else {
         return;
@@ -51,7 +52,6 @@ fn a_busy_program_does_not_stop_the_sound() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 fn the_reason_a_system_gives_no_speakers_is_told() {
     let Some((prints, _)) = heard("sound-refused", &[("REFUSE", "1")]) else {
         return;
