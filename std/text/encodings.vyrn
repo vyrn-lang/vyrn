@@ -1,0 +1,661 @@
+/// Text in encodings other than UTF-8.
+///
+/// A `String` is UTF-8. Bytes in another encoding become one with `decodeText`, and
+/// `encodeText` goes back:
+///
+/// ```vyrn
+/// import { NotDecoded, decodeText } from "std/text/encodings"
+///
+/// fn prices(b: Array<UInt8>) -> Result<String, NotDecoded> {
+///     return decodeText(b, "windows-1251")
+/// }
+/// ```
+///
+/// `readFile` and `writeFile` of `std/files`, and `openInput` of `std/io/input`, take
+/// the same names as `encoding`.
+///
+/// The names, their aliases and the characters are those of the Encoding Standard,
+/// which browsers follow (https://encoding.spec.whatwg.org). It has no `iso-8859-1`:
+/// that name is an alias of `windows-1252`, which holds the same letters.
+
+import { assertEq } from "std/assert"
+import { hexEncode } from "std/encoding"
+import { isSome } from "std/option"
+import { stringFromBytes, utf8Width } from "std/text"
+
+/// An encoding, by its name in the Encoding Standard. `encodingNamed` finds the one
+/// that a name from outside the program stands for.
+export type Encoding = "utf-8"
+    | "utf-16le"
+    | "utf-16be"
+    | "ibm866"
+    | "iso-8859-2"
+    | "iso-8859-3"
+    | "iso-8859-4"
+    | "iso-8859-5"
+    | "iso-8859-6"
+    | "iso-8859-7"
+    | "iso-8859-8"
+    | "iso-8859-8-i"
+    | "iso-8859-10"
+    | "iso-8859-13"
+    | "iso-8859-14"
+    | "iso-8859-15"
+    | "iso-8859-16"
+    | "koi8-r"
+    | "koi8-u"
+    | "macintosh"
+    | "windows-874"
+    | "windows-1250"
+    | "windows-1251"
+    | "windows-1252"
+    | "windows-1253"
+    | "windows-1254"
+    | "windows-1255"
+    | "windows-1256"
+    | "windows-1257"
+    | "windows-1258"
+    | "x-mac-cyrillic"
+
+/// The encoding that `name` stands for, in any case and by any alias, or `None`:
+/// `CP1251` is `windows-1251`. Use it for a name that comes from outside the program,
+/// such as the charset of an email.
+export fn encodingNamed(name: String) -> Option<Encoding> {
+    return match name.trimAscii().toAsciiLower() {
+        "unicode-1-1-utf-8"
+            | "unicode11utf8"
+            | "unicode20utf8"
+            | "utf-8"
+            | "utf8"
+            | "x-unicode20utf8" => Some("utf-8"),
+        "csunicode"
+            | "iso-10646-ucs-2"
+            | "ucs-2"
+            | "unicode"
+            | "unicodefeff"
+            | "utf-16"
+            | "utf-16le" => Some("utf-16le"),
+        "unicodefffe" | "utf-16be" => Some("utf-16be"),
+        "866" | "cp866" | "csibm866" | "ibm866" => Some("ibm866"),
+        "csisolatin2"
+            | "iso-8859-2"
+            | "iso-ir-101"
+            | "iso8859-2"
+            | "iso88592"
+            | "iso_8859-2"
+            | "iso_8859-2:1987"
+            | "l2"
+            | "latin2" => Some("iso-8859-2"),
+        "csisolatin3"
+            | "iso-8859-3"
+            | "iso-ir-109"
+            | "iso8859-3"
+            | "iso88593"
+            | "iso_8859-3"
+            | "iso_8859-3:1988"
+            | "l3"
+            | "latin3" => Some("iso-8859-3"),
+        "csisolatin4"
+            | "iso-8859-4"
+            | "iso-ir-110"
+            | "iso8859-4"
+            | "iso88594"
+            | "iso_8859-4"
+            | "iso_8859-4:1988"
+            | "l4"
+            | "latin4" => Some("iso-8859-4"),
+        "csisolatincyrillic"
+            | "cyrillic"
+            | "iso-8859-5"
+            | "iso-ir-144"
+            | "iso8859-5"
+            | "iso88595"
+            | "iso_8859-5"
+            | "iso_8859-5:1988" => Some("iso-8859-5"),
+        "arabic"
+            | "asmo-708"
+            | "csiso88596e"
+            | "csiso88596i"
+            | "csisolatinarabic"
+            | "ecma-114"
+            | "iso-8859-6"
+            | "iso-8859-6-e"
+            | "iso-8859-6-i"
+            | "iso-ir-127"
+            | "iso8859-6"
+            | "iso88596"
+            | "iso_8859-6"
+            | "iso_8859-6:1987" => Some("iso-8859-6"),
+        "csisolatingreek"
+            | "ecma-118"
+            | "elot_928"
+            | "greek"
+            | "greek8"
+            | "iso-8859-7"
+            | "iso-ir-126"
+            | "iso8859-7"
+            | "iso88597"
+            | "iso_8859-7"
+            | "iso_8859-7:1987"
+            | "sun_eu_greek" => Some("iso-8859-7"),
+        "csiso88598e"
+            | "csisolatinhebrew"
+            | "hebrew"
+            | "iso-8859-8"
+            | "iso-8859-8-e"
+            | "iso-ir-138"
+            | "iso8859-8"
+            | "iso88598"
+            | "iso_8859-8"
+            | "iso_8859-8:1988"
+            | "visual" => Some("iso-8859-8"),
+        "csiso88598i" | "iso-8859-8-i" | "logical" => Some("iso-8859-8-i"),
+        "csisolatin6"
+            | "iso-8859-10"
+            | "iso-ir-157"
+            | "iso8859-10"
+            | "iso885910"
+            | "l6"
+            | "latin6" => Some("iso-8859-10"),
+        "iso-8859-13" | "iso8859-13" | "iso885913" => Some("iso-8859-13"),
+        "iso-8859-14" | "iso8859-14" | "iso885914" => Some("iso-8859-14"),
+        "csisolatin9" | "iso-8859-15" | "iso8859-15" | "iso885915" | "iso_8859-15" | "l9" => Some(
+            "iso-8859-15",
+        ),
+        "iso-8859-16" => Some("iso-8859-16"),
+        "cskoi8r" | "koi" | "koi8" | "koi8-r" | "koi8_r" => Some("koi8-r"),
+        "koi8-ru" | "koi8-u" => Some("koi8-u"),
+        "csmacintosh" | "mac" | "macintosh" | "x-mac-roman" => Some("macintosh"),
+        "dos-874" | "iso-8859-11" | "iso8859-11" | "iso885911" | "tis-620" | "windows-874" => Some(
+            "windows-874",
+        ),
+        "cp1250" | "windows-1250" | "x-cp1250" => Some("windows-1250"),
+        "cp1251" | "windows-1251" | "x-cp1251" => Some("windows-1251"),
+        "ansi_x3.4-1968"
+            | "ascii"
+            | "cp1252"
+            | "cp819"
+            | "csisolatin1"
+            | "ibm819"
+            | "iso-8859-1"
+            | "iso-ir-100"
+            | "iso8859-1"
+            | "iso88591"
+            | "iso_8859-1"
+            | "iso_8859-1:1987"
+            | "l1"
+            | "latin1"
+            | "us-ascii"
+            | "windows-1252"
+            | "x-cp1252" => Some("windows-1252"),
+        "cp1253" | "windows-1253" | "x-cp1253" => Some("windows-1253"),
+        "cp1254"
+            | "csisolatin5"
+            | "iso-8859-9"
+            | "iso-ir-148"
+            | "iso8859-9"
+            | "iso88599"
+            | "iso_8859-9"
+            | "iso_8859-9:1989"
+            | "l5"
+            | "latin5"
+            | "windows-1254"
+            | "x-cp1254" => Some("windows-1254"),
+        "cp1255" | "windows-1255" | "x-cp1255" => Some("windows-1255"),
+        "cp1256" | "windows-1256" | "x-cp1256" => Some("windows-1256"),
+        "cp1257" | "windows-1257" | "x-cp1257" => Some("windows-1257"),
+        "cp1258" | "windows-1258" | "x-cp1258" => Some("windows-1258"),
+        "x-mac-cyrillic" | "x-mac-ukrainian" => Some("x-mac-cyrillic"),
+        _ => None,
+    }
+}
+
+export to "std/io/input" type Utf8 = {}
+
+/// Two bytes, or four, for each character. The high byte of two is at `high`, 0 or 1.
+export to "std/io/input" type Utf16 = { export high: Int64 }
+
+/// One byte for each character. Bytes below 128 are ASCII, and `upper` holds the
+/// characters of those from 128 on. U+FFFD stands for a byte without one.
+export to "std/io/input" type OneByte = { export upper: Array<UInt32> }
+
+/// How an encoding writes its characters.
+export to "std/io/input" type Form = Utf8 | Utf16 | OneByte
+
+export to "std/io/input" fn formOf(encoding: Encoding) -> Form {
+    return match encoding {
+        "utf-8" => Utf8,
+        "utf-16le" => Utf16(1),
+        "utf-16be" => Utf16(0),
+        "ibm866" => upperHalf(
+            "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмноп░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀рстуфхцчшщъыьэюяЁёЄєЇїЎў°∙·√№¤■\u{a0}",
+        ),
+        "iso-8859-2" => upperHalf(
+            "\u{a0}Ą˘Ł¤ĽŚ§¨ŠŞŤŹ\u{ad}ŽŻ°ą˛ł´ľśˇ¸šşťź˝žżŔÁÂĂÄĹĆÇČÉĘËĚÍÎĎĐŃŇÓÔŐÖ×ŘŮÚŰÜÝŢßŕáâăäĺćçčéęëěíîďđńňóôőö÷řůúűüýţ˙",
+        ),
+        "iso-8859-3" => upperHalf(
+            "\u{a0}Ħ˘£¤\u{fffd}Ĥ§¨İŞĞĴ\u{ad}\u{fffd}Ż°ħ²³´µĥ·¸ışğĵ½\u{fffd}żÀÁÂ\u{fffd}ÄĊĈÇÈÉÊËÌÍÎÏ\u{fffd}ÑÒÓÔĠÖ×ĜÙÚÛÜŬŜßàáâ\u{fffd}äċĉçèéêëìíîï\u{fffd}ñòóôġö÷ĝùúûüŭŝ˙",
+        ),
+        "iso-8859-4" => upperHalf(
+            "\u{a0}ĄĸŖ¤ĨĻ§¨ŠĒĢŦ\u{ad}Ž¯°ą˛ŗ´ĩļˇ¸šēģŧŊžŋĀÁÂÃÄÅÆĮČÉĘËĖÍÎĪĐŅŌĶÔÕÖ×ØŲÚÛÜŨŪßāáâãäåæįčéęëėíîīđņōķôõö÷øųúûüũū˙",
+        ),
+        "iso-8859-5" => upperHalf(
+            "\u{a0}ЁЂЃЄЅІЇЈЉЊЋЌ\u{ad}ЎЏАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя№ёђѓєѕіїјљњћќ§ўџ",
+        ),
+        "iso-8859-6" => upperHalf(
+            "\u{a0}\u{fffd}\u{fffd}\u{fffd}¤\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}،\u{ad}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{61b}\u{fffd}\u{fffd}\u{fffd}\u{61f}\u{fffd}\u{621}\u{622}\u{623}\u{624}\u{625}\u{626}\u{627}\u{628}\u{629}\u{62a}\u{62b}\u{62c}\u{62d}\u{62e}\u{62f}\u{630}\u{631}\u{632}\u{633}\u{634}\u{635}\u{636}\u{637}\u{638}\u{639}\u{63a}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{640}\u{641}\u{642}\u{643}\u{644}\u{645}\u{646}\u{647}\u{648}\u{649}\u{64a}\u{64b}\u{64c}\u{64d}\u{64e}\u{64f}\u{650}\u{651}\u{652}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}",
+        ),
+        "iso-8859-7" => upperHalf(
+            "\u{a0}‘’£€₯¦§¨©ͺ«¬\u{ad}\u{fffd}―°±²³΄΅Ά·ΈΉΊ»Ό½ΎΏΐΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡ\u{fffd}ΣΤΥΦΧΨΩΪΫάέήίΰαβγδεζηθικλμνξοπρςστυφχψωϊϋόύώ\u{fffd}",
+        ),
+        "iso-8859-8" | "iso-8859-8-i" => upperHalf(
+            "\u{a0}\u{fffd}¢£¤¥¦§¨©×«¬\u{ad}®¯°±²³´µ¶·¸¹÷»¼½¾\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}‗\u{5d0}\u{5d1}\u{5d2}\u{5d3}\u{5d4}\u{5d5}\u{5d6}\u{5d7}\u{5d8}\u{5d9}\u{5da}\u{5db}\u{5dc}\u{5dd}\u{5de}\u{5df}\u{5e0}\u{5e1}\u{5e2}\u{5e3}\u{5e4}\u{5e5}\u{5e6}\u{5e7}\u{5e8}\u{5e9}\u{5ea}\u{fffd}\u{fffd}\u{200e}\u{200f}\u{fffd}",
+        ),
+        "iso-8859-10" => upperHalf(
+            "\u{a0}ĄĒĢĪĨĶ§ĻĐŠŦŽ\u{ad}ŪŊ°ąēģīĩķ·ļđšŧž―ūŋĀÁÂÃÄÅÆĮČÉĘËĖÍÎÏÐŅŌÓÔÕÖŨØŲÚÛÜÝÞßāáâãäåæįčéęëėíîïðņōóôõöũøųúûüýþĸ",
+        ),
+        "iso-8859-13" => upperHalf(
+            "\u{a0}”¢£¤„¦§Ø©Ŗ«¬\u{ad}®Æ°±²³“µ¶·ø¹ŗ»¼½¾æĄĮĀĆÄÅĘĒČÉŹĖĢĶĪĻŠŃŅÓŌÕÖ×ŲŁŚŪÜŻŽßąįāćäåęēčéźėģķīļšńņóōõö÷ųłśūüżž’",
+        ),
+        "iso-8859-14" => upperHalf(
+            "\u{a0}Ḃḃ£ĊċḊ§Ẁ©ẂḋỲ\u{ad}®ŸḞḟĠġṀṁ¶ṖẁṗẃṠỳẄẅṡÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏŴÑÒÓÔÕÖṪØÙÚÛÜÝŶßàáâãäåæçèéêëìíîïŵñòóôõöṫøùúûüýŷÿ",
+        ),
+        "iso-8859-15" => upperHalf(
+            "\u{a0}¡¢£€¥Š§š©ª«¬\u{ad}®¯°±²³Žµ¶·ž¹º»ŒœŸ¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ",
+        ),
+        "iso-8859-16" => upperHalf(
+            "\u{a0}ĄąŁ€„Š§š©Ș«Ź\u{ad}źŻ°±ČłŽ”¶·žčș»ŒœŸżÀÁÂĂÄĆÆÇÈÉÊËÌÍÎÏĐŃÒÓÔŐÖŚŰÙÚÛÜĘȚßàáâăäćæçèéêëìíîïđńòóôőöśűùúûüęțÿ",
+        ),
+        "koi8-r" => upperHalf(
+            "─│┌┐└┘├┤┬┴┼▀▄█▌▐░▒▓⌠■∙√≈≤≥\u{a0}⌡°²·÷═║╒ё╓╔╕╖╗╘╙╚╛╜╝╞╟╠╡Ё╢╣╤╥╦╧╨╩╪╫╬©юабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ",
+        ),
+        "koi8-u" => upperHalf(
+            "─│┌┐└┘├┤┬┴┼▀▄█▌▐░▒▓⌠■∙√≈≤≥\u{a0}⌡°²·÷═║╒ёє╔ії╗╘╙╚╛ґў╞╟╠╡ЁЄ╣ІЇ╦╧╨╩╪ҐЎ©юабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ",
+        ),
+        "macintosh" => upperHalf(
+            "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»…\u{a0}ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ\u{f8ff}ÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ",
+        ),
+        "windows-874" => upperHalf(
+            "€\u{81}\u{82}\u{83}\u{84}…\u{86}\u{87}\u{88}\u{89}\u{8a}\u{8b}\u{8c}\u{8d}\u{8e}\u{8f}\u{90}‘’“”•–—\u{98}\u{99}\u{9a}\u{9b}\u{9c}\u{9d}\u{9e}\u{9f}\u{a0}กขฃคฅฆงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรฤลฦวศษสหฬอฮฯะ\u{e31}าำ\u{e34}\u{e35}\u{e36}\u{e37}\u{e38}\u{e39}\u{e3a}\u{fffd}\u{fffd}\u{fffd}\u{fffd}฿เแโใไๅๆ\u{e47}\u{e48}\u{e49}\u{e4a}\u{e4b}\u{e4c}\u{e4d}\u{e4e}๏๐๑๒๓๔๕๖๗๘๙๚๛\u{fffd}\u{fffd}\u{fffd}\u{fffd}",
+        ),
+        "windows-1250" => upperHalf(
+            "€\u{81}‚\u{83}„…†‡\u{88}‰Š‹ŚŤŽŹ\u{90}‘’“”•–—\u{98}™š›śťžź\u{a0}ˇ˘Ł¤Ą¦§¨©Ş«¬\u{ad}®Ż°±˛ł´µ¶·¸ąş»Ľ˝ľżŔÁÂĂÄĹĆÇČÉĘËĚÍÎĎĐŃŇÓÔŐÖ×ŘŮÚŰÜÝŢßŕáâăäĺćçčéęëěíîďđńňóôőö÷řůúűüýţ˙",
+        ),
+        "windows-1251" => upperHalf(
+            "ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u{98}™љ›њќћџ\u{a0}ЎўЈ¤Ґ¦§Ё©Є«¬\u{ad}®Ї°±Ііґµ¶·ё№є»јЅѕїАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя",
+        ),
+        "windows-1252" => upperHalf(
+            "€\u{81}‚ƒ„…†‡ˆ‰Š‹Œ\u{8d}Ž\u{8f}\u{90}‘’“”•–—˜™š›œ\u{9d}žŸ\u{a0}¡¢£¤¥¦§¨©ª«¬\u{ad}®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ",
+        ),
+        "windows-1253" => upperHalf(
+            "€\u{81}‚ƒ„…†‡\u{88}‰\u{8a}‹\u{8c}\u{8d}\u{8e}\u{8f}\u{90}‘’“”•–—\u{98}™\u{9a}›\u{9c}\u{9d}\u{9e}\u{9f}\u{a0}΅Ά£¤¥¦§¨©\u{fffd}«¬\u{ad}®―°±²³΄µ¶·ΈΉΊ»Ό½ΎΏΐΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡ\u{fffd}ΣΤΥΦΧΨΩΪΫάέήίΰαβγδεζηθικλμνξοπρςστυφχψωϊϋόύώ\u{fffd}",
+        ),
+        "windows-1254" => upperHalf(
+            "€\u{81}‚ƒ„…†‡ˆ‰Š‹Œ\u{8d}\u{8e}\u{8f}\u{90}‘’“”•–—˜™š›œ\u{9d}\u{9e}Ÿ\u{a0}¡¢£¤¥¦§¨©ª«¬\u{ad}®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏĞÑÒÓÔÕÖ×ØÙÚÛÜİŞßàáâãäåæçèéêëìíîïğñòóôõö÷øùúûüışÿ",
+        ),
+        "windows-1255" => upperHalf(
+            "€\u{81}‚ƒ„…†‡ˆ‰\u{8a}‹\u{8c}\u{8d}\u{8e}\u{8f}\u{90}‘’“”•–—˜™\u{9a}›\u{9c}\u{9d}\u{9e}\u{9f}\u{a0}¡¢£₪¥¦§¨©×«¬\u{ad}®¯°±²³´µ¶·¸¹÷»¼½¾¿\u{5b0}\u{5b1}\u{5b2}\u{5b3}\u{5b4}\u{5b5}\u{5b6}\u{5b7}\u{5b8}\u{5b9}\u{5ba}\u{5bb}\u{5bc}\u{5bd}\u{5be}\u{5bf}\u{5c0}\u{5c1}\u{5c2}\u{5c3}\u{5f0}\u{5f1}\u{5f2}\u{5f3}\u{5f4}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{5d0}\u{5d1}\u{5d2}\u{5d3}\u{5d4}\u{5d5}\u{5d6}\u{5d7}\u{5d8}\u{5d9}\u{5da}\u{5db}\u{5dc}\u{5dd}\u{5de}\u{5df}\u{5e0}\u{5e1}\u{5e2}\u{5e3}\u{5e4}\u{5e5}\u{5e6}\u{5e7}\u{5e8}\u{5e9}\u{5ea}\u{fffd}\u{fffd}\u{200e}\u{200f}\u{fffd}",
+        ),
+        "windows-1256" => upperHalf(
+            "€\u{67e}‚ƒ„…†‡ˆ‰\u{679}‹Œ\u{686}\u{698}\u{688}\u{6af}‘’“”•–—\u{6a9}™\u{691}›œ\u{200c}\u{200d}\u{6ba}\u{a0}،¢£¤¥¦§¨©\u{6be}«¬\u{ad}®¯°±²³´µ¶·¸¹\u{61b}»¼½¾\u{61f}\u{6c1}\u{621}\u{622}\u{623}\u{624}\u{625}\u{626}\u{627}\u{628}\u{629}\u{62a}\u{62b}\u{62c}\u{62d}\u{62e}\u{62f}\u{630}\u{631}\u{632}\u{633}\u{634}\u{635}\u{636}×\u{637}\u{638}\u{639}\u{63a}\u{640}\u{641}\u{642}\u{643}à\u{644}â\u{645}\u{646}\u{647}\u{648}çèéêë\u{649}\u{64a}îï\u{64b}\u{64c}\u{64d}\u{64e}ô\u{64f}\u{650}÷\u{651}ù\u{652}ûü\u{200e}\u{200f}\u{6d2}",
+        ),
+        "windows-1257" => upperHalf(
+            "€\u{81}‚\u{83}„…†‡\u{88}‰\u{8a}‹\u{8c}¨ˇ¸\u{90}‘’“”•–—\u{98}™\u{9a}›\u{9c}¯˛\u{9f}\u{a0}\u{fffd}¢£¤\u{fffd}¦§Ø©Ŗ«¬\u{ad}®Æ°±²³´µ¶·ø¹ŗ»¼½¾æĄĮĀĆÄÅĘĒČÉŹĖĢĶĪĻŠŃŅÓŌÕÖ×ŲŁŚŪÜŻŽßąįāćäåęēčéźėģķīļšńņóōõö÷ųłśūüżž˙",
+        ),
+        "windows-1258" => upperHalf(
+            "€\u{81}‚ƒ„…†‡ˆ‰\u{8a}‹Œ\u{8d}\u{8e}\u{8f}\u{90}‘’“”•–—˜™\u{9a}›œ\u{9d}\u{9e}Ÿ\u{a0}¡¢£¤¥¦§¨©ª«¬\u{ad}®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂĂÄÅÆÇÈÉÊË\u{300}ÍÎÏĐÑ\u{309}ÓÔƠÖ×ØÙÚÛÜƯ\u{303}ßàáâăäåæçèéêë\u{301}íîïđñ\u{323}óôơö÷øùúûüư₫ÿ",
+        ),
+        "x-mac-cyrillic" => upperHalf(
+            "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ†°Ґ£§•¶І®©™Ђђ≠Ѓѓ∞±≤≥іµґЈЄєЇїЉљЊњјЅ¬√ƒ≈∆«»…\u{a0}ЋћЌќѕ–—“”‘’÷„ЎўЏџ№Ёёяабвгдежзийклмнопрстуфхцчшщъыьэю€",
+        ),
+    }
+}
+
+/// The encoding whose last bytes up to 255 are the characters `last`. A byte from 128 on
+/// before them is the control character of its number, as in `iso-8859-2`.
+fn upperHalf(last: String) -> OneByte {
+    let chars = last.chars()
+    let mut all: Array<UInt32> = []
+    for c in 128..256 - chars.length {
+        all.push(UInt32(c))
+    }
+    all.append(chars)
+    return OneByte { upper: all }
+}
+
+/// Bytes that are not text in `encoding`. The first wrong one is at `at`, counted from 0.
+export type NotDecoded = { export at: Int64, export encoding: Encoding }
+
+impl Show for NotDecoded {
+    fn toString(self) -> String {
+        return "byte \{self.at} is not text in \{self.encoding}"
+    }
+}
+
+/// A text that cannot be written in `encoding`, which has no `char`. That character
+/// starts at the byte `at` of the text, counted from 0.
+export type NotEncoded = { export at: Int64, export char: String, export encoding: Encoding }
+
+impl Show for NotEncoded {
+    fn toString(self) -> String {
+        return "`\{self.char}` at byte \{self.at} does not exist in \{self.encoding}"
+    }
+}
+
+/// The text that `b` holds in `encoding`. If a byte is not text there, the answer is an
+/// `Err`: nothing is left out or replaced.
+///
+/// A byte order mark at the start of UTF-16 is left out, and its order is the one that
+/// counts. At the start of UTF-8 it stays, as the character U+FEFF.
+export fn decodeText(b: Array<UInt8>, encoding: Encoding) -> Result<String, NotDecoded> {
+    let read = match formOf(encoding) {
+        Utf8 => readUtf8(b),
+        Utf16(high) => match markedHigh(b) {
+            Some(marked) => readUtf16(b, marked, 2),
+            None => readUtf16(b, high, 0),
+        },
+        OneByte(upper) => readOneByte(b, upper),
+    }
+    return match consume read {
+        Ok(text) => Ok(text),
+        Err(at) => Err(NotDecoded { at: at, encoding: encoding.copy() }),
+    }
+}
+
+/// The bytes of `text` in `encoding`. If a character has no bytes there, the answer is
+/// an `Err`: none becomes a `?`. UTF-16 is written without a byte order mark. Programs
+/// that want one, such as Excel, take a text that starts with `\u{feff}`.
+export fn encodeText(text: String, encoding: Encoding) -> Result<Array<UInt8>, NotEncoded> {
+    return match formOf(encoding) {
+        Utf8 => Ok(text.bytes()),
+        Utf16(high) => Ok(utf16Of(text, high)),
+        OneByte(upper) => match oneByteOf(text, upper) {
+            Ok(b) => Ok(b),
+            Err((at, c)) => Err(NotEncoded {
+                at: at,
+                char: textOf(c),
+                encoding: encoding.copy(),
+            }),
+        },
+    }
+}
+
+/// `out`, which a reader below wrote character by character, as a text. It is UTF-8, so
+/// there is no error.
+fn written(out: Array<UInt8>) -> Result<String, Int64> {
+    return match stringFromBytes(out) {
+        Ok(text) => Ok(text),
+        Err(_) => Err(0),
+    }
+}
+
+fn textOf(c: UInt32) -> String {
+    let mut out: Array<UInt8> = []
+    pushUtf8(out, c)
+    return written(out) ?? ""
+}
+
+/// `b` as text, or the place of its first byte that is not UTF-8.
+export to "std/files", "std/io/input" fn readUtf8(b: Array<UInt8>) -> Result<String, Int64> {
+    if let Ok(text) = stringFromBytes(b) {
+        return Ok(text)
+    }
+    let mut i = 0
+    while i < b.length {
+        let w = utf8Width(b, i)
+        if w == 0 {
+            break
+        }
+        i += w
+    }
+    return Err(i)
+}
+
+/// Where the byte order mark at the start of `b` puts the high byte, 0 or 1. `None` if
+/// there is no mark.
+export to "std/io/input" fn markedHigh(b: Array<UInt8>) -> Option<Int64> {
+    if b.length < 2 {
+        return None
+    }
+    return if b[0] == 0xFE && b[1] == 0xFF {
+        Some(0)
+    } else if b[0] == 0xFF && b[1] == 0xFE {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// `readUtf8` for UTF-16 from the byte `start` on, whose units have their high byte at
+/// `high`, 0 or 1.
+export to "std/io/input" fn readUtf16(
+    b: Array<UInt8>,
+    high: Int64,
+    start: Int64 where value >= 0,
+) -> Result<String, Int64> {
+    let mut out: Array<UInt8> = []
+    out.reserve(b.length)
+    let mut i = start
+    while i < b.length - 1 where i >= 0 {
+        let unit = unitAt(b, i, high)
+        if unit < 0xD800 || unit > 0xDFFF {
+            pushUtf8(out, unit)
+            i += 2
+            continue
+        }
+        // A character past U+FFFF is a high and then a low surrogate. One alone is none.
+        let low = if unit < 0xDC00 && i < b.length - 3 { unitAt(b, i + 2, high) } else { 0 }
+        if low < 0xDC00 || low > 0xDFFF {
+            return Err(i)
+        }
+        pushUtf8(out, 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00))
+        i += 4
+    }
+    return if i == b.length { written(out) } else { Err(i) }
+}
+
+fn unitAt(b: Array<UInt8>, i: Int64 where 0 <= value < b.length - 1, high: Int64) -> UInt32 {
+    let first = UInt32(b[i])
+    let second = UInt32(b[i + 1])
+    return if high == 0 { first << 8 | second } else { second << 8 | first }
+}
+
+fn utf16Of(text: String, high: Int64) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    out.reserve(2 * text.byteLength)
+    let b = text.bytes()
+    let mut at = 0
+    while at < b.length {
+        let c = charAt(b, at)
+        at += widthOf(c)
+        if c < 0x10000 {
+            pushUnit(out, c, high)
+        } else {
+            pushUnit(out, 0xD800 + ((c - 0x10000) >> 10), high)
+            pushUnit(out, 0xDC00 + ((c - 0x10000) & 0x3FF), high)
+        }
+    }
+    return out
+}
+
+fn pushUnit(out: modify Array<UInt8>, unit: UInt32, high: Int64) {
+    let first = UInt8(unit >> 8)
+    let second = UInt8(unit & 0xFF)
+    out.push(if high == 0 { first } else { second })
+    out.push(if high == 0 { second } else { first })
+}
+
+/// `readUtf8` for one byte a character: `upper` holds those of the bytes from 128 on.
+export to "std/io/input" fn readOneByte(
+    b: Array<UInt8>,
+    upper: Array<UInt32>,
+) -> Result<String, Int64> {
+    let mut out: Array<UInt8> = []
+    out.reserve(b.length)
+    for i in 0..b.length {
+        let c = Int64(b[i]) - 128
+        if c < 0 {
+            out.push(b[i])
+        } else if c < upper.length && upper[c] != 0xFFFD {
+            pushUtf8(out, upper[c])
+        } else {
+            return Err(i)
+        }
+    }
+    return written(out)
+}
+
+/// The bytes of `text`, or the place of a character that is not in `upper`, and the
+/// character.
+fn oneByteOf(text: String, upper: Array<UInt32>) -> Result<Array<UInt8>, (Int64, UInt32)> {
+    let places = placesOf(upper)
+    let mut out: Array<UInt8> = []
+    out.reserve(text.byteLength)
+    let b = text.bytes()
+    let mut at = 0
+    while at < b.length {
+        if b[at] < 128 {
+            out.push(b[at])
+            at += 1
+            continue
+        }
+        let c = charAt(b, at)
+        let mut slot = firstSlot(c)
+        while places[slot] != 0 && places[slot] >> 8 != c where 0 <= slot < 256 {
+            slot = (slot + 1) & 255
+        }
+        if places[slot] == 0 {
+            return Err((at, c))
+        }
+        out.push(UInt8(places[slot] & 0xFF))
+        at += widthOf(c)
+    }
+    return Ok(out)
+}
+
+/// The byte of each character of `upper`, in a table of 256 places that is at most half
+/// full: the character from bit 8 on, its byte below. 0 is an empty place.
+fn placesOf(upper: Array<UInt32>) -> Array<UInt32> where value.length == 256 {
+    let mut places = Array.filled(256, UInt32(0))
+    for i in 0..upper.length {
+        if upper[i] == 0xFFFD {
+            continue
+        }
+        let mut slot = firstSlot(upper[i])
+        while places[slot] != 0 where 0 <= slot < 256 {
+            slot = (slot + 1) & 255
+        }
+        places[slot] = upper[i] << 8 | UInt32(i + 128)
+    }
+    return places
+}
+
+fn firstSlot(c: UInt32) -> Int64 where 0 <= value < 256 {
+    return Int64((c ^ c >> 8) & 255)
+}
+
+/// The character that starts at `i` of `b`, which is UTF-8.
+fn charAt(b: Array<UInt8>, i: Int64 where 0 <= value < b.length) -> UInt32 {
+    let first = UInt32(b[i])
+    if first < 0x80 {
+        return first
+    }
+    let second = sixBits(b, i + 1)
+    if first < 0xE0 {
+        return (first & 0x1F) << 6 | second
+    }
+    let third = sixBits(b, i + 2)
+    if first < 0xF0 {
+        return (first & 0xF) << 12 | second << 6 | third
+    }
+    return (first & 7) << 18 | second << 12 | third << 6 | sixBits(b, i + 3)
+}
+
+/// What the byte at `i` of `b` adds to a character that started before it.
+fn sixBits(b: Array<UInt8>, i: Int64) -> UInt32 {
+    return if 0 <= i && i < b.length { UInt32(b[i]) & 0x3F } else { 0 }
+}
+
+/// The bytes that UTF-8 takes for `c`.
+fn widthOf(c: UInt32) -> Int64 where 1 <= value < 5 {
+    return if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+}
+
+/// Writes the character `c` as UTF-8.
+fn pushUtf8(out: modify Array<UInt8>, c: UInt32) {
+    if c < 0x80 {
+        out.push(UInt8(c))
+        return
+    }
+    if c < 0x800 {
+        out.push(UInt8(0xC0 | c >> 6))
+    } else {
+        if c < 0x10000 {
+            out.push(UInt8(0xE0 | c >> 12))
+        } else {
+            out.push(UInt8(0xF0 | c >> 18 & 7))
+            out.push(UInt8(0x80 | c >> 12 & 0x3F))
+        }
+        out.push(UInt8(0x80 | c >> 6 & 0x3F))
+    }
+    out.push(UInt8(0x80 | c & 0x3F))
+}
+
+test "a name from outside finds its encoding in any case, by any alias" {
+    for name in ["windows-1251", "CP1251", " x-cp1251\n"] {
+        assertEq(encodingNamed(name) ?? "utf-8", "windows-1251")
+    }
+    assertEq(encodingNamed("latin1") ?? "utf-8", "windows-1252")
+    assertEq(encodingNamed("UTF-16") ?? "utf-8", "utf-16le")
+    for name in ["", "windows-1215", "cp 1251"] {
+        assertEq(isSome(encodingNamed(name)), false)
+    }
+}
+
+/// `text` in `encoding` and back, as hex and the text, or what refused it.
+fn roundTrip(text: String, encoding: Encoding) -> String {
+    return match encodeText(text, encoding) {
+        Ok(b) => match decodeText(b, encoding) {
+            Ok(back) => "\{hexEncode(b)} \{back}",
+            Err(why) => "\{why}",
+        },
+        Err(why) => "\{why}",
+    }
+}
+
+test "a text goes into an encoding and back" {
+    assertEq(roundTrip("Їжак", "windows-1251"), "afe6e0ea Їжак")
+    assertEq(roundTrip("Їжак", "koi8-u"), "b7d6c1cb Їжак")
+    assertEq(roundTrip("aї\u{1f600}", "utf-16le"), "610057043dd800de aї\u{1f600}")
+    assertEq(roundTrip("", "ibm866"), " ")
+    assertEq(roundTrip("\u{80}ą", "iso-8859-2"), "80b1 \u{80}ą")
+}
+
+test "a character that an encoding does not have is an error with its place" {
+    assertEq(roundTrip("ціна 5 ₴", "windows-1251"), "`₴` at byte 11 does not exist in windows-1251")
+    assertEq(
+        roundTrip("\u{fffd}", "windows-1253"),
+        "`\u{fffd}` at byte 0 does not exist in windows-1253",
+    )
+}
+
+test "bytes that are not text are an error with their place" {
+    let rows: Array<(Array<UInt8>, Encoding, String)> = [
+        ([0x61, 0xD2], "windows-1253", "byte 1 is not text in windows-1253"),
+        ([0x61, 0xC3, 0xA9, 0xE2, 0x82], "utf-8", "byte 3 is not text in utf-8"),
+        ([0x61, 0, 0x62], "utf-16le", "byte 2 is not text in utf-16le"),
+        ([0x61, 0, 0, 0xDC], "utf-16le", "byte 2 is not text in utf-16le"),
+        ([0xD8, 0x3D, 0, 0x61], "utf-16be", "byte 0 is not text in utf-16be"),
+        ([0xD8, 0x3D], "utf-16be", "byte 0 is not text in utf-16be"),
+        ([0xFF, 0xFE, 0x61, 0], "utf-16be", "a"),
+        ([0xFE, 0xFF, 0, 0x61], "utf-16le", "a"),
+        ([0xEF, 0xBB, 0xBF, 0x61], "utf-8", "\u{feff}a"),
+    ]
+    for (b, encoding, answer) in rows {
+        let said = match decodeText(b, encoding) {
+            Ok(text) => text,
+            Err(why) => "\{why}",
+        }
+        assertEq(said, answer)
+    }
+}

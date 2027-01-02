@@ -805,3 +805,22 @@ fn a_query_with_a_name_and_a_list_of_any_text() {
         r#"sql"SELECT \{sqlName(text)} IN (\{listed(text.split(","))})".values.length"#,
     );
 }
+
+#[test]
+fn text_in_another_encoding() {
+    grows_with_its_text(
+        "hostile-encodings",
+        r#"import { decodeText, encodeText } from "std/text/encodings"
+
+fn size(text: String) -> Int64 {
+    let Ok(b) = encodeText(text, "windows-1256") else { return 0 }
+    let Ok(back) = decodeText(b, "utf-16le") else { return b.length }
+    return back.byteLength
+}"#,
+        &[
+            ("letters", r#""\u{67e}\u{6d2}".repeat(n / 4)"#),
+            ("surrogates", r#""\u{a0}".repeat(n / 2) + "a""#),
+        ],
+        "size(text)",
+    );
+}
