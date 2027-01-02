@@ -680,12 +680,15 @@ fn closeFolders(
     }
 }
 
-/// The tree of the files of a patch.
+/// The tree of the files of a patch. A file that the patch changes twice has one row, with what
+/// became of it last.
 export fn patchTree(files: Array<FileDiff>) -> Array<FileNode> {
     let mut paths: Array<String> = []
     let mut changes: Map<String, String> = [:]
     for f in files {
-        paths.push(f.name.copy())
+        if !changes.has(f.name) {
+            paths.push(f.name.copy())
+        }
         changes[f.name.copy()] = f.change.copy()
     }
     return fileTree(paths, [], [], changes)
@@ -779,6 +782,11 @@ test "folders that differ only in case stay apart, each with its own files" {
         said(fileTree(["Src/a", "src/b", "Src/c", "src/D/e", "Src/d/f"]), 1),
         "1-src;2-D;3 e;2 b;1-Src;2-d;3 f;2 a;2 c;",
     )
+}
+
+test "a file that a patch changes twice has one row" {
+    let once = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
+    assertEq(said(patchTree(patchFiles(once + once)), 1), "1 x:modified;")
 }
 
 test "a path of many folders is one row" {
