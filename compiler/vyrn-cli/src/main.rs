@@ -6152,7 +6152,7 @@ fn build_wasm2c(
     let mut cmd = native.cc();
     cmd.args(&paths)
         .arg(native.runtime("wasm-rt-impl")?)
-        .arg(native.runtime("wasm-rt-mem-impl")?);
+        .arg(native.host_part("memory", vyrn_x64::WASM2C_MEMORY_C)?);
     if uses.throws {
         cmd.arg(native.runtime("wasm-rt-exceptions-impl")?);
     }

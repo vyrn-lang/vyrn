@@ -323,7 +323,7 @@ fn a_damaged_native_cache_entry_is_rebuilt() {
     let fresh = Fresh::new("route-native-cache");
     let want = fresh.prints(&path);
     let part = fresh.parts().pop_first().unwrap();
-    for name in ["wasm-rt-mem-impl.o", part.as_str()] {
+    for name in ["wasm-rt-impl.o", part.as_str()] {
         let entry = fresh.cache().join(name);
         // A COFF object carries its build time, so a rebuild matches in length only.
         let whole = std::fs::read(&entry).unwrap();
