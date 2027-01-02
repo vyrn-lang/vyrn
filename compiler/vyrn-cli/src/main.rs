@@ -320,7 +320,27 @@ static GLOBAL: vyrn_frontend::prof::Counting<mimalloc::MiMalloc> =
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Ends the program quietly where `print!` finds that the reader of its output has
+/// gone, as in `vyrn test | head -1`: with the status a shell gives to SIGPIPE.
+fn end_with_the_reader() {
+    // EPIPE, and on Windows ERROR_BROKEN_PIPE and ERROR_NO_DATA.
+    let gone: &[i32] = if cfg!(windows) { &[109, 232] } else { &[32] };
+    let shown = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let said = info.payload().downcast_ref::<String>();
+        let is = |c: &i32| {
+            let why = std::io::Error::from_raw_os_error(*c).to_string();
+            said.is_some_and(|s| s.starts_with("failed printing to ") && s.ends_with(&why))
+        };
+        if gone.iter().any(is) {
+            std::process::exit(141);
+        }
+        shown(info)
+    }));
+}
+
 fn main() -> ExitCode {
+    end_with_the_reader();
     // The compiler's passes recurse over the syntax; the ~1 MB Windows
     // main-thread stack overflows on a realistic program (std/i18n).
     std::thread::Builder::new()

@@ -45,6 +45,24 @@ fn runs_passing_and_failing_tests_with_exact_output() {
     assert_eq!(stdout, expected, "got:\n{stdout}");
 }
 
+/// As in `vyrn test | head -0`.
+#[test]
+fn a_reader_that_leaves_ends_the_run_quietly() {
+    let dir = scratch("reader-leaves");
+    let file = dir.join("t.vyrn");
+    std::fs::write(&file, "test \"a\" {\n    assert(true)\n}\n").unwrap();
+    let mut run = vyrn();
+    run.arg("test").arg(&file);
+    run.stdout(std::process::Stdio::piped());
+    let mut child = run.stderr(std::process::Stdio::piped()).spawn().unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        (out.status.code(), norm(&out.stderr)),
+        (Some(141), String::new())
+    );
+}
+
 #[test]
 fn all_passing_exits_zero() {
     let dir = scratch("allpass");
