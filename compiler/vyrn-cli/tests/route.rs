@@ -457,7 +457,67 @@ fn main() -> Int64 {
     quick_build_is_whole(&path);
 }
 
-fn quick_build_is_whole(path: &Path) {
+/// Each worker holds a memory of its own, and a computer may have many threads. A worker that
+/// gets no memory is one worker fewer: the last run leaves room for one or two.
+#[test]
+fn a_program_with_many_workers_has_memory_for_all() {
+    if vyrn_x64::target::Arch::HERE.is_none() {
+        eprintln!("SKIP: vyrn-x64 writes no program for this machine");
+        return;
+    }
+    let dir = scratch("quick-workers");
+    let path = dir.join("workers.vyrn");
+    std::fs::write(
+        &path,
+        "import { print } from \"std/io\"
+import { parallelMap } from \"std/parallel\"
+
+fn filled(n: Int64) -> Int64 {
+    let mut xs: Array<Int64> = []
+    for i in 0..n {
+        xs.push(i % 7)
+    }
+    let mut sum = 0
+    for x in xs {
+        sum += x
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let mut sizes: Array<Int64> = []
+    for i in 0..200 {
+        sizes.push(if i % 50 == 0 { 3000000 } else { 1000 + i })
+    }
+    print(parallelMap(sizes, n -> filled(n)))
+    return 0
+}
+",
+    )
+    .unwrap();
+    let built = quick_build_is_whole(&path);
+    let exe = built.join("built.exe");
+    let prints = |run: &mut Command| {
+        let out = run.output().expect("run the program");
+        assert_eq!(norm(&out.stderr), "");
+        assert!(out.status.success());
+        norm(&out.stdout)
+    };
+    let want = prints(Command::new(&exe).env("VYRN_WORKERS", "1"));
+    for many in ["64", "300"] {
+        assert_eq!(prints(Command::new(&exe).env("VYRN_WORKERS", many)), want);
+    }
+    if cfg!(target_os = "linux") {
+        let mut few = Command::new("sh");
+        few.args(["-c", "ulimit -v 40000000 && exec \"$0\""])
+            .arg(&exe);
+        assert_eq!(prints(few.env("VYRN_WORKERS", "64")), want);
+    }
+}
+
+/// Builds the program at `path` with `--quick` and holds it against `vyrn run`. Returns the
+/// folder of `built.exe`.
+fn quick_build_is_whole(path: &Path) -> Scratch {
     let dirs = [scratch("quick-one"), scratch("quick-four")];
     let build = |dir: &Path, threads: &str| {
         let exe = dir.join("built.exe");
@@ -484,6 +544,8 @@ fn quick_build_is_whole(path: &Path) {
     let own = Command::new(&one).output().expect("run the program");
     assert_eq!(norm(&own.stdout), norm(&run.stdout));
     assert_eq!(own.status.code(), run.status.code());
+    let [one, _] = dirs;
+    one
 }
 
 /// A native program names no folder of the tools it was built with.
