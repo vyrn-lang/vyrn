@@ -1235,19 +1235,24 @@ fn fragEmpty(bd: modify Builder) -> Frag {
 
 /// `f` under the repeat `op`: `*`, `+` or `?`, greedy or `lazy`.
 fn fragOp(bd: modify Builder, f: consume Frag, op: String, lazy: Bool) -> Frag {
-    // The split's first operand is the one a search prefers: the body for a greedy
-    // repeat, the way out for a lazy one. The body loops back to the split.
-    let sp = if lazy {
-        emit(bd, opSplit, 0, f.start, noBytes())
-    } else {
-        emit(bd, opSplit, f.start, 0, noBytes())
-    }
-    let out = if lazy { sp * 2 } else { sp * 2 + 1 }
+    let skip = fragSkip(bd, f.start, lazy)
     if op == "?" {
-        return Frag { start: sp, holes: joinHoles(f.holes, [out]) }
+        return Frag { start: skip.start, holes: joinHoles(f.holes, skip.holes) }
     }
-    patch(bd, f.holes, sp)
-    return Frag { start: if op == "*" { sp } else { f.start }, holes: [out] }
+    // The body loops back to the split.
+    patch(bd, f.holes, skip.start)
+    return Frag { start: if op == "*" { skip.start } else { f.start }, holes: consume skip.holes }
+}
+
+/// The choice between `body` and a way out, its one hole. The first operand is the
+/// one a search prefers: the body, or the way out when `lazy`.
+fn fragSkip(bd: modify Builder, body: Int64, lazy: Bool) -> Frag {
+    if lazy {
+        let sp = emit(bd, opSplit, 0, body, noBytes())
+        return Frag { start: sp, holes: [sp * 2] }
+    }
+    let sp = emit(bd, opSplit, body, 0, noBytes())
+    return Frag { start: sp, holes: [sp * 2 + 1] }
 }
 
 /// The term of `atom` a repeat applies to: the whole atom, or a quote's last
@@ -1399,23 +1404,6 @@ fn termSize(bd: modify Builder, pattern: String, atom: rx.RegexAtom) -> Int64 {
     }
 }
 
-/// One copy of the term of `atom` a count makes: as it is, or else under `*` for
-/// an open count and under `?` for a closed one.
-fn fragCopy(
-    bd: modify Builder,
-    pattern: String,
-    atom: rx.RegexAtom,
-    optional: Bool,
-    n: Bounds,
-    lazy: Bool,
-) -> Frag {
-    let f = fragTerm(bd, pattern, atom)
-    if !optional {
-        return f
-    }
-    return fragOp(bd, f, if n.open { "*" } else { "?" }, lazy)
-}
-
 /// The term of `piece` under its repeat or its count, as an atomic group when the
 /// repeat is possessive.
 fn fragRepeat(bd: modify Builder, pattern: String, piece: rx.RegexPiece) -> Frag {
@@ -1442,7 +1430,8 @@ fn fragQuantified(bd: modify Builder, pattern: String, piece: rx.RegexPiece, laz
 
 /// The term of `atom` under a count of bounds `n`: `{m,n}` is `m` copies of the
 /// term and then `n - m` optional copies, and `{m,}` is `m` copies and a starred
-/// one.
+/// one. An optional copy left out leaves out the copies after it: a lazy count
+/// would else take a later copy before the other ways of an earlier one.
 fn fragCount(
     bd: modify Builder,
     pattern: String,
@@ -1468,15 +1457,24 @@ fn fragCount(
         return fragEmpty(bd)
     }
     bd.expanded = bd.expanded + cost
-    let mut f = fragCopy(bd, pattern, atom, n.min == 0, n, lazy)
-    let mut i = 1
-    while i < copies {
-        let g = fragCopy(bd, pattern, atom, i >= n.min, n, lazy)
-        patch(bd, f.holes, g.start)
-        f = Frag { start: f.start, holes: consume g.holes }
-        i = i + 1
+    let mut start = 0 - 1
+    // The exits of the copy before, and the ways out past each copy left out.
+    let mut holes: Array<Int64> = []
+    let mut out: Array<Int64> = []
+    for i in 0..copies {
+        let mut g = fragTerm(bd, pattern, atom)
+        if i >= n.min && n.open {
+            g = fragOp(bd, g, "*", lazy)
+        } else if i >= n.min {
+            let skip = fragSkip(bd, g.start, lazy)
+            out.push(skip.holes[0])
+            g = Frag { start: skip.start, holes: consume g.holes }
+        }
+        patch(bd, holes, g.start)
+        start = if i == 0 { g.start } else { start }
+        holes = consume g.holes
     }
-    return f
+    return Frag { start: start, holes: joinHoles(holes, out) }
 }
 
 fn fragPiece(bd: modify Builder, pattern: String, piece: rx.RegexPiece) -> Frag {
@@ -3145,6 +3143,15 @@ test "a count repeats its term" {
         panic("no match")
     }
     assertEq(pair.count("abyy"), 0)
+}
+
+test "a lazy count takes the other ways of one copy last" {
+    let re = rxOf("(a|abc|b){0,2}?(?:c|d)")
+    assertEq(spanText(re.find("abcd")), "0..3")
+    assertEq(re.replaceAll("abcd", "-"), "--")
+    if let Some(c) = re.captures("abcd") {
+        assertEq(spanText(c.group(1)), "1..2")
+    }
 }
 
 test "an escaped anchor is literal and the empty pattern matches the empty string" {
