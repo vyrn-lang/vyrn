@@ -491,6 +491,10 @@ fn plain(s: String) -> String {
     return s.replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&#34;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x9;", "\t")
+        .replace("&#xA;", "\n")
+        .replace("&#xD;", "\r")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&amp;", "&")
@@ -771,6 +775,10 @@ test "a listing goes on until the store says it ends" {
     assertEq(
         listed("\{more}<NextContinuationToken>t</NextContinuationToken>"),
         "the store's answer leads back to itself",
+    )
+    assertEq(
+        listed("\{more}<NextContinuationToken>it&#39;s&#xA;&amp;#39;</NextContinuationToken>"),
+        "then it's\n&#39;",
     )
 }
 
