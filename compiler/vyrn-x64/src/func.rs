@@ -664,10 +664,16 @@ impl<T: Target> Gen<'_, '_, T> {
         }
     }
 
-    /// Whether the program ends after the arm from `from` to `to`, and each jump out of the
-    /// arm is one without values. `more` blocks around the arm are still to open.
+    /// Whether the program ends after the arm from `from` to `to`, and each way out of the
+    /// arm is a jump without values. `more` blocks around the arm are still to open.
     fn parts(&self, ops: &[Operator], from: usize, to: usize, more: u32) -> bool {
-        if !self.lost.is(from) {
+        // An arm that runs on past its end has no jump to what comes next, even if the
+        // program ends there.
+        let leaves = matches!(
+            ops[to - 1],
+            Operator::Unreachable | Operator::Br { .. } | Operator::BrTable { .. }
+        );
+        if !leaves || !self.lost.is(from) {
             return false;
         }
         let mut depth = more;
