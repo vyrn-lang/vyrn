@@ -1,0 +1,45 @@
+# Servers, sockets, files and child programs on the machines that no cloud container has. It runs on a push to this branch alone, and the branch never lands.
+name: try the servers
+
+on:
+  push:
+    branches: [try-servers-on-every-system]
+
+permissions:
+  contents: read
+concurrency:
+  group: try-servers
+  cancel-in-progress: true
+
+jobs:
+  servers:
+    name: servers on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+      VYRN_REQUIRE_TOOLS: 1
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: compiler
+          shared-key: try-servers
+          cache-on-failure: true
+      - name: Build
+        run: cd compiler && cargo test --quiet -p vyrn-cli -p vyrn-x64 -p vyrn-codegen --no-run
+      - name: The tests of servers, files and programs
+        run: |
+          cd compiler && sh ../scripts/ci/nextest.sh debug run --no-fail-fast \
+            -E 'package(vyrn-cli) & test(/^(serve|fetch|http|pages|process|waits|net|hostile|boundaries|exports|limits|rpc|promises|std_suite)::/)'
