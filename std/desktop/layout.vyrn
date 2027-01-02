@@ -372,6 +372,7 @@ impl PlacedView {
         fonts: Array<Weighted>,
         page: Canvas
     ) {
+        sheet.use()
         self.boxes = []
         self.order = []
         let full = self.paragraphs.length > self.kept + 4096

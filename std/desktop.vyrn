@@ -300,8 +300,8 @@ impl AppPage {
         }
     }
 
-    /// What a window cannot show, a line for each: the CSS that `std/desktop/style` does not read, and
-    /// after `show` the elements of the view too.
+    /// What a window cannot show, a line for each: before the first `show` all such CSS of the rules, and
+    /// then what the elements shown so far have of it, and the elements themselves.
     fn refused(self) -> Array<String> { return self.sheet.refused.copy() }
 
     /// Prints what the app `title` cannot show, from line `from` of it on, and answers how many
