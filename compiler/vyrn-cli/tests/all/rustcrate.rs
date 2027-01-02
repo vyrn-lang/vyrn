@@ -38,6 +38,12 @@ printed
 499999500000
 true
 ShopRules
+1007 13
+13 is refused (shop.vyrn:127)
+an earlier call failed while it ran, so the state of this value is lost: make a new one
+an earlier call failed while it ran, so the state of this value is lost: make a new one
+0
+13 is refused (plain.vyrn:6) [0, 1, 2]
 ";
 
 fn project() -> std::path::PathBuf {
@@ -63,6 +69,8 @@ fn a_rust_program_calls_the_functions_of_a_module() {
     let dir = scratch("rustcrate");
     let krate = dir.join("shop-rules");
     let out = built("shop.vyrn", &krate);
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let out = built("plain.vyrn", &dir.join("plain"));
     assert!(out.status.success(), "{}", norm(&out.stderr));
     for file in ["Cargo.toml", "src/main.rs"] {
         let to = dir.join("app").join(file);

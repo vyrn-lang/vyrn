@@ -5921,6 +5921,7 @@ fn build_library(
     }
     let (program, world) =
         (p.reported(&root, (loaded, warnings))).map_err(|_| ExitCode::FAILURE)?;
+    let state = vyrn_frontend::exports::keeps_state(&program);
     let module = failed(p.bare(&root, &program, world))?;
     let threads = vyrn_frontend::par::threads();
     let missing = vyrn_frontend::trap::extern_unavailable;
@@ -5941,7 +5942,8 @@ fn build_library(
         .as_ref()
         .map(|m| m.display_path(&dos_to_slash(path)));
     let shown = shown.unwrap_or_else(|| path.to_string());
-    let lit = vyrn_codegen::foreign::exported_expr((&of.name, &shown), &entry, &exports, &code);
+    let lit =
+        vyrn_codegen::foreign::exported_expr((&of.name, &shown), (&entry, state), &exports, &code);
     let (engine, file) = (engine(), dos_to_slash(path));
     let by = of.by.as_deref().unwrap_or_default();
     let project = p.manifest.as_ref().map_or("", |m| m.dir.as_str());

@@ -1436,7 +1436,12 @@ it: a head, the code, its data, and a table of the functions. It calls its host 
 behind its end, which the package writes. Each function takes the instance and one array of
 words, so the package needs no rule of any system's calls. It answers 1 if the code gave up:
 the host's `trap` and `proc_exit` call `give_up`, which puts the stack back to where the call
-began.
+began. Memory stays as it was at that moment, and a `modify` parameter may have left a header of
+module state that points to a freed block. So `rust-program.rs` starts a program with no mutable
+module state again (`exports::keeps_state`), and one with such state is spent. There, `Fn_::begins`
+writes a call of `vyrn_begin` between the checks of the parameters' rules and the call of the
+function: a failure before it frees the copied arguments through the last function of the root, and
+the value goes on.
 
 `exports` of the module `by` gets the functions, the records and the code as the value
 `ExportedLibrary`. `std/foreign/rust` writes the code as assembly text and adds `rust-program.rs`, a

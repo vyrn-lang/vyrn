@@ -275,7 +275,14 @@ export type ExportedFunction = {
 /// and counted from the head. The first is `void give_up(void* instance)`, which ends the last call
 /// of that instance from any function it calls. Then come the start of the program and the
 /// `ExportedLibrary.functions`, each an `int f(void* instance, uint64_t* numbers)`. It returns 0,
-/// or 1 if the call was given up. Behind its globals an instance has 8 bytes for these two.
+/// or 1 if the call was given up. Behind its globals an instance has 8 bytes for these two. The last
+/// function frees a block that `vyrn_take` filled, whose address in the memory it gets.
+///
+/// A call that is given up leaves the memory as it was at that moment, and values in it may be half
+/// changed. So the next call needs the memory and the globals as they are after the start. If
+/// `ExportedLibrary.state` is set, module state would be lost with that. The code then calls
+/// `vyrn_begin(instance)` as soon as the arguments keep their rules. A call that is given up before
+/// has changed nothing, and the instance stays good once the blocks of its arguments are freed.
 ///
 /// Every host function takes the instance first, but `wasm_rt_trap`, which takes it second. A
 /// result that is no number goes to `vyrn_hand(instance, good, from, count)`: `count` elements at
@@ -296,6 +303,8 @@ export type MachineCode = {
 export type ExportedLibrary = {
     export name: String,
     export file: String,
+    /// Whether the program has module state that may change.
+    export state: Bool,
     export records: Array<Shape>,
     export functions: Array<ExportedFunction>,
     export code: Array<MachineCode>,

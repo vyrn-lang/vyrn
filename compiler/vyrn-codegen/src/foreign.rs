@@ -498,10 +498,10 @@ impl Machine {
 }
 
 /// The `ExportedLibrary` of `std/foreign` for the artifact `name`, whose entry `program` is, in the
-/// file `root` as the project names it.
+/// file `root` as the project names it. `state` says whether it has state that may change.
 pub fn exported_expr(
     (name, root): (&str, &str),
-    program: &Program,
+    (program, state): (&Program, bool),
     exports: &Exports,
     code: &[Machine],
 ) -> Expr {
@@ -539,6 +539,7 @@ pub fn exported_expr(
         vec![
             ("name", text(name)),
             ("file", text(root)),
+            ("state", Expr::Bool(state, Id::NEW)),
             ("records", list(records.iter().map(|r| shape_expr(r, root)))),
             ("functions", list(functions)),
             ("code", list(code.iter().map(Machine::expr))),

@@ -5,7 +5,9 @@ use std::io::Write;
 
 /// Why a call gave no result: a check in the Vyrn code did not hold.
 ///
-/// The value it was made on can be used again. Changes that the call made before it stopped stay.
+/// The value it was made on can be used again, as if the call had not been made. There is one
+/// exception: if the function had begun and the module has state that may change, each later call
+/// fails too, and `new` makes a fresh value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failed(String);
 
@@ -53,10 +55,15 @@ pub struct Instance {
     said: Vec<u8>,
     /// The number with which the code ended its program.
     ended: u32,
+    /// Whether the function that was called has begun, and the blocks of its arguments until then.
+    begun: bool,
+    given: Vec<u64>,
     take: Option<*mut Take<'static>>,
 }
 
 const PAGE: u64 = 1 << 16;
+/// What each call says after one that changed the state and did not end.
+const LOST: &str = "an earlier call failed while it ran, so the state of this value is lost: make a new one";
 /// The room before and after the memory that nothing may touch. The code tests no address: one
 /// outside ends the process.
 const ROOM: u64 = 1 << 32;
@@ -70,6 +77,10 @@ pub struct Program {
     /// place in memory that counts open regions.
     stack: (usize, u64),
     nesting: u64,
+    /// The place of the function that frees an argument, if the code has state that may change.
+    frees: Option<usize>,
+    /// Whether that state is lost.
+    lost: bool,
 }
 
 // SAFETY: the instance holds its memory alone, and nothing in it belongs to a thread.
@@ -97,8 +108,9 @@ unsafe fn function<F: Copy>(k: usize) -> F {
 }
 
 impl Program {
-    /// Gives the code its memory and runs its start.
-    pub fn new() -> Result<Program, Failed> {
+    /// Gives the code its memory and runs its start. `frees` is the place of the function that frees
+    /// an argument, if the code has state that may change.
+    pub fn new(frees: Option<usize>) -> Result<Program, Failed> {
         // SAFETY: the code starts with its head.
         let head_ = unsafe { &*head() };
         let Some(room) = system::reserve(WIDEST + 2 * ROOM) else {
@@ -118,6 +130,8 @@ impl Program {
             left: 0,
             said: Vec::new(),
             ended: 1,
+            begun: false,
+            given: Vec::new(),
             take: None,
         });
         let stack = head_.stack_pointer as usize;
@@ -125,6 +139,8 @@ impl Program {
             stack: (stack, at.globals[stack]),
             nesting: at.globals[head_.nesting as usize],
             at,
+            frees,
+            lost: false,
         };
         if !system::open(memory, head_.pages * PAGE) {
             return Err(Failed("there is no memory for it".into()));
@@ -144,10 +160,11 @@ impl Program {
             }
         }
         // A program ends after its start, and 0 says that all went well.
-        if let Err(why) = made.enter(1, &mut [0], &mut |_, _, _| {})
-            && std::mem::replace(&mut made.at.ended, 1) != 0
-        {
-            return Err(why);
+        if !made.run(1, &mut [0], &mut |_, _, _| {}) {
+            let why = made.restored();
+            if std::mem::replace(&mut made.at.ended, 1) != 0 {
+                return Err(why);
+            }
         }
         made.stack.1 = made.at.globals[stack];
         Ok(made)
@@ -187,22 +204,52 @@ impl Program {
 
     #[inline]
     fn enter(&mut self, k: usize, words: &mut [u64], take: &mut Take<'_>) -> Result<(), Failed> {
-        let at: *mut Instance = &mut *self.at;
-        // SAFETY: each such function of the code has this type. It uses `take` only until it ends.
-        let gave_up = unsafe {
-            let run: extern "C" fn(*mut Instance, *mut u64) -> i32 = function(k);
-            (*at).take = Some(std::mem::transmute::<*mut Take<'_>, *mut Take<'static>>(take));
-            run(at, words.as_mut_ptr())
-        };
-        match gave_up {
-            0 => Ok(()),
-            _ => Err(self.failed()),
+        if self.lost {
+            return Err(Failed(LOST.into()));
+        }
+        self.at.begun = false;
+        self.at.given.clear();
+        match self.run(k, words, take) {
+            true => Ok(()),
+            false => Err(self.failed()),
         }
     }
 
-    /// Makes the instance ready for the next call after one that gave up.
+    /// Whether the function `k` ran to its end.
+    #[inline]
+    fn run(&mut self, k: usize, words: &mut [u64], take: &mut Take<'_>) -> bool {
+        let at: *mut Instance = &mut *self.at;
+        // SAFETY: each such function of the code has this type. It uses `take` only until it ends.
+        unsafe {
+            let run: extern "C" fn(*mut Instance, *mut u64) -> i32 = function(k);
+            (*at).take = Some(std::mem::transmute::<*mut Take<'_>, *mut Take<'static>>(take));
+            run(at, words.as_mut_ptr()) == 0
+        }
+    }
+
+    /// Makes the instance ready for the next call after one that gave up, if it can be used again.
     #[cold]
     fn failed(&mut self) -> Failed {
+        let why = self.restored();
+        match self.frees {
+            // A value may be half changed: its block freed, and its new one not yet written down.
+            Some(_) if self.at.begun => self.lost = true,
+            Some(free) => {
+                for block in std::mem::take(&mut self.at.given) {
+                    self.lost |= !self.run(free, &mut [block], &mut |_, _, _| {});
+                }
+            }
+            // With no state, it starts again, and what the call had taken is free.
+            None => match Program::new(None) {
+                Ok(new) => *self = new,
+                Err(_) => self.lost = true,
+            },
+        }
+        why
+    }
+
+    /// Takes back what a call that gave up left on the stack, and gives its reason.
+    fn restored(&mut self) -> Failed {
         let (place, value) = self.stack;
         self.at.globals[place] = value;
         // SAFETY: the word stands in the memory.
@@ -396,9 +443,16 @@ pub unsafe extern "C" fn take(
     _ = count;
     // SAFETY: a caller lends what is at `from` until the call ends.
     unsafe {
+        (*at).given.push(to);
         let to = (*at).memory.add(to as usize);
         std::ptr::copy_nonoverlapping(from as *const u8, to, bytes as usize);
     }
+}
+
+/// `vyrn_begin` of `std/runtime/foreign`.
+pub unsafe extern "C" fn begin(at: *mut Instance) {
+    // SAFETY: as in `trap`.
+    unsafe { (*at).begun = true }
 }
 
 #[cfg(unix)]

@@ -21,9 +21,18 @@ use crate::loader::{spoken, LoadOptions};
 use crate::rules::{refuse, Hole, Rule};
 use crate::types::{decl_name, record_fields, represented, resolve, Decls};
 
+/// What the name of each function of the written root starts with.
+pub const SYMBOL: &str = "__vyrn_export_";
+
 /// The name of the function at `k` in the written root.
 pub fn symbol(k: usize) -> String {
-    format!("__vyrn_export_{k}")
+    format!("{SYMBOL}{k}")
+}
+
+/// Whether `program` has module state that may change. A call that fails may leave it half changed,
+/// so it is lost then.
+pub fn keeps_state(program: &Program) -> bool {
+    program.globals.iter().any(|g| g.mutable)
 }
 
 /// A function that another language calls.
@@ -77,6 +86,10 @@ pub fn of(program: &Program, to: &str, opts: &LoadOptions) -> Result<Exports, Ve
     if !errors.is_empty() {
         return Err(errors);
     }
+    // The last one frees an argument of a call that failed before its function ran.
+    let freed = w.call("freed", "at");
+    let last = symbol(functions.len());
+    let _ = writeln!(w.text, "export extern fn {last}(at: Int64) {{ {freed} }}");
     let records = w.records.iter().map(|n| {
         let d = types.decl(n).expect("a record that crosses is declared");
         (d.written().to_string(), Type::Named(n.as_str().into()))

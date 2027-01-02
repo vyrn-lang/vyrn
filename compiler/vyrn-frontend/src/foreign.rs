@@ -43,6 +43,11 @@ const KEPT: &str = "Handed";
 /// name the program wrote.
 const RAW: &str = "$c";
 
+/// The name of the function that crosses for the declared `name`.
+pub fn crossing(name: &str) -> String {
+    format!("{name}{RAW}")
+}
+
 /// Whether `name` is of a function that crosses.
 pub fn is_crossing(name: &str) -> bool {
     name.ends_with(RAW)
@@ -963,7 +968,7 @@ impl Around {
         let raw = match &f.foreign.as_ref().map(|c| &c.callee) {
             Some(Callee::Member { of, name }) => format!("{of}${name}{RAW}"),
             Some(Callee::Release(of)) => format!("{of}$release{RAW}"),
-            _ => format!("{}{RAW}", f.name),
+            _ => crossing(&f.name),
         };
         let waits = !std::mem::take(&mut f.effects).is_empty();
         let mut text = String::from("{\n");

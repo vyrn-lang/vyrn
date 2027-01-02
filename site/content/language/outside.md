@@ -144,4 +144,5 @@ The artifact's key `by` names the module that writes the package, such as `std/f
 - A parameter is a number, a `Bool`, a `String`, an `Option` of these, a record of numbers, or an array of numbers or of such a record.
 - A result can also be an `Option` or a `Result` of these.
 - Every rule of a parameter is checked at the call. A failed check ends the call, not the program, and the caller gets its message.
+- A failure inside a function loses the module state that may change. Each later call on that value fails, and the caller makes a new one.
 - The entry reaches no files, network or environment, and no exported function waits.

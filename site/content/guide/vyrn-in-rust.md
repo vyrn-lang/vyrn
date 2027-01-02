@@ -75,7 +75,11 @@ validation failed for parameter `percent` of `total`
 
 An index out of bounds, a division by zero and a `panic` are an `Err` too.
 
-You can use `pricing` again afterwards. What the call changed before it stopped stays changed.
+You can use `pricing` again afterwards, as if the failed call had not been made.
+
+One case is different: the module has a `let mut` at the top, and the function had already started. Its state may be half changed then, so each later call is an `Err` that says so.
+
+`Pricing::new()` makes a fresh value.
 
 ## State and threads {#state}
 
