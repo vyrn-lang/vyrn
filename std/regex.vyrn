@@ -31,8 +31,8 @@
 /// backreference, an atomic group or a possessive repeat backtracks from each
 /// offset in turn, which takes time exponential in the pattern in the worst case,
 /// so one call of `find`, `count`, `replaceAll` or `captures` takes at most
-/// 1000000 steps and 1000 more per byte of the haystack, and past them it traps
-/// with `a backtracking pattern ran past its step budget of N steps`. A repeat
+/// 1000000 steps and 1000 more per byte of the haystack, where 8 bytes a
+/// backreference compares are one step, and past them it traps with `a backtracking pattern ran past its step budget of N steps`. A repeat
 /// that comes back to its loop at the offset it left it ends there, as a thread
 /// the NFA drops.
 ///
@@ -2256,9 +2256,11 @@ fn newSearch(re: Regex, hay: Array<UInt8>, cap: Int64) -> Search {
 }
 
 /// The steps one call of a backtracking search may take, and the steps it adds per
-/// byte of the haystack.
+/// byte of the haystack. 2^`stepReads` bytes or trail entries read in a loop
+/// take about the time of one step and count as one, so the budget bounds time.
 let stepBase = 1000000
 let stepPerByte = 1000
+let stepReads = 3
 
 /// One backtracking search of a haystack: its steps against its budget, the group
 /// spans and split marks of the path it walks, and the trail that undoes them.
@@ -2322,19 +2324,19 @@ fn trail(bt: modify Back, kind: Int64, x: Int64, y: Int64) {
 /// The length of the text group `a / 2` spans on the path, if `hay` holds that
 /// text again from `i`, before `stop` unless it is -1, ASCII case folded for an odd
 /// `a` of the backreference at `pc`; 0 for a group that has not closed or took no
-/// part, and -1 if the text differs.
+/// part, and -1 if the text differs. It counts the steps of the bytes it compares.
 fn refLength(
     p: Program,
     pc: Int64,
     hay: Array<UInt8>,
     i: Int64,
     stop: Int64,
-    caps: Array<Int64>,
+    bt: modify Back,
 ) -> Int64 {
     let k = p.a[pc] / 2
     let fold = p.a[pc] % 2 == 1
-    let s = caps[2 * k - 2]
-    let e = caps[2 * k - 1]
+    let s = bt.caps[2 * k - 2]
+    let e = bt.caps[2 * k - 1]
     if s < 0 || e < s {
         return 0
     }
@@ -2346,11 +2348,13 @@ fn refLength(
     while j < n {
         let x = Int64(hay[s + j])
         let y = Int64(hay[i + j])
+        j = j + 1
         if x != y && !(fold && lowerAscii(x) == lowerAscii(y)) {
+            bt.steps = bt.steps + (j >> stepReads)
             return 0 - 1
         }
-        j = j + 1
     }
+    bt.steps = bt.steps + (n >> stepReads)
     return n
 }
 
@@ -2425,7 +2429,7 @@ fn backRun(
             on = backHolds(re, pc, hay, i, bt)
             pc = p.b[pc]
         } else if op == opBackref {
-            let n = refLength(p, pc, hay, i, stop, bt.caps)
+            let n = refLength(p, pc, hay, i, stop, bt)
             on = n >= 0
             pc = p.b[pc]
             i = i + n
@@ -2481,12 +2485,14 @@ fn backRun(
 /// Drops the choices above the open of the innermost atomic group, and the open,
 /// and keeps the marks and spans to undo. The run that reaches a close went through
 /// its open, and backtracking past the open leaves the path through the close, so
-/// the trail holds the open.
+/// the trail holds the open. It counts the steps of the
+/// entries it reads.
 fn dropChoices(bt: modify Back) {
     let mut j = bt.kind.length - 1
     while j >= 0 && bt.kind[j] != trailAtom {
         j = j - 1
     }
+    bt.steps = bt.steps + ((bt.kind.length - j) >> stepReads)
     let mut to = if j < 0 { bt.kind.length } else { j }
     let mut k = to + 1
     while k < bt.kind.length {
@@ -3625,6 +3631,19 @@ test "a backtracking search runs out of steps, not of time" {
     assertEq(bt.budget, stepBase + stepPerByte * 30)
     assertEq(backRun(re, patternStart(re), raw, 0, 0 - 1, bt), 0 - 1)
     assert(bt.steps > bt.budget)
+}
+
+test "a backtracking search counts what a backreference and a close read" {
+    // The group gives back one byte at a time, so its text is compared at each length
+    // from 0 to 1,000; and each of 40 closes reads the path through 2,000 bytes.
+    let raw = bytes(String.repeat("a", 2000))
+    let closes = String.repeat("(?>", 40) + "a*" + String.repeat(")", 40) + "b"
+    for read in [("(a*)\\1b", 1000 * 1000 / 2), (closes, 40 * 2000)] {
+        let re = rxOf(read.0)
+        let mut bt = newBack(re, raw, lookBits(re, raw))
+        assertEq(backRun(re, patternStart(re), raw, 0, 0 - 1, bt), 0 - 1)
+        assert(bt.steps > (read.1 >> stepReads))
+    }
 }
 
 /// The oracle's backtracking search: the end of the first path from `pc` at `i`
