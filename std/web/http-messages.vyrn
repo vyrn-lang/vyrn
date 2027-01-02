@@ -12,8 +12,6 @@ import { Request, Response, isHeader } from "std/http"
 import { stringFromBytes } from "std/text"
 import { isNone } from "std/option"
 import { urlPath } from "std/encoding"
-import { monotonic } from "std/time"
-import { Duration } from "std/time/duration"
 import { assert, assertEq } from "std/assert"
 
 /// Why a request has no response, for `std/fetch` to say: its URL is none,
@@ -647,27 +645,6 @@ fn split(target: String) -> String {
         Ok(h) => "\{h.path} \{h.query}",
         Err(r) => r.why.copy(),
     }
-}
-
-/// The least time that `lines` lines of one name took to join, of five runs.
-fn joining(lines: Int64) -> Duration {
-    let mut least = Duration.hours(1)
-    for _ in 0..5 {
-        let mut headers: Map<String, String> = [:]
-        let from = monotonic()
-        for _ in 0..lines {
-            addHeader(headers, "a", "")
-        }
-        let took = monotonic() - from
-        least = if took < least { took } else { least }
-    }
-    return least
-}
-
-test "the lines of one name cost what they are long" {
-    // Sixteen times the lines take about 16 times as long. A join that copied what is there
-    // would take 256 times.
-    assert(joining(160000) < joining(10000) * 64)
 }
 
 test "a target is a path and the query after its first question mark" {

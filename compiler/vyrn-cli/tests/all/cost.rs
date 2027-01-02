@@ -303,8 +303,9 @@ fn an_edited_source_makes_the_last_run_stale() {
 }
 
 /// `s += ..` grows the text in the place that keeps it: a local, a `modify` parameter, a
-/// field, an array element and module state. Each of the 5,000 appends allocated a text of its
-/// own before, 36 MB in all, for every place but the local and module state.
+/// field, an array element, a map's entry and module state. Each append allocated a text of its
+/// own before, 36 MB in all, for every place but the local and module state. std/web joins the
+/// header lines of one name this way, so a copy per line would cost the square of a head.
 #[test]
 fn an_append_grows_the_text_in_the_place_that_keeps_it() {
     let (out, blocks) = profiled(
@@ -318,20 +319,22 @@ fn main() -> Int64 {
     let mut o = Out { text: "", n: 0 }
     let mut xs = ["", ""]
     let mut p = ""
+    let mut m: Map<String, String> = [:]
     for i in 0..1000 {
         field(o)
         o.text += "hello world"
         xs[1] += "hello world"
         toState()
         param(p)
+        m.getOrInsert("a", "") += "hello world"
     }
-    print("\{o.text.byteLength} \{xs[1].byteLength} \{kept.byteLength} \{p.byteLength}")
+    print("\{o.text.byteLength} \{xs[1].byteLength} \{kept.byteLength} \{p.byteLength} \{(m["a"] ?? "").byteLength}")
     return 0
 }
 import { print } from "std/io"
 "#,
     );
-    assert_eq!(out, "22000 11000 11000 11000");
+    assert_eq!(out, "22000 11000 11000 11000 11000");
     assert!(blocks < 100, "{blocks} blocks");
 }
 
