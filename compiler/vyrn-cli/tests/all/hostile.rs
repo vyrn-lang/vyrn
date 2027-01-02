@@ -3,9 +3,10 @@
 use crate::common;
 use std::process::Command;
 
-/// Fails if four times the text takes one of `shapes` more than eight times as long: linear
-/// work takes four times as long and quadratic work sixteen. Each of `shapes` is a name and
-/// the expression of its text of size `n`. `read` is what runs on `text`, and gives the size
+/// Fails if eight times the text takes one of `shapes` more than 22 times as long: linear
+/// work takes eight times as long and quadratic work 64, and a text that leaves the cache
+/// costs up to twice as much for each byte. Each of `shapes` is a name and the expression of
+/// its text of size `n`. `read` is what runs on `text`, and gives the size
 /// of its answer. The best of five runs counts. A shape fails when three measurements in a
 /// row say so: another program can slow all five runs of one size, which take 10 ms together.
 fn grows_with_its_text(name: &str, imports: &str, shapes: &[(&str, &str)], read: &str) {
@@ -43,16 +44,16 @@ fn best(shape: String, n: Int64) -> Duration {{
 
 fn main() -> Int64 {{
     for shape in [{}] {{
-        let mut small = best(shape, 50000)
+        let mut small = best(shape, 25000)
         let mut big = best(shape, 200000)
         for _ in 0..2 {{
-            if big > small * 8 {{
-                small = best(shape, 50000)
+            if big > small * 22 {{
+                small = best(shape, 25000)
                 big = best(shape, 200000)
             }}
         }}
-        if big > small * 8 {{
-            print("\{{shape}}: \{{small}}, then \{{big}} for four times the text")
+        if big > small * 22 {{
+            print("\{{shape}}: \{{small}}, then \{{big}} for eight times the text")
         }}
     }}
     return 0

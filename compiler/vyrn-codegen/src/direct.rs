@@ -14464,7 +14464,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// `results` and a status on the stack: a status of 2 or more waits, so the frame suspends
     /// at `k`; a resume at `k` runs `poll`, which pushes the same, until the status is 0 (the
     /// results go on) or 1 (the cancellation edge runs and the frame exits). `poll` gets the
-    /// status local, which holds the callee's frame while it waits.
+    /// status local, which holds the callee's frame while it waits. The edge releases what the
+    /// callee left in `spilled`: it may have moved a `modify` argument before it was cancelled.
     #[allow(clippy::too_many_arguments)]
     fn await_close(
         &mut self,
@@ -14474,6 +14475,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         k: u32,
         cancel: &'a Await,
         results: &[ValType],
+        spilled: &[Spill],
         poll: impl FnOnce(&mut Frame, u32),
     ) -> Result<(), String> {
         let st = b.addr_local();
@@ -14507,6 +14509,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .addr_eq()
             .ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
+        reload(b, spilled);
         self.cancel_exit(m, b, r, &cancel.rows)?;
         self.depth -= 1;
         b.ins(&Instruction::End);
@@ -14614,7 +14617,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             &[]
         };
         let payload = self.cx.task("payloadOf", line)?;
-        self.await_close(m, b, r, k, cancel, results, |b, _| {
+        self.await_close(m, b, r, k, cancel, results, &[], |b, _| {
             if ret.is_bytes() {
                 b.ins(&Instruction::LocalGet(id))
                     .ins(&Instruction::Call(payload))
@@ -16351,7 +16354,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 results.pop();
                 let index = sig.index;
                 b.addr(0).ins(&Instruction::Call(index));
-                self.await_close(m, b, r, k, cancel, &results, |b, st| {
+                self.await_close(m, b, r, k, cancel, &results, &spilled, |b, st| {
                     for t in &params[..params.len() - 1] {
                         b.ins(&zero(*t));
                     }
