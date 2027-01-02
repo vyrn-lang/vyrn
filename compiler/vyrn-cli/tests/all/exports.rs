@@ -246,7 +246,10 @@ fn emit_gen_connect_client_shows_stubs_dispatchers_and_unify() {
         src.contains("if status == 200 { return fromJson<UserResult>(body) }"),
         "{src}"
     );
-    assert!(src.contains("Valid(err) => Invalid(consume err.details)"), "{src}");
+    assert!(
+        src.contains("Valid(err) => Invalid(consume err.details)"),
+        "{src}"
+    );
     assert!(src.contains("procedure `getUser` is unreachable"), "{src}");
 }
 

@@ -480,3 +480,33 @@ fn main() -> Int64 {
         "{out}"
     );
 }
+
+/// A setting that `rpc` would ignore is reported at the `rpc.json` that has it.
+#[test]
+fn a_broken_rpc_json_is_reported() {
+    let api = "export type N = { export n: Int64 }\n\
+         export fn pay(req: N) -> N {\n    return req.copy()\n}\n";
+    for (config, want) in [
+        ("{\"prefix\": \"/api\",}", "line 1"),
+        ("{\"prefx\": \"/api\"}", "`prefx` is no setting"),
+        (
+            "{\"pin\": {\"acct/pya\": \"/pay\"}}",
+            "`acct/pya`, and no such procedure",
+        ),
+    ] {
+        for form in ["rpc", "client"] {
+            let name = if form == "rpc" {
+                "rpcHandle"
+            } else {
+                "acctPay"
+            };
+            let app = format!(
+                "import {{ {form} }} from \"std/web/rpc\"\nimport {{ {name} }} from {form}(\"./api\")\n\
+                 fn main() -> Int64 {{ return 0 }}\n"
+            );
+            let files = [("api/acct.vyrn", api), ("api/rpc.json", config)];
+            let out = run_beside("config", &files, &app);
+            assert!(out.contains("rpc.json:1:1") && out.contains(want), "{out}");
+        }
+    }
+}
