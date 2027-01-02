@@ -24,18 +24,22 @@
 
 import { readUIntBig } from "std/bytes"
 import { min } from "std/math"
-import { NotSound, Sound, Source } from "std/sound"
+import { NotSound, Sound, Source, tooLong } from "std/sound"
 import { FlacFile } from "std/sound/flac"
 import { Mp3File } from "std/sound/mp3"
 import { VorbisFile } from "std/sound/vorbis"
 
-/// Reads the whole of a short file, to play it as a clip.
-export fn readSound(file: consume Array<UInt8>) -> Result<Sound, NotSound> {
+/// Reads the whole of a short file, to play it as a clip. It takes at most `most` bytes of memory. A small
+/// file can hold a long sound, so choose `most` for files from outside.
+export fn readSound(
+    file: consume Array<UInt8>,
+    most: Int64 = 268435456,
+) -> Result<Sound, NotSound> {
     return match formatOf(file) {
-        Wav => Sound.wav(file),
-        Vorbis => VorbisFile.sound(file),
-        Flac => FlacFile.sound(file),
-        Mp3 => Mp3File.sound(file),
+        Wav => clipOf(file, most),
+        Vorbis => VorbisFile.sound(file, most),
+        Flac => FlacFile.sound(file, most),
+        Mp3 => Mp3File.sound(file, most),
         Other => Err(unknown()),
     }
 }
@@ -75,6 +79,16 @@ fn formatOf(file: Array<UInt8>) -> Format {
 
 fn unknown() -> NotSound {
     return NotSound { why: "the file is no WAV, Ogg Vorbis, MP3 or FLAC file" }
+}
+
+/// A WAV file takes at most four times its own size, so it is decoded before it is measured.
+fn clipOf(file: consume Array<UInt8>, most: Int64) -> Result<Sound, NotSound> {
+    let sound = Sound.wav(file)?
+    return if (sound.left.length + sound.right.length) * 4 > most {
+        Err(tooLong())
+    } else {
+        Ok(sound)
+    }
 }
 
 /// A sound played as a source.
