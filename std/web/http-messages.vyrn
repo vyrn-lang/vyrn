@@ -814,7 +814,7 @@ test "a request's line has no character that changes how a terminal shows it" {
     for method in ["G\u{9b}T", "GET\u{202e}", "G{}T", "(GET)"] {
         assertEq(refusal("\{method} / HTTP/1.0"), 400)
     }
-    assertEq(refusal("M-SEARCH * HTTP/1.0"), 0)
+    assertEq(refusal("M-SEARCH / HTTP/1.0"), 0)
 }
 
 /// Whether the connection of a request stays open after its head `text`.
