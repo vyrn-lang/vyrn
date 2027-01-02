@@ -82,9 +82,9 @@ extern "window" fn vyrn_window_tray(
     h: Int32,
     tip: String,
     entries: String,
-) -> Bool
-extern "window" fn vyrn_window_tray_menu(entries: String) -> Bool
-extern "window" fn vyrn_window_tray_end()
+) -> Int64
+extern "window" fn vyrn_window_tray_menu(tray: Int64, entries: String) -> Bool
+extern "window" fn vyrn_window_tray_end(tray: Int64)
 extern "window" fn vyrn_window_cursor(shape: Int32) -> Bool
 extern "window" fn vyrn_window_dark() -> Bool
 extern "window" fn vyrn_window_copy(text: String) -> Bool
@@ -459,12 +459,12 @@ fn marked(entries: Array<TrayEntry>) -> String {
     return out
 }
 
-/// The program's icon in the system's tray. A program has one, and it is there for as long as this value
-/// is: keep it in a name.
-export type Tray = { shown: Bool }
+/// The program's icon in the system's tray. It is there for as long as this value is: keep it in a name.
+/// A program has one, so a new one takes the place of the one before.
+export type Tray = { number: Int64 }
 
 impl Owned for Tray {
-    fn release(consume self) { vyrn_window_tray_end() }
+    fn release(consume self) { vyrn_window_tray_end(self.number) }
 }
 
 impl Tray {
@@ -483,21 +483,22 @@ impl Tray {
         if ready < 0 {
             return Err(NoScreen { why: why() })
         }
-        if !vyrn_window_tray(
+        let number = vyrn_window_tray(
             pixels,
             Int32(wide),
             Int32(pixels.length / wide),
             tip,
             marked(entries),
-        ) {
+        )
+        if number == 0 {
             return Err(WindowRefused { why: why() })
         }
-        return Ok(Tray { shown: true })
+        return Ok(Tray { number: number })
     }
 
-    /// Gives the menu other entries.
+    /// Gives the menu other entries. False if a newer icon took the place of this one.
     fn setEntries(self, entries: Array<TrayEntry>) -> Bool {
-        return vyrn_window_tray_menu(marked(entries))
+        return vyrn_window_tray_menu(self.number, marked(entries))
     }
 }
 

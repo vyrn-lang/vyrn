@@ -92,12 +92,13 @@ bool vyrn_window_tilts(int64_t pad, bool on);
 enum { VYRN_ASK_OPEN, VYRN_ASK_SAVE, VYRN_ASK_FOLDER };
 bool vyrn_window_ask(int64_t id, int32_t what, const char* kinds, const char* at, bool many);
 
-/* Shows an icon of `0xAARRGGBB` pixels in the system's tray, or changes what its menu holds. A
+/* Shows an icon of `0xAARRGGBB` pixels in the system's tray in place of the one before, and gives
+   its number, or 0 if it cannot. The other two do nothing for an icon that another one replaced. A
    line of `entries` is `-` for a rule, or a mark and a name: ` ` for a plain entry, `o` and `x`
    for one that may be checked and is not or is, and `.` for one that cannot be chosen. */
-bool vyrn_window_tray(const uint32_t* pixels, int64_t n, int32_t w, int32_t h, const char* tip, const char* entries);
-bool vyrn_window_tray_menu(const char* entries);
-void vyrn_window_tray_end(void);
+int64_t vyrn_window_tray(const uint32_t* pixels, int64_t n, int32_t w, int32_t h, const char* tip, const char* entries);
+bool vyrn_window_tray_menu(int64_t tray, const char* entries);
+void vyrn_window_tray_end(int64_t tray);
 
 /* The pointer's shape, by its number in SDL. */
 bool vyrn_window_cursor(int32_t shape);
