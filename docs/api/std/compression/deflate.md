@@ -125,7 +125,7 @@ fn inflate(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError
 
 Decompresses `data`, which has no header, to at most `most` bytes. A few
 compressed bytes can hold a thousand times as many, so choose `most` for
-data from outside.
+data from outside. Bytes after the end of the compressed data are `Damaged`.
 
 ## crc32
 
@@ -151,4 +151,5 @@ fn gunzip(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError>
 ```
 
 Decompresses a gzip file to at most `most` bytes, its parts joined if it
-has several. See `inflate` for `most`.
+has several. Zero bytes may follow the last one, as on a tape. See `inflate`
+for `most`.
