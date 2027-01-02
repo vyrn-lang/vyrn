@@ -275,6 +275,32 @@ import { Request, Response } from "std/http"
     }
 }
 
+/// Requests that come together cost what they do apart: what is left of a packet is
+/// not moved for each. The margin is for a busy machine, and a cost that grows with
+/// the square of their number is 10 times over.
+#[test]
+fn requests_that_come_together_cost_what_they_do_apart() {
+    let s = start_server();
+    let takes = |connections: usize, each: usize| {
+        let from = Instant::now();
+        for _ in 0..connections {
+            let c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+            let asks = "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n".repeat(each - 1)
+                + "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+            let mut answers = String::new();
+            std::thread::scope(|t| {
+                t.spawn(|| (&c).write_all(asks.as_bytes()).expect("write"));
+                (&c).read_to_string(&mut answers).expect("read to the end");
+            });
+            assert_eq!(answers.matches("HTTP/1.1 200 ").count(), each);
+        }
+        from.elapsed()
+    };
+    let apart = takes(32, 1000);
+    let together = takes(1, 32000);
+    assert!(together < 5 * apart, "{together:?} against {apart:?}");
+}
+
 /// A wait never ends before its time, though the host counts milliseconds: 100
 /// waits of 0.9 ms take 90 at least. A server refuses a limit of no time, and a
 /// sum of durations past what one holds traps.

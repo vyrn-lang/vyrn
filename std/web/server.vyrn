@@ -123,16 +123,24 @@ type Held = {
     handler: Int64,
 }
 
+/// What a client sent and no request took yet: `bytes` from byte `at` on. The
+/// requests of one read share its bytes, each where the one before it ends.
+type Input = { bytes: Array<UInt8>, at: Int64 }
+
+fn nothing() -> Input {
+    return Input { bytes: [], at: 0 }
+}
+
 /// A request that its handler answers: the start of its line on
 /// standard error, whether it wants the head alone, whether its connection stays
-/// open, when its handler began, and the bytes that came after it. If a trap ends the
+/// open, when its handler began, and what came after it. If a trap ends the
 /// handler's task, this is what is left of it.
 type Asked = {
     line: String,
     bare: Bool,
     keeps: Bool,
     from: Duration,
-    rest: Array<UInt8>,
+    rest: Input,
 }
 
 /// The open connections.
@@ -390,16 +398,19 @@ fn connection(c: consume String, client: consume ClientAddress) {
     while asked.length <= h.slot {
         asked.push(None)
     }
-    let mut sent: Array<UInt8> = []
+    let mut sent = nothing()
     let mut limit = server.limits.request.copy()
     let mut open = true
     while open {
         open = false
-        let t = fork converse(h, c.copy(), sent.copy(), limit)
+        let first = consume sent
+        sent = nothing()
+        let t = fork converse(h, c.copy(), first, limit)
         let ended = await settled(t)
         answerEnd(held[h].request)
         let left = if isNone(ended) { takeAsked(h) } else { None }
-        if let Some(a) = left {
+        if let Some(was) = left {
+            let mut a = was
             let r = if stopping {
                 Response.text(503, "text/plain", "the server stopped")
             } else {
@@ -409,7 +420,7 @@ fn connection(c: consume String, client: consume ClientAddress) {
             answers(a.line, r.status, "")
             let stays = a.keeps && !stopping
             open = await send(c, responseBytes(r, a.bare, stays)) && stays
-            sent = a.rest.copy()
+            sent = consume a.rest
             limit = server.limits.idle.copy()
         }
     }
@@ -430,16 +441,16 @@ fn takeAsked(h: Handle<Held>) -> Option<Asked> {
 }
 
 /// Reads the requests of connection `c`, whose row is `h`, and answers each. The
-/// first starts with the bytes `sent`, and the client has `limit` to start one if
-/// there are none. Each answer leaves with the wait for the next request.
+/// first starts with `sent`, and the client has `limit` to start one if
+/// that is nothing. Each answer leaves with the wait for the next request.
 fn converse(
     h: Handle<Held>,
     c: consume String,
-    sent: consume Array<UInt8>,
+    sent: consume Input,
     limit: Duration,
 ) {
     held[h].talk = runningTask()
-    if sent.length > 0 {
+    if sent.at < sent.bytes.length {
         // A trap ends the whole step it comes in, so the handler gets its own.
         await sleep(Duration.nanos(0))
     }
@@ -449,11 +460,11 @@ fn converse(
     let mut wait = exchanging(c, limit)
     let idle = exchanging(c, server.limits.idle)
     while !stopping {
-        if first.length == 0 {
+        if first.at == first.bytes.length {
             held[h].idle = true
-            first = await exchange(wait, line, out)
+            first = Input { bytes: await exchange(wait, line, out), at: 0 }
             held[h].idle = false
-            if first.length == 0 {
+            if first.bytes.length == 0 {
                 return
             }
             wait = idle.copy()
@@ -499,8 +510,8 @@ fn converse(
     }
 }
 
-/// A request, whether its connection stays open, and the bytes after it.
-type Whole = { request: Request, keeps: Bool, rest: Array<UInt8> }
+/// A request, whether its connection stays open, and what came after it.
+type Whole = { request: Request, keeps: Bool, rest: Input }
 
 /// The client took longer to send a request than it may.
 type TooSlow = {}
@@ -522,18 +533,19 @@ fn more(c: String, from: modify Option<Duration>) -> Result<Array<UInt8>, NoRequ
     return Err(TooSlow)
 }
 
-/// Reads one request off connection `c`, which starts with the bytes `sent`: its
+/// Reads one request off connection `c`, which starts with `sent`: its
 /// head, then the bytes of body the head announces.
-fn readRequest(c: String, sent: consume Array<UInt8>) -> Result<Whole, NoRequest> {
-    let mut b = sent
+fn readRequest(c: String, sent: consume Input) -> Result<Whole, NoRequest> {
+    let mut at = sent.at
+    let mut b = consume sent.bytes
     let mut began: Option<Duration> = None
-    let mut from = 0
+    let mut from = at
     while true {
         if let Some(end) = headEnd(b, from) {
-            if end > headLimit() {
+            if end - at > headLimit() {
                 return Err(headTooLarge())
             }
-            return match parseHead(b, end) {
+            return match parseHead(b, at, end) {
                 Ok(head) => if head.length > server.limits.body {
                     Err(Refused {
                         status: 413,
@@ -547,8 +559,12 @@ fn readRequest(c: String, sent: consume Array<UInt8>) -> Result<Whole, NoRequest
                 Err(r) => Err(r),
             }
         }
-        if b.length > headLimit() {
+        if b.length - at > headLimit() {
             return Err(headTooLarge())
+        }
+        if at > 0 {
+            b = part(b, at, b.length)
+            at = 0
         }
         from = if b.length > 3 { b.length - 3 } else { 0 }
         b.append(await more(c, began)?)
@@ -560,13 +576,13 @@ fn readRequest(c: String, sent: consume Array<UInt8>) -> Result<Whole, NoRequest
 fn readRest(
     c: String,
     head: consume RequestHead,
-    b: Array<UInt8>,
+    b: consume Array<UInt8>,
     at: Int64,
     from: consume Option<Duration>,
 ) -> Result<Whole, NoRequest> {
     let end = if b.length - at < head.length { b.length } else { at + head.length }
     let mut body = part(b, at, end)
-    let mut rest = part(b, end, b.length)
+    let mut rest = if end < b.length { Input { bytes: b, at: end } } else { nothing() }
     let mut began = from
     // A client that asks first sends no body until it hears this (RFC 9110,
     // section 10.1.1).
@@ -578,8 +594,8 @@ fn readRest(
         let more = await more(c, began)?
         let left = head.length - body.length
         if more.length > left {
-            rest = part(more, left, more.length)
             body.append(part(more, 0, left))
+            rest = Input { bytes: more, at: left }
         } else {
             body.append(more)
         }
@@ -623,9 +639,9 @@ fn counted(line: String, status: Int64, note: String) -> String {
     return "\{line} \{status}\{note}"
 }
 
-/// The bytes that answer a request, its line on standard error, and the bytes that
-/// came after it.
-type Answered = { bytes: Array<UInt8>, line: String, rest: Array<UInt8> }
+/// The bytes that answer a request, its line on standard error, and what came after
+/// it.
+type Answered = { bytes: Array<UInt8>, line: String, rest: Input }
 
 /// Answers `req` on connection `c`, whose row is `h`. `keeps` says whether the connection stays open, and `rest` is
 /// what came after the request. Answers `None` if the connection ends here, which it
@@ -635,7 +651,7 @@ fn respond(
     c: String,
     req: consume Request,
     keeps: Bool,
-    rest: consume Array<UInt8>,
+    rest: consume Input,
 ) -> Option<Answered> {
     let bare = req.method == "HEAD"
     let line = "\{req.method} \{req.path} ->"

@@ -76,18 +76,18 @@ export fn headTooLarge() -> Refused {
     return Refused { status: 431, why: "request headers too large", method: "-", path: "-" }
 }
 
-/// The request line and headers in the first `end` bytes of `b`, without the blank
-/// line. Names are lower-cased, and the values of a repeated name joined with `, `
-/// (RFC 9110, section 5.3).
-export fn parseHead(b: Array<UInt8>, end: Int64) -> Result<RequestHead, Refused> {
+/// The request line and headers in the bytes of `b` from `from` to the one before
+/// `end`, where the blank line starts. Names are lower-cased, and the values of a
+/// repeated name joined with `, ` (RFC 9110, section 5.3).
+export fn parseHead(b: Array<UInt8>, from: Int64, end: Int64) -> Result<RequestHead, Refused> {
     // A request without a body is its head and the blank line.
-    let whole = if b.length == end + 4 {
+    let whole = if from == 0 && b.length == end + 4 {
         stringFromBytes(b)
     } else {
-        stringFromBytes(part(b, 0, end))
+        stringFromBytes(part(b, from, end))
     }
     return match whole {
-        Ok(text) => headOf(text, end),
+        Ok(text) => headOf(text, end - from),
         Err(_) => Err(malformed()),
     }
 }
@@ -543,7 +543,7 @@ test "a request head is its line and its headers" {
     let raw = bytes(
         "POST /a?b=1 HTTP/1.1\r\nHost: x\r\nAccept: a\r\naccept:  b \r\nContent-Length: 3\r\n\r\nabc",
     )
-    match parseHead(raw, headEnd(raw, 0) ?? 0) {
+    match parseHead(raw, 0, headEnd(raw, 0) ?? 0) {
         Ok(h) => {
             assertEq(h.method, "POST")
             assertEq(h.path, "/a?b=1")
