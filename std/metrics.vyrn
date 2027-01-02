@@ -20,7 +20,9 @@
 /// number on. A second declaration of a name is the same metric if it says the
 /// same, and otherwise traps. Each set of labels is a series of its own that
 /// stays until the program ends, so a label takes few values: a route, not a
-/// user's id.
+/// user's id. A metric keeps its first 2,000 series, each with at most 4,096
+/// bytes of labels, and the rest count together as one with the label
+/// `overflow="true"`.
 
 import { assertEq, panic } from "std/assert"
 import { Response } from "std/http"
@@ -50,6 +52,12 @@ type Metric = {
 
 let mut metrics: Array<Metric> = []
 
+/// How many series a metric keeps apart. OpenTelemetry's libraries choose the same.
+let mostSeries = 2000
+
+/// How many bytes the labels of one series have at most, as the text form writes them.
+let mostLabelBytes = 4096
+
 /// The place in `metrics` of the metric this declares.
 fn declare(name: MetricName, kind: String, help: String, bounds: Array<Float64>) -> Int64 {
     for i in 0..metrics.length {
@@ -70,6 +78,14 @@ fn declare(name: MetricName, kind: String, help: String, bounds: Array<Float64>)
     return metrics.length - 1
 }
 
+/// The key in metric `at` of the series with `labels`: that of the series which
+/// gathers the rest, if the metric has no room for one more.
+fn seriesOf(at: Int64, labels: Labels) -> String {
+    let key = labelText(labels)
+    let fits = key.byteLength <= mostLabelBytes && metrics[at].series.length < mostSeries
+    return if fits || metrics[at].series.has(key) { key } else { "overflow=\"true\"" }
+}
+
 /// The value of the series `key` of metric `at`, which starts at 0.
 fn valueOf(at: Int64, key: String) -> Float64 {
     return match metrics[at].series[key] {
@@ -80,7 +96,7 @@ fn valueOf(at: Int64, key: String) -> Float64 {
 
 /// Makes the value of the series of metric `at` with `labels` larger by `n`.
 fn grow(at: Int64, n: Float64, labels: Labels) {
-    let key = labelText(labels)
+    let key = seriesOf(at, labels)
     let value = valueOf(at, key) + n
     metrics[at].series[key] = Series { value: value, buckets: [] }
 }
@@ -114,7 +130,7 @@ impl Gauge {
 
     /// Makes the series with `labels` be `v`.
     fn set(self, v: Float64, labels: Labels = [:]) {
-        metrics[self.at].series[labelText(labels)] = Series { value: v, buckets: [] }
+        metrics[self.at].series[seriesOf(self.at, labels)] = Series { value: v, buckets: [] }
     }
 
     /// Adds `n`, which may be below 0, to the series with `labels`.
@@ -152,7 +168,7 @@ impl Histogram {
         while bucket < bounds.length && v > bounds[bucket] {
             bucket = bucket + 1
         }
-        let key = labelText(labels)
+        let key = seriesOf(self.at, labels)
         let mut buckets = match metrics[self.at].series[key] {
             Some(s) => s.buckets.copy(),
             None => [],
@@ -293,4 +309,32 @@ test "each kind has its text" {
     assertEq(lines[from + 7], "wait_seconds_bucket{q=\"1\",le=\"+Inf\"} 2")
     assertEq(lines[from + 8], "wait_seconds_sum{q=\"1\"} 60.25")
     assertEq(lines[from + 9], "wait_seconds_count{q=\"1\"} 2")
+}
+
+test "the series past the limit count as one" {
+    let hits = Counter.of("hits_total", "Hits")
+    let queue = Gauge.of("queue", "Jobs that wait")
+    let sizes = Histogram.of("sizes", "Sizes", [1.0])
+    for i in 0..3000 {
+        hits.add(1.0, ["path": "/\{i}"])
+        queue.set(Float64(i), ["path": "/\{i}"])
+        sizes.observe(2.0, ["path": "/\{i}"])
+    }
+    hits.add(1.0, ["path": "/7"])
+    for m in [hits.at, queue.at, sizes.at] {
+        assertEq(metrics[m].series.length, 2001)
+    }
+    assertEq(valueOf(hits.at, "path=\"/7\""), 2.0)
+    assertEq(valueOf(hits.at, "overflow=\"true\""), 1000.0)
+    assertEq(valueOf(queue.at, "overflow=\"true\""), 2999.0)
+    assertEq(valueOf(sizes.at, "overflow=\"true\""), 2000.0)
+}
+
+test "a series with long labels counts with the rest" {
+    let bodies = Counter.of("bodies_total", "Bodies")
+    bodies.add(1.0, ["a": "x".repeat(4092)])
+    bodies.add(1.0, ["a": "x".repeat(4093)])
+    bodies.add(1.0, ["a": "\n".repeat(4000)])
+    assertEq(metrics[bodies.at].series.length, 2)
+    assertEq(valueOf(bodies.at, "overflow=\"true\""), 2.0)
 }
