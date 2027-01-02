@@ -13,9 +13,12 @@ use crate::choose::chosen;
 use crate::homes::{self, is_float, Home, Homes};
 use crate::inline;
 use crate::lives::{join, split};
+use crate::lost::Lost;
 use crate::module::Module;
-use crate::once::once;
+use crate::near::near;
+use crate::once::{makes, once};
 use crate::reach::{reach, shift, MEMORY};
+use crate::sink::sink;
 use crate::target::{
     Alu, Cond, Float, FloatOp, Frame, Label, Lane, Mem, Narrow, Reg, Reloc, Round, Shift, Size,
     Target, Xmm,
@@ -25,6 +28,8 @@ use wasmparser::{BlockType, MemArg, Operator, ValType};
 
 /// The most operations of a loop's test that is written twice.
 const HEAD: usize = 12;
+/// The most operations after a block that are written at a jump to its end.
+const AHEAD: usize = 6;
 /// What the module's code calls beside its functions. `runtime.rs` writes their code.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
@@ -101,6 +106,8 @@ enum Kind {
 
 struct Block {
     kind: Kind,
+    /// The place of its `else` or `end`, whichever comes next; 0 where nothing asks for it.
+    end: usize,
     /// Of a loop that starts with a test: where that starts, the jump that ends it, and
     /// the code after.
     head: Option<(usize, usize, Label)>,
@@ -171,7 +178,21 @@ pub struct Gen<'m, 'a, T> {
     /// The home the next instruction writes this one's result to.
     pub(crate) hint: Home,
     traps: Vec<(Label, Helper)>,
+    colds: Vec<Cold>,
+    lost: Lost,
+    /// Whether the function has a table of jumps.
+    tables: bool,
     dead: bool,
+}
+
+/// An arm after which the program ends: its operations, where the jump to it goes, and the
+/// stack and the blocks there.
+struct Cold {
+    from: usize,
+    to: usize,
+    label: Label,
+    stack: Vec<Value>,
+    blocks: Vec<Block>,
 }
 
 pub struct Code {
@@ -232,6 +253,12 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let ops = once(ops, &mut locals, ty.params().len());
     let ops = split(ops, &mut locals, ty.params().len());
     let ops = tidy(ops, locals.len(), ty.params().len());
+    let ops = sink(ops, locals.len(), ty.params().len());
+    let ops = if m.wide {
+        near(ops, locals.len(), ty.params().len())
+    } else {
+        ops
+    };
     let mut ops = chosen(ops, &mut locals);
     if m.wide && !T::BOTH {
         ops = reach(ops, &mut locals);
@@ -284,7 +311,8 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let few = most < 4 && ints(ty.results()) < 4;
     let (temps, start) = T::temps(few);
     let of = &T::LOCALS;
-    let found: Homes = homes::find(&ops, &locals, ty.params().len(), of, start);
+    let lost = Lost::of(&ops, &ends);
+    let found: Homes = homes::find(&ops, &lost, &locals, ty.params().len(), of, start);
     let unit = if vector { 16 } else { 8 };
     let first = (8 * out as i32 + unit - 1) & -unit;
     let mut g = Gen {
@@ -305,6 +333,9 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
         deepest: 0,
         hint: Home::None,
         traps: Vec::new(),
+        colds: Vec::new(),
+        lost,
+        tables: false,
         dead: false,
     };
     for &l in &found.zero {
@@ -313,6 +344,7 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let leave = g.a.label();
     g.blocks.push(Block {
         kind: Kind::Block,
+        end: 0,
         head: None,
         height: 0,
         results: ty.results().to_vec(),
@@ -320,84 +352,12 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
         reached: false,
         fork: None,
     });
-    let tables = ops.iter().any(|o| matches!(o, Operator::BrTable { .. }));
-    let mut skip = 0u32;
-    let mut done = 0;
-    for (at, op) in ops.iter().enumerate() {
-        if at < done {
-            continue;
-        }
-        if g.dead {
-            match op {
-                Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => skip += 1,
-                Operator::End if skip > 0 => {
-                    skip -= 1;
-                    continue;
-                }
-                Operator::Else if skip > 0 => continue,
-                Operator::Else | Operator::End => {}
-                _ => continue,
-            }
-            if skip > 0 {
-                continue;
-            }
-        }
-        let next = ops.get(at + 1);
-        match op {
-            // What ends here goes on there anyway.
-            Operator::Br { relative_depth: 0 }
-                if matches!(next, Some(Operator::End))
-                    && g.blocks.last().is_some_and(|b| b.kind != Kind::Loop) =>
-            {
-                continue;
-            }
-            Operator::Block {
-                blockty: BlockType::Type(ValType::I32),
-            }
-            | Operator::If {
-                blockty: BlockType::Type(ValType::I32),
-            } if !g.dead && !tables => {
-                done = g.open_fork(&ops, &ends, at)?;
-                if done > at {
-                    continue;
-                }
-            }
-            Operator::Else | Operator::End => {
-                if let Some(fork) = g.blocks.last().and_then(|b| b.fork) {
-                    done = g.end_fork(&ops, &ends, at, fork)?;
-                    continue;
-                }
-            }
-            Operator::Br { relative_depth } if g.turn(&ops, *relative_depth)? => continue,
-            Operator::I32Shl | Operator::I64Shl | Operator::I32Mul | Operator::I64Mul => {
-                done = g.scaled(&ops, at)?;
-                if done == at && T::FUSED {
-                    done = g.fused(&ops, at)?;
-                }
-                if done > at {
-                    continue;
-                }
-            }
-            _ => {}
-        }
-        g.hint_for(next);
-        g.at = at as u32;
-        g.op(op)?;
-        match op {
-            Operator::Loop { .. } => {
-                let head = head(&ops, at);
-                let body = g.a.label();
-                let b = g.blocks.last_mut().expect("the loop");
-                b.head = head.map(|h| (at + 1, h, body));
-            }
-            Operator::BrIf { .. } => {
-                let b = g.blocks.last().expect("an open block");
-                if let Some((_, _, body)) = b.head.filter(|h| h.1 == at) {
-                    g.a.bind(body);
-                }
-            }
-            _ => {}
-        }
+    g.tables = ops.iter().any(|o| matches!(o, Operator::BrTable { .. }));
+    g.run(&ops, &ends, 0, ops.len())?;
+    // What the function leaves by goes here, once its frame is known.
+    let leave = g.a.mark();
+    while let Some(c) = g.colds.pop() {
+        g.cold(&ops, &ends, c)?;
     }
 
     // The frame is known only now, so the code around the body comes last.
@@ -418,11 +378,13 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
         calls,
     };
     let frame = T::frame(&f);
-    g.a.leave(&f, frame);
+    let mut out = T::default();
+    out.leave(&f, frame);
     for (l, h) in std::mem::take(&mut g.traps) {
         g.a.bind(l);
         g.a.call(h.symbol(m));
     }
+    g.a.insert(leave, &out.finish()?.0);
     let homes = std::mem::take(&mut g.homes);
     let (body, relocs) = g.a.finish()?;
 
@@ -484,6 +446,15 @@ fn head(ops: &[Operator], at: usize) -> Option<usize> {
     for (k, op) in ops.iter().enumerate().skip(at + 1).take(HEAD) {
         match op {
             Operator::BrIf { relative_depth } => return (*relative_depth > 0).then_some(k),
+            // Where such a test fails, the loop goes on at its start and tests again.
+            Operator::If {
+                blockty: BlockType::Empty,
+            } => {
+                let sets = |op: &Operator| {
+                    matches!(op, Operator::LocalSet { .. } | Operator::LocalTee { .. })
+                };
+                return (!ops[at + 1..k].iter().any(sets)).then_some(k);
+            }
             Operator::LocalGet { .. }
             | Operator::LocalSet { .. }
             | Operator::LocalTee { .. }
@@ -525,6 +496,243 @@ fn head(ops: &[Operator], at: usize) -> Option<usize> {
 }
 
 impl<T: Target> Gen<'_, '_, T> {
+    /// Writes the operations from `from` to `to`.
+    fn run(
+        &mut self,
+        ops: &[Operator],
+        ends: &[u32],
+        from: usize,
+        to: usize,
+    ) -> Result<(), String> {
+        let mut skip = 0u32;
+        let mut done = from;
+        for (at, op) in ops.iter().enumerate().take(to).skip(from) {
+            if at < done {
+                continue;
+            }
+            if self.dead {
+                match op {
+                    Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => {
+                        skip += 1
+                    }
+                    Operator::End if skip > 0 => {
+                        skip -= 1;
+                        continue;
+                    }
+                    Operator::Else if skip > 0 => continue,
+                    Operator::Else | Operator::End => {}
+                    _ => continue,
+                }
+                if skip > 0 {
+                    continue;
+                }
+            }
+            let next = ops.get(at + 1);
+            match op {
+                // What ends here goes on there anyway.
+                Operator::Br { relative_depth: 0 }
+                    if matches!(next, Some(Operator::End))
+                        && self.blocks.last().is_some_and(|b| b.kind != Kind::Loop) =>
+                {
+                    continue;
+                }
+                Operator::Block {
+                    blockty: BlockType::Type(ValType::I32),
+                }
+                | Operator::If {
+                    blockty: BlockType::Type(ValType::I32),
+                } if !self.dead && !self.tables => {
+                    done = self.open_fork(ops, ends, at)?;
+                    if done > at {
+                        continue;
+                    }
+                }
+                Operator::Else | Operator::End => {
+                    if let Some(fork) = self.blocks.last().and_then(|b| b.fork) {
+                        done = self.end_fork(ops, ends, at, fork)?;
+                        continue;
+                    }
+                }
+                Operator::Br { relative_depth }
+                    if self.turn(ops, *relative_depth)? || self.ahead(ops, *relative_depth)? =>
+                {
+                    continue
+                }
+                Operator::I32Shl | Operator::I64Shl | Operator::I32Mul | Operator::I64Mul => {
+                    done = self.scaled(ops, at)?;
+                    if done == at && T::FUSED {
+                        done = self.fused(ops, at)?;
+                    }
+                    if done > at {
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            if let Some(past) = self.defer(ops, ends, at)? {
+                done = past;
+                continue;
+            }
+            self.hint_for(next);
+            self.at = at as u32;
+            self.op(op)?;
+            match op {
+                Operator::Block { .. } | Operator::If { .. } | Operator::Else => {
+                    self.blocks.last_mut().expect("the block").end = ends[at] as usize;
+                    let around = self.blocks.len().checked_sub(2).map(|k| &self.blocks[k]);
+                    if let Some((_, _, body)) = around.and_then(|b| b.head).filter(|h| h.1 == at) {
+                        self.a.bind(body);
+                    }
+                }
+                Operator::Loop { .. } => {
+                    let head = head(ops, at);
+                    let body = self.a.label();
+                    let b = self.blocks.last_mut().expect("the loop");
+                    b.head = head.map(|h| (at + 1, h, body));
+                }
+                Operator::BrIf { .. } => {
+                    let b = self.blocks.last().expect("an open block");
+                    if let Some((_, _, body)) = b.head.filter(|h| h.1 == at) {
+                        self.a.bind(body);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Leaves an arm of the `if` or `else` at `at` for the end of the function if no way
+    /// leads out of it, so that the code which goes on has no jump over it. Gives where
+    /// that code starts.
+    fn defer(
+        &mut self,
+        ops: &[Operator],
+        ends: &[u32],
+        at: usize,
+    ) -> Result<Option<usize>, String> {
+        let to = ends[at] as usize;
+        match &ops[at] {
+            _ if self.dead || self.lost.is(at) => Ok(None),
+            Operator::If { blockty } if self.parts(ops, at + 1, to, 1) => {
+                // No turn of a loop goes to an arm that stands elsewhere.
+                if let Some(b) = self.blocks.last_mut() {
+                    b.head = b.head.filter(|h| h.1 != at);
+                }
+                let t = self.condition();
+                self.spill_below(0);
+                let label = self.a.label();
+                self.jump_if(t, label);
+                self.open(Kind::Block, blockty)?;
+                self.put_off(ops, at + 1, to, label);
+                if matches!(ops[to], Operator::Else) {
+                    self.blocks.last_mut().expect("the block").end = ends[to] as usize;
+                } else {
+                    self.blocks.pop();
+                }
+                Ok(Some(to + 1))
+            }
+            // What is left of a block after a jump to its end.
+            Operator::BrIf { relative_depth: 0 } => {
+                let b = self.blocks.last().expect("an open block");
+                let to = b.end;
+                let plain = b.kind != Kind::Loop && b.results.is_empty() && b.fork.is_none();
+                if !plain || to <= at + 1 || !self.parts(ops, at + 1, to, 0) {
+                    return Ok(None);
+                }
+                let t = self.condition();
+                let label = self.a.label();
+                self.jump_if(t.inverse(), label);
+                self.put_off(ops, at + 1, to, label);
+                Ok(Some(to))
+            }
+            Operator::Else if self.parts(ops, at + 1, to, 0) => {
+                let b = self.blocks.last_mut().expect("the `if`");
+                let Kind::If(label) = b.kind else {
+                    return Err("an `else` with no `if`".into());
+                };
+                b.kind = Kind::Block;
+                let height = b.height;
+                let (stack, ints, floats) = (self.stack.clone(), self.ints, self.floats);
+                self.stack.truncate(height);
+                self.put_off(ops, at + 1, to, label);
+                (self.stack, self.ints, self.floats) = (stack, ints, floats);
+                Ok(Some(to))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether the program ends after the arm from `from` to `to`, and each jump out of the
+    /// arm is one without values. `more` blocks around the arm are still to open.
+    fn parts(&self, ops: &[Operator], from: usize, to: usize, more: u32) -> bool {
+        if !self.lost.is(from) {
+            return false;
+        }
+        let mut depth = more;
+        ops[from..to].iter().all(|op| {
+            match op {
+                Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => depth += 1,
+                Operator::End => depth -= 1,
+                Operator::Br { relative_depth } | Operator::BrIf { relative_depth } => {
+                    // A jump to the end of the arm would not end the program.
+                    let Some(out) = relative_depth.checked_sub(depth) else {
+                        return true;
+                    };
+                    let b = &self.blocks[self.blocks.len() - 1 - out as usize];
+                    return b.results.is_empty() && b.fork.is_none() && b.kind != Kind::Loop;
+                }
+                Operator::BrTable { .. } | Operator::Return => return false,
+                _ => {}
+            }
+            true
+        })
+    }
+
+    /// Leaves the arm from `from` to `to`, which starts at `label`, for the end.
+    fn put_off(&mut self, ops: &[Operator], from: usize, to: usize, label: Label) {
+        let mut depth = 0;
+        for op in &ops[from..to] {
+            match op {
+                Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => depth += 1,
+                Operator::End => depth -= 1,
+                Operator::Br { relative_depth } | Operator::BrIf { relative_depth } => {
+                    if let Some(out) = relative_depth.checked_sub(depth) {
+                        self.target(out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let around = |b: &Block| Block {
+            kind: Kind::Block,
+            end: 0,
+            head: None,
+            height: b.height,
+            results: b.results.clone(),
+            label: b.label,
+            reached: false,
+            fork: None,
+        };
+        self.colds.push(Cold {
+            from,
+            to,
+            label,
+            stack: self.stack.clone(),
+            blocks: self.blocks.iter().map(around).collect(),
+        });
+    }
+
+    /// Writes an arm that was left for the end.
+    fn cold(&mut self, ops: &[Operator], ends: &[u32], c: Cold) -> Result<(), String> {
+        self.a.bind(c.label);
+        self.stack = c.stack;
+        self.blocks = c.blocks;
+        self.recount();
+        self.dead = false;
+        self.run(ops, ends, c.from, c.to)
+    }
+
     /// Lets the next result go to the local that `next` puts it in.
     fn hint_for(&mut self, next: Option<&Operator>) {
         self.hint = match next {
@@ -545,21 +753,62 @@ impl<T: Target> Gen<'_, '_, T> {
         let Some((from, to, body)) = self.blocks[k].head else {
             return Ok(false);
         };
-        let Operator::BrIf { relative_depth } = ops[to] else {
-            return Ok(false);
-        };
-        let (out, 0) = self.target(depth + relative_depth) else {
-            return Ok(false);
+        let out = match ops[to] {
+            Operator::BrIf { relative_depth } => {
+                let (out, 0) = self.target(depth + relative_depth) else {
+                    return Ok(false);
+                };
+                out
+            }
+            _ => k,
         };
         for at in from..to {
             self.hint_for(ops.get(at + 1));
             self.op(&ops[at])?;
         }
         let t = self.condition();
-        self.jump_if(t.inverse(), body);
+        let stays = if out == k { t } else { t.inverse() };
+        self.jump_if(stays, body);
         let out = self.blocks[out].label;
         self.a.jmp(out);
         self.dead = true;
+        Ok(true)
+    }
+
+    /// Writes what comes after the block `depth` levels out in place of a jump there, if
+    /// that is at most [`AHEAD`] operations on locals and a jump on: the end of a loop's
+    /// turn, which adds to its counter. Gives whether it did.
+    fn ahead(&mut self, ops: &[Operator], depth: u32) -> Result<bool, String> {
+        let k = self.blocks.len() - 1 - depth as usize;
+        let b = &self.blocks[k];
+        let (from, height) = (b.end + 1, b.height);
+        let plain = b.kind == Kind::Block && b.results.is_empty() && b.fork.is_none();
+        if b.end == 0 || !plain || !matches!(ops[b.end], Operator::End) {
+            return Ok(false);
+        }
+        let simple = |op: &&Operator| {
+            makes(op).is_some()
+                || matches!(op, Operator::LocalSet { .. } | Operator::LocalTee { .. })
+        };
+        let n = ops[from..]
+            .iter()
+            .take(AHEAD + 1)
+            .take_while(simple)
+            .count();
+        let Some(Operator::Br { relative_depth }) = ops.get(from + n).filter(|_| n <= AHEAD) else {
+            return Ok(false);
+        };
+        self.stack.truncate(height);
+        self.recount();
+        let inside = self.blocks.split_off(k);
+        for at in from..from + n {
+            self.hint_for(ops.get(at + 1));
+            self.op(&ops[at])?;
+        }
+        if !self.turn(ops, *relative_depth)? {
+            self.op(&ops[from + n])?;
+        }
+        self.blocks.extend(inside);
         Ok(true)
     }
 
@@ -1339,6 +1588,7 @@ impl<T: Target> Gen<'_, '_, T> {
         }
         self.blocks.push(Block {
             kind,
+            end: 0,
             head: None,
             height: self.stack.len(),
             results,
@@ -1446,12 +1696,12 @@ impl<T: Target> Gen<'_, '_, T> {
     fn address_at(&mut self, v: Value, offset: u64) -> (Mem, Option<Reg>) {
         if let At::Const(c) = v.at {
             let at = (c as u64).wrapping_add(offset);
-            if let Ok(disp) = i32::try_from(at) {
+            if let Ok(disp) = i32::try_from(at as i64) {
                 return (Mem::at(T::MEMORY, disp), None);
             }
         }
         let r = self.int(v);
-        if let Ok(disp) = i32::try_from(offset) {
+        if let Ok(disp) = i32::try_from(offset as i64) {
             return (Mem::at(T::MEMORY, disp).plus(r, 0), Some(r));
         }
         let t = if self.is_temp(r) { r } else { self.alloc() };
