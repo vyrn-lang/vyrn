@@ -217,6 +217,27 @@ export const cases = {
     };
   },
 
+  "a field shows what the program holds once the user is done"({ app, h, show, $ }) {
+    const type = (text) => {
+      $("input").value = text;
+      $("input").dispatchEvent(new InputEvent("input", { bubbles: true }));
+      return $("input").value;
+    };
+    const leave = () => {
+      $("input").dispatchEvent(new Event("change", { bubbles: true }));
+      return $("input").value;
+    };
+    show(h("input", { value: "first", "@input": "heard" }));
+    const own = [type("first and more"), leave()];
+    app.exports.showDigits();
+    app.rerender();
+    const field = [type("12"), type("12x"), leave(), type("123"), leave()];
+    return {
+      "a field with a first value": [own, ["first and more", "first and more"]],
+      "a field the program follows": [field, ["12", "12x", "12", "123", "123"]],
+    };
+  },
+
   async "a timer longer than a browser takes is waited for in parts"({ app, noted }) {
     const native = [window.setTimeout, window.setInterval];
     const LONGEST = 2 ** 31 - 1;

@@ -378,6 +378,19 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     run(render);
   }
 
+  // The fields whose text the program took over as the user typed.
+  const mirrored = new WeakSet();
+
+  // After an `input` of `field` whose view named `said` before, or after its `change`. A text that
+  // the program refuses stays while the user types, because `1.` may become `1.5`. Once the user is
+  // done, a field whose text the program has followed shows what the program holds. A field whose
+  // view names only a first value keeps the user's text.
+  function settleField(type, field, said) {
+    const held = field.getAttribute("value");
+    if (type === "input" && held !== said) mirrored.add(field);
+    if (type === "change" && held !== null && mirrored.has(field) && field.value !== held) field.value = held;
+  }
+
   // Report the event `type` of `target`, or of a subscription when null, and answer
   // whether the program asked to prevent it. An event that waits finds its element
   // where the DOM has it by then, or is dropped with it.
@@ -386,8 +399,10 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     run(() => {
       const path = target ? pathOf(target) : [];
       if (!path) return;
+      const said = target?.getAttribute("value");
       prevented = Boolean(exports.vyrnEvent(encode([["event", type], ["path", path.join(".")], ["bubbles", bubbles], ...data])));
       render();
+      if (target) settleField(type, target, said);
     });
     return prevented;
   }
@@ -419,6 +434,8 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   // belongs to its target alone, and on the way up for the rest.
   function ensureDelegated(type) {
     if (wiredEvents.has(type)) return;
+    // `settleField` needs the end of what an `input` began.
+    if (type === "input") ensureDelegated("change");
     const hear = (ev) => {
       // The mount element itself is no part of the view.
       if (ev.target === mountEl) return;

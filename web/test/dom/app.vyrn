@@ -10,7 +10,7 @@ import {
 } from "std/web/dom"
 import { fieldOf, onInput, onKey, onMouse, onPlain, onSubmit, onToggle } from "std/html/events"
 import {
-    EventHandler, Attr, el, empty, on, text, Html, A, Key, Empty, Raw, TrustedMarkup,
+    EventHandler, Attr, attr, el, empty, on, text, Html, A, Key, Empty, Raw, TrustedMarkup,
 } from "std/html"
 import { heard, note } from "./log"
 
@@ -36,6 +36,8 @@ let mut counted: Option<Array<String>> = None
 let mut broken: Bool = false
 let mut listening: Bool = false
 let mut listeningLong: Bool = false
+let mut digitsShown: Bool = false
+let mut digits: String = ""
 
 /// Makes the JSON tree `arg` the view.
 export extern fn show(arg: String) {
@@ -103,6 +105,17 @@ export extern fn showForm(arg: String) {
     tree = form(arg != "")
 }
 
+/// Makes the view a field that takes digits alone.
+export extern fn showDigits() {
+    digitsShown = true
+}
+
+fn takeDigits(typed: String) {
+    if typed =~ "[0-9]*" {
+        digits = typed.copy()
+    }
+}
+
 /// Makes the component `List` the view, over the words of `arg`.
 export extern fn showList(arg: String) {
     tree = list(arg.split(" "))
@@ -150,6 +163,10 @@ export extern fn vyrnPatch() -> String {
     }
     if let Some(words) = counted {
         return patchView(counters(words))
+    }
+    if digitsShown {
+        let hear = on("input", onInput(e -> takeDigits(e.value)))
+        return patchView(el("input", [attr("value", digits.copy()), hear], []))
     }
     return patchView(tree.copy())
 }
