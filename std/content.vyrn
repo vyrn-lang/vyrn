@@ -450,8 +450,17 @@ fn fenceOf(line: String) -> String {
 }
 
 /// The section a heading's text opens: `Text {#anchor}`, or `Text` with an
-/// anchor made of it.
-fn headed(text: String) -> Section {
+/// anchor made of it. The `##` that may close a heading is no part of either.
+fn headed(line: String) -> Section {
+    let mut end = line.byteLength
+    while end > 0 && line[end - 1] == '#' {
+        end = end - 1
+    }
+    let text = if end == 0 || line[end - 1] == ' ' {
+        line.substring(0, end).trimEnd()
+    } else {
+        line.copy()
+    }
     if text.endsWith("}") {
         if let Some(at) = text.lastIndexOf(" {#") {
             return Section {
@@ -499,6 +508,9 @@ fn blockOf(text: String) -> ContentBlock {
 test "a heading without an anchor makes one of its words" {
     assertEq(headed("Text & bytes!").anchor, "text-bytes")
     assertEq(headed("Text {#t}").heading, "Text")
+    assertEq(headed("Text {#t} ##").anchor, "t")
+    assertEq(headed("Closed ##").heading, "Closed")
+    assertEq(headed("C#").heading, "C#")
     assertEq(headed("Text {#t}").anchor, "t")
 }
 
