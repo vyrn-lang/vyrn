@@ -15,13 +15,13 @@ import { TlsConnection } from "std/tls"
 /// A connection to a server, which may be encrypted after its first messages.
 export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" protocol Wire: Socket {
     /// Speaks TLS from here, as `TlsConnection.over` does.
-    fn encrypted(consume self, host: String, roots: String) -> Result<any Wire, NetError>
+    fn encrypted(consume self, host: String, roots: Option<String>) -> Result<any Wire, NetError>
 
     fn isEncrypted(self) -> Bool
 }
 
 impl Wire for Connection {
-    fn encrypted(consume self, host: String, roots: String) -> Result<any Wire, NetError> {
+    fn encrypted(consume self, host: String, roots: Option<String>) -> Result<any Wire, NetError> {
         return Ok(await TlsConnection.over(self, host, roots)?)
     }
 
@@ -31,7 +31,7 @@ impl Wire for Connection {
 }
 
 impl Wire for TlsConnection {
-    fn encrypted(consume self, host: String, roots: String) -> Result<any Wire, NetError> {
+    fn encrypted(consume self, host: String, roots: Option<String>) -> Result<any Wire, NetError> {
         return Ok(self)
     }
 
@@ -174,6 +174,14 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
             asks[unescaped(f.substring(0, eq))?] = unescaped(f.substring(eq + 1))?
         }
     }
+    for name in ["sslrootcert", "ssl-ca"] {
+        // `system` is PostgreSQL's word for the public authorities.
+        if (asks[name] ?? "system") != "system" {
+            return Err(
+                "the address names a file in `\{name}`; pass the certificates in it as `roots`",
+            )
+        }
+    }
     return Ok(Address {
         scheme: scheme,
         user: unescaped(login.substring(0, colon))?,
@@ -213,7 +221,7 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     export password: String,
     export database: String,
     export encrypted: Encrypted,
-    export roots: String,
+    export roots: Option<String>,
 }
 
 /// A connection to a server. `known` is the number of the prepared statement of
@@ -363,6 +371,12 @@ test "an address is read part by part" {
     assertEq(shown("db://h:x/app"), "the address has no port number after its `:`")
     assertEq(shown("db://h:/app"), "the address has no port number after its `:`")
     assertEq(shown("db://h%zz"), "the address has a `%` that no two hexadecimal digits follow")
+    // Left out in silence, it would leave the trust in every public authority.
+    assertEq(
+        shown("db://h?sslmode=verify-full&sslrootcert=ca.pem"),
+        "the address names a file in `sslrootcert`; pass the certificates in it as `roots`",
+    )
+    assertEq(shown("db://h?sslrootcert=system"), "db|||h|0||")
     assertEq(shown("http://h"), "the address does not start with `db://`")
     assert(isLocal("127.0.0.1") && isLocal("/run/x") && !isLocal("db.example"))
     // A name that only starts as an address of this machine.

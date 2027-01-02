@@ -1046,7 +1046,7 @@ fn addModulo(r: modify Array<Int64>, b: Array<Int64>, n: Array<Int64>) {
 }
 
 /// The `Place` that an address names, or why it names none.
-fn placed(address: String, roots: String) -> Result<Place, String> {
+fn placed(address: String, roots: Option<String>) -> Result<Place, String> {
     let a = parseAddress(address, ["mysql", "mariadb"])?
     if a.user == "" {
         return Err("the address names no user before its `@`")
@@ -1130,7 +1130,11 @@ impl MySql {
     /// one of the PEM certificates `roots`. `?ssl-mode=disabled` sends
     /// everything in the open, and `?ssl-mode=preferred` does so if the
     /// server cannot encrypt. For a Unix socket, write `?socket=` and its path.
-    fn at(address: String, most: Int64 where value >= 1 = 10, roots: String = "") -> MySql {
+    fn at(
+        address: String,
+        most: Int64 where value >= 1 = 10,
+        roots: Option<String> = None,
+    ) -> MySql {
         return MySql { seat: seatOf(newPool(placed(address, roots), most)) }
     }
 
@@ -1159,7 +1163,7 @@ impl Database for MySql {
 }
 
 fn place(address: String) -> String {
-    return match placed(address, "") {
+    return match placed(address, None) {
         Ok(p) => "\{p.host} \{p.port} \{p.user} \{p.password} \{p.database} \{p.encrypted}",
         Err(why) => why.copy(),
     }

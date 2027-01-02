@@ -670,7 +670,7 @@ fn secured(wire: consume any Wire, p: Place) -> Result<any Wire, SqlError> {
 
 /// The `Place` that an address such as `postgres://user:password@host:5432/db`
 /// names, or what is wrong with it.
-fn placed(address: String, roots: String) -> Result<Place, String> {
+fn placed(address: String, roots: Option<String>) -> Result<Place, String> {
     let a = parseAddress(address, ["postgres", "postgresql"])?
     if a.user == "" {
         return Err("the address names no user before its `@`")
@@ -748,7 +748,11 @@ impl Postgres {
     /// one of the PEM certificates `roots`. `?sslmode=disable` sends everything
     /// in the open, and `?sslmode=prefer` does so if the server cannot
     /// encrypt. For a Unix socket, write `?host=` and its directory.
-    fn at(address: String, most: Int64 where value >= 1 = 10, roots: String = "") -> Postgres {
+    fn at(
+        address: String,
+        most: Int64 where value >= 1 = 10,
+        roots: Option<String> = None,
+    ) -> Postgres {
         return Postgres { seat: seatOf(newPool(placed(address, roots), most)) }
     }
 
@@ -819,7 +823,7 @@ test "a login proves the password as RFC 7677 shows" {
 }
 
 fn shown(address: String) -> String {
-    return match placed(address, "") {
+    return match placed(address, None) {
         Ok(p) => "\{p.user}|\{p.password}|\{p.host}|\{p.port}|\{p.database}|\{p.encrypted}",
         Err(why) => why.copy(),
     }
