@@ -830,6 +830,39 @@ fn a_zero_with_a_sign_is_the_key_0() {
     assert_eq!(out.unwrap(), "none none some\n");
 }
 
+/// A variant of a category its language does not have is dead text, and a warning says so.
+#[test]
+fn a_variant_that_no_number_reaches_is_a_warning() {
+    let dir = scratch("dead");
+    let plural = |select: &str| {
+        format!(
+            "{{\n  \"n\": \".input {{$n :number{select}}} .match $n one {{{{a}}}} few {{{{b}}}} * {{{{c}}}}\"\n}}"
+        )
+    };
+    write(&dir.join("locales/en.json"), &plural(""));
+    write(&dir.join("locales/uk.json"), &plural(""));
+    write(&dir.join("locales/vi.json"), &plural(" select=exact"));
+    write(
+        &dir.join("app.vyrn"),
+        "import { i18n } from \"std/i18n\"\nimport * as t from i18n(\"./locales\")\nfn main() -> Int64 { return t.n(2).byteLength }\n",
+    );
+    let out = vyrn()
+        .arg("check")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    for says in [
+        "en.json:2:8: warning: the variant `few` of key `n` never shows: a number of `en` is `one`, `other`",
+        "vi.json:2:8: warning: the variant `one` of key `n` never shows: under `select=exact` only an integer and `*` are keys",
+        "vi.json:2:8: warning: the variant `few` of key `n` never shows",
+    ] {
+        assert!(err.contains(says), "{err}");
+    }
+    assert!(!err.contains("uk.json"), "{err}");
+}
+
 /// A program over `./signup` and its locales, where `edit` changes the two files first.
 fn signed_up(tag: &str, edit: fn(String) -> String) -> Result<String, String> {
     let dir = scratch(tag);

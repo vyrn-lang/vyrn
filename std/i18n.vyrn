@@ -105,7 +105,7 @@ import {
     admitJsonKey, enterJsonObject, finishJson, jsonKeySet, jsonKindAt, jsonReader, jsonRefused,
     nextJsonMember, readJsonColon, readJsonKey, readJsonString,
 } from "std/json/reader"
-import { report, reportHere, Severity, Error } from "std/generator/diagnostics"
+import { report, reportHere, Severity, Warning, Error } from "std/generator/diagnostics"
 import { arm, ifChainOr, join } from "std/generator/code"
 import {
     categories, categoryFn, currencyFn, dateFn, exactFn, Language, language, languageOf, listFn,
@@ -729,9 +729,13 @@ gen fn mfMatcher(m: mf.I18nMatcher, decls: Array<Decl>, args: modify Array<Arg>)
         if v.keys.length != 1 {
             return Some(Miss { row: mf.KeyCount, at: v.start })
         }
-        let k = mfKey(v.keys[0])
+        let mut k = mfKey(v.keys[0])
         if counts && !mfNumberKey(k) {
             return Some(Miss { row: mf.BadNumberKey(k), at: v.start })
+        }
+        // `01` and `1` are two texts of one number.
+        if let (true, Some(n)) = (counts, Int64.parse(k)) {
+            k = n.toString()
         }
         if keys.includes(k) {
             return Some(Miss { row: mf.DuplicateVariant, at: v.start })
@@ -1263,12 +1267,52 @@ export gen fn catalogue(dir: String) -> Code {
 gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
     return match readLocales(dir) {
         Ok(set) => if functionsOnly {
-            buildCatalogue(set)
+            unreached(dir, set) + buildCatalogue(set)
         } else {
-            localeTaken(dir, set) ?? buildModule(set)
+            localeTaken(dir, set) ?? (unreached(dir, set) + buildModule(set))
         },
         Err(why) => why,
     }
+}
+
+/// A warning for each variant of a plural category that no number has in its language.
+gen fn unreached(dir: String, set: Locales) -> Code {
+    let mut out: Array<Code> = []
+    let mut li = 0
+    while li < set.tags.length {
+        let mut ki = 0
+        for m in set.msgs[li] {
+            let e = set.datas[li].entries[ki]
+            ki = ki + 1
+            let Some(c) = m.tree.complex else { continue }
+            let Some(x) = c.matcher else { continue }
+            let d = m.decls[declIndex(m.decls, x.sels[0].name.text)]
+            if d.func == "string" {
+                continue
+            }
+            let has = categories(set.langs[li], option(d.opts, "select", "plural"))
+            for v in x.variants {
+                let k = mfKey(v.keys[0])
+                if k == "*" || isSome(Int64.parse(k)) || has.includes(k) {
+                    continue
+                }
+                let why = if has.length == 0 {
+                    "under `select=exact` only an integer and `*` are keys"
+                } else {
+                    "a number of `\{set.tags[li]}` is `\{String.join(has, "`, `")}`"
+                }
+                out.push(report(
+                    Warning,
+                    dir + "/" + set.tags[li] + ".json",
+                    e.line,
+                    e.col,
+                    "the variant `\{k}` of key `\{e.key}` never shows: \{why}",
+                ))
+            }
+        }
+        li = li + 1
+    }
+    return join(out, vyrn"")
 }
 
 /// The refusals of files named after a type of the language or of the module, and of
@@ -2036,6 +2080,14 @@ test "a quoted key may hold any text" {
     assertEq(
         argsText(".input {$state :string}\n.match $state\n|on, off| {{X}}\n* {{Y}}"),
         "state:select:on, off",
+    )
+}
+
+test "two texts of one number are one key" {
+    assert(
+        argsText(".input {$n :number}\n.match $n\n1 {{x}}\n01 {{y}}\n* {{z}}").contains(
+            "line 4, column 1: two variants have the same keys",
+        ),
     )
 }
 

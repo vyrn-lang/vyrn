@@ -6,6 +6,7 @@
 
 import { join } from "std/generator/code"
 import { assert, assertEq } from "std/assert"
+import { isSome } from "std/option"
 import { readFile } from "std/files"
 import { Json, JsonField, JArr, JBool, JNull, JNum, JObj, JStr } from "std/json"
 import { parseJson } from "std/json/reader"
@@ -249,12 +250,17 @@ gen fn ruleCode(rule: String) -> Option<Code> {
     return Some(join(any, vyrn" || "))
 }
 
-/// The plural categories of `l` a message may name, in CLDR's order, `other` last.
-/// `section` is `plural` or `ordinal`.
-export to "std/i18n" gen fn categories(l: Language, section: String) -> Array<String> {
+/// The plural categories that a number has in `l`, in CLDR's order, `other` last, or none
+/// under `exact`. `select` is the option's value, `plural`, `ordinal` or `exact`.
+export to "std/i18n" gen fn categories(l: Language, select: String) -> Array<String> {
     let mut out: Array<String> = []
-    for r in table(l, section) {
-        out.push(r.name.copy())
+    if select == "exact" {
+        return out
+    }
+    for r in table(l, select) {
+        if isSome(ruleCode(r.value)) {
+            out.push(r.name.copy())
+        }
     }
     out.push("other")
     return out

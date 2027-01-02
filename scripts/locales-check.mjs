@@ -83,7 +83,9 @@ ${tags.map((t) => `    show(t.${typeName(t)})`).join("\n")}
 }
 `,
   );
-  const lines = execFileSync(vyrn, ["run", join(dir, "main.vyrn")], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n");
+  // Every file names each category, so stderr holds a warning for those its language lacks.
+  // A run that fails throws with it.
+  const lines = execFileSync(vyrn, ["run", join(dir, "main.vyrn")], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe" }).split("\n");
   rmSync(dir, { recursive: true });
   let n = 0;
   for (const t of tags)
