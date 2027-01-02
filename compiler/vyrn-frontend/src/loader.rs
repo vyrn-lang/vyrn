@@ -4236,7 +4236,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 const INTERFACE_TAG: &str = "interface20";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
-/// included, cut out and its newlines kept. An imported module's parse skips
+/// and annotations included, cut out and its newlines kept. An imported module's parse skips
 /// the blocks ([`parser::parse_imported`]), so its interface need not lex them.
 fn cut_tests(text: String) -> Result<String, Diagnostic> {
     use lexer::Tok;
@@ -4261,6 +4261,25 @@ fn cut_tests(text: String) -> Result<String, Diagnostic> {
     while let Some(t) = tokens.get(i) {
         match &t.tok {
             Tok::Doc(_) if depth == 0 => docs = docs.or(Some(i)),
+            // An annotation: `@name`, `@ns.name`, and what its brackets hold.
+            Tok::At if depth == 0 => {
+                docs = docs.or(Some(i));
+                let tok = |i: usize| tokens.get(i).map(|t| &t.tok);
+                i += 1;
+                if tok(i + 1) == Some(&Tok::Dot) {
+                    i += 2;
+                }
+                let mut open = 0usize;
+                while let Some(u) = tok(i + 1) {
+                    match u {
+                        Tok::LParen | Tok::LBrace | Tok::LBracket => open += 1,
+                        Tok::RParen | Tok::RBrace | Tok::RBracket => open = open.saturating_sub(1),
+                        _ if open == 0 => break,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            }
             Tok::Ident(w) if depth == 0 && (w == "test" || w == "bench") => {
                 if let Some(Tok::Str(_)) = tokens.get(i + 1).map(|t| &t.tok) {
                     let from = at(&tokens[docs.unwrap_or(i)])?;
@@ -12529,6 +12548,14 @@ mod tests {
             panic!("a call at the cap was let through")
         };
         assert!(refused.render().contains("nest more than 32 deep"));
+    }
+
+    #[test]
+    fn a_cut_test_takes_its_annotations_along() {
+        let cut = |src: &str| cut_tests(src.to_string()).unwrap();
+        let src = "@Kept\ntype A = Int64\n/// Why.\n@Fails\n@t.Slow({ n: [1] })\n/// More.\n\
+            test \"x\" { f({ }) }\n@Bare test \"y\" {}\nfn g() {}\n";
+        assert_eq!(cut(src), "@Kept\ntype A = Int64\n\n\n\n\n\n\nfn g() {}\n");
     }
 
     /// A code quote in an unreached body costs no parse at load; a template
