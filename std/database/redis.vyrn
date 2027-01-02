@@ -502,6 +502,16 @@ fn mayWait(parts: Array<String>) -> Bool {
         || (word == "XREAD" || word == "XREADGROUP") && parts.any(p -> p.toUpper() == "BLOCK")
 }
 
+/// Whether `parts` counts the replicas that hold the last write of its own
+/// connection, which only a pipeline with that write in front of it knows.
+fn countsReplicas(parts: Array<String>) -> Bool {
+    return ["WAIT", "WAITAOF"].includes(parts[0].toUpper())
+}
+
+fn misplacedWait() -> RedisError {
+    return RedisRefused("put `WAIT` in a `pipeline`, after the writes it waits for")
+}
+
 /// Why `parts` is no command for a shared connection.
 fn refusedPart(parts: Array<String>) -> Option<RedisError> {
     if parts.length == 0 {
@@ -561,13 +571,17 @@ impl Redis {
         if let Some(e) = refusedPart(parts) {
             return Err(e)
         }
+        if countsReplicas(parts) {
+            return Err(misplacedWait())
+        }
         let mut out: Array<UInt8> = []
         putCommand(out, parts)
         return only(await sent(self, out, 1, mayWait(parts)))
     }
 
     /// Runs each of `commands`, sent together, and answers in their order. One
-    /// that the server refuses has a `RedisRefused` for its answer.
+    /// that the server refuses has a `RedisRefused` for its answer. `WAIT` and
+    /// `WAITAOF` belong here, after the writes they wait for.
     fn pipeline(self, commands: Array<Array<String>>) -> Result<Array<RedisReply>, RedisError> {
         let mut out: Array<UInt8> = []
         let mut waits = false
@@ -581,6 +595,9 @@ impl Redis {
         if commands.length == 0 {
             return Ok([])
         }
+        if countsReplicas(commands[0]) {
+            return Err(misplacedWait())
+        }
         return await sent(self, out, commands.length, waits)
     }
 
@@ -592,6 +609,9 @@ impl Redis {
         for c in commands {
             if let Some(e) = refusedPart(c) {
                 return Err(e)
+            }
+            if countsReplicas(c) {
+                return Err(misplacedWait())
             }
             putCommand(out, c)
         }
@@ -768,6 +788,13 @@ fn shown(r: Result<RedisReply, RedisError>) -> String {
     }
 }
 
+fn shownAll(r: Result<Array<RedisReply>, RedisError>) -> String {
+    return match r {
+        Ok(all) => "\{all.length} answers",
+        Err(e) => e.toString(),
+    }
+}
+
 fn place(address: String) -> String {
     return match placed(address, "") {
         Ok(p) => "\{p.host} \{p.port} \{p.user} \{p.password} \{p.database} \{p.encrypted}",
@@ -847,6 +874,14 @@ test "answers in pieces, a refusal and a lost connection" {
             !(await db.pipeline([["PING"], c.copy()])).isSuccess()
                 && !(await db.together([c.copy()])).isSuccess(),
         )
+    }
+    let wait = ["wait", "1", "100"]
+    for r in [
+        shown(await db.command(wait)),
+        shownAll(await db.pipeline([wait.copy(), ["GET", "k"]])),
+        shownAll(await db.together([["SET", "k", "v"], wait.copy()])),
+    ] {
+        assertEq(r, "put `WAIT` in a `pipeline`, after the writes it waits for")
     }
     assertEq(shown(await db.command([])), "a command has a name")
     db.close()
