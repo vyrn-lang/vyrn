@@ -88,19 +88,33 @@ fn a_clip_of_another_mixer_is_refused_at_the_call() {
     }
 }
 
+/// What the program `name` of tests/sound prints.
+fn printed(name: &str) -> String {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sound");
+    let out = (vyrn().arg("run").arg(name).current_dir(from))
+        .output()
+        .expect("run vyrn");
+    format!("{}{}", norm(&out.stdout), norm(&out.stderr))
+}
+
 /// An Ogg Vorbis file is read as it was encoded, starts again if asked, and no damage traps.
 #[test]
 fn an_ogg_vorbis_file_is_read() {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sound");
-    let out = (vyrn().arg("run").arg("vorbis.vyrn").current_dir(from))
-        .output()
-        .expect("run vyrn");
     assert_eq!(
-        norm(&out.stdout),
+        printed("vorbis.vyrn"),
         "16000 4800 4800\ntrue\ntrue\n1 true\ntrue\n3200 true\n\
          the file has 1 frames a second, and 1,000 to 768,000 are read\n\
-         the file is no Ogg Vorbis file, or a damaged one\n",
-        "{}",
-        norm(&out.stderr)
+         the file is no Ogg Vorbis file, or a damaged one\n"
+    );
+}
+
+/// An MP3 file is read without the silence its encoder added, also if it goes from one channel to
+/// two, and no damage traps.
+#[test]
+fn an_mp3_file_is_read() {
+    assert_eq!(
+        printed("mp3.vyrn"),
+        "16000 4800 4800\ntrue\ntrue\n1 true\ntrue\n1600 0 true\ntrue\n4655\n576\n\
+         the file is no MP3 file, or a damaged one\n"
     );
 }

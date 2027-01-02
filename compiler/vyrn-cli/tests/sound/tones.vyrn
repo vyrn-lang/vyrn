@@ -1,0 +1,38 @@
+// What the tests of the sound formats share.
+import { abs, max, pi, sin } from "std/math"
+import { Source } from "std/sound"
+
+/// How far `from` is at most from a tone of `hertz`, at 16,000 frames a second.
+export fn farthest(from: Array<Float32>, hertz: Float64, level: Float64) -> Float64 {
+    let mut worst = 0.0
+    // An encoder is less exact at the two ends.
+    for k in 200..from.length - 200 {
+        let want = sin(2.0 * pi() * hertz * Float64(k) / 16000.0) * level
+        worst = max(worst, abs(Float64(from[k]) - want))
+    }
+    return worst
+}
+
+/// How often the first piece comes in the first `most` pieces.
+export fn starts<S: Source>(file: consume S, most: Int64) -> Int64 {
+    let mut music = file
+    let first = music.next()
+    let mut count = 1
+    for _ in 1..most {
+        if music.next() == first {
+            count += 1
+        }
+    }
+    return count
+}
+
+/// `data` with one to four wrong bytes, and every fifth one cut short. Each `round` gives another one.
+export fn damaged(data: Array<UInt8>, round: Int64) -> Array<UInt8> {
+    let mut seed = UInt64(round) * 2654435769 + 5
+    let mut file = data.copy()
+    for _ in 0..1 + round % 4 {
+        seed = seed * 6364136223846793005 + 1442695040888963407
+        file[Int64(seed >> 33) % file.length] = UInt8(seed >> 24 & 255)
+    }
+    return if round % 5 == 4 { file.slice(0, Int64(seed >> 33) % file.length) } else { file }
+}

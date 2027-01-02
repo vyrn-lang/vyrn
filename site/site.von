@@ -306,6 +306,7 @@ Site {
                         "sockets",
                         "sound",
                         "sound/speakers",
+                        "sound/mp3",
                         "sound/vorbis",
                         "sorting",
                         "task",

@@ -150,6 +150,16 @@ so this notice travels with it too.
     dealings in these Data Files or Software without prior written
     authorization of the copyright holder.
 
+## minimp3
+
+The tables of `std/sound/mp3-frames`, and the order of the steps in its two
+transforms, are those of [minimp3](https://github.com/lieff/minimp3).
+
+    To the extent possible under law, the author(s) have dedicated all copyright
+    and related and neighboring rights to this software to the public domain
+    worldwide. This software is distributed without any warranty.
+    See <http://creativecommons.org/publicdomain/zero/1.0/>.
+
 ## Not third party, though the algorithm has a name
 
 These are independent implementations written for this repository, from published

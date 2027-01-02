@@ -3,56 +3,8 @@
 // a file, and its packets start before the cut.
 import { readFileBytes } from "std/files"
 import { print } from "std/io"
-import { abs, max, pi, sin } from "std/math"
-import { Sound, Source } from "std/sound"
 import { VorbisFile } from "std/sound/vorbis"
-
-fn farthest(from: Array<Float32>, hertz: Float64, level: Float64) -> Float64 {
-    let mut worst = 0.0
-    // An encoder is less exact at the two ends.
-    for k in 200..from.length - 200 {
-        let want = sin(2.0 * pi() * hertz * Float64(k) / 16000.0) * level
-        worst = max(worst, abs(Float64(from[k]) - want))
-    }
-    return worst
-}
-
-/// How often the first piece comes in the first `most` pieces.
-fn starts(data: Array<UInt8>, again: Bool, most: Int64) -> Int64 {
-    let Ok(file) = VorbisFile.open(data.copy(), again: again) else {
-        return -1
-    }
-    let mut music = file
-    let first = music.next()
-    let mut count = 1
-    for _ in 1..most {
-        if music.next() == first {
-            count += 1
-        }
-    }
-    return count
-}
-
-fn damaged(data: Array<UInt8>) -> (Int64, Int64) {
-    let mut seed: UInt64 = 5
-    let mut played = 0
-    let mut refused = 0
-    for round in 0..300 {
-        let mut file = data.copy()
-        for _ in 0..1 + round % 4 {
-            seed = seed * 6364136223846793005 + 1442695040888963407
-            file[Int64(seed >> 33) % file.length] = UInt8(seed >> 24 & 255)
-        }
-        if round % 5 == 4 {
-            file = file.slice(0, Int64(seed >> 33) % file.length)
-        }
-        match VorbisFile.sound(file) {
-            Ok(_) => { played += 1 }
-            Err(_) => { refused += 1 }
-        }
-    }
-    return (played, refused)
-}
+import { damaged, farthest, starts } from "./tones"
 
 fn main() -> Int64 {
     let Ok(data) = readFileBytes("tone.ogg") else {
@@ -64,9 +16,20 @@ fn main() -> Int64 {
     print("\{sound.rate} \{sound.left.length} \{sound.right.length}")
     print(farthest(sound.left, 440.0, 0.5) < 0.03)
     print(farthest(sound.right, 660.0, 0.25) < 0.03)
-    print("\{starts(data, false, 100)} \{starts(data, true, 100) > 2}")
-    let (played, refused) = damaged(data)
-    print(played > 0 && refused > 0 && played + refused == 300)
+    let Ok(once) = VorbisFile.open(data.copy()) else {
+        return 5
+    }
+    let Ok(again) = VorbisFile.open(data.copy(), again: true) else {
+        return 6
+    }
+    print("\{starts(once, 100)} \{starts(again, 100) > 2}")
+    let mut played = 0
+    for round in 0..300 {
+        if let Ok(_) = VorbisFile.sound(damaged(data, round)) {
+            played += 1
+        }
+    }
+    print(played > 0 && played < 300)
     let Ok(whole) = readFileBytes("cut.ogg") else {
         return 3
     }
