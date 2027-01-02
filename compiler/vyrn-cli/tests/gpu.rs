@@ -557,6 +557,7 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
         ("shapes", "10 frames as they should be\n"),
         ("kernels", "40 frames as they should be\n"),
         ("layers", "0 pixels are wrong\n"),
+        ("handed", "0 pixels are wrong\nthe ship of Rocks is drawn\n"),
         (
             "sparse",
             "1: 0 pixels are wrong\n4096: 0 pixels are wrong\n4000: 0 pixels are wrong\n\

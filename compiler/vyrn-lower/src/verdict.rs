@@ -876,14 +876,25 @@ pub fn cells(ty: &Type, types: &dyn vyrn_frontend::types::Decls) -> Vec<(Vec<Str
     cells_to(ty, types, usize::MAX)
 }
 
-/// [`cells`] with a fixed array as one: what a device takes of a value the program holds, where
-/// an array is bound.
-pub fn captured(ty: &Type, types: &dyn vyrn_frontend::types::Decls) -> Vec<(Vec<String>, Type)> {
-    let inside = |(path, leaf): (Vec<String>, Type)| match fixed(&leaf, types) {
-        Some(_) => vec![(path, leaf)],
-        None => (cells(&leaf, types).into_iter())
+/// The most numbers of a fixed array a device takes as numbers: those of a matrix of 4 by 4. It
+/// takes a longer one, or one it changes, as an array, of which it binds few.
+const CARRIED: usize = 16;
+
+/// [`cells`] of what a device takes of a value the program holds, with a fixed array as one where
+/// it has more than [`CARRIED`] of them or `changes` its path.
+pub fn captured(
+    ty: &Type,
+    types: &dyn vyrn_frontend::types::Decls,
+    changes: &dyn Fn(&[String]) -> bool,
+) -> Vec<(Vec<String>, Type)> {
+    let inside = |(path, leaf): (Vec<String>, Type)| {
+        let all = cells(&leaf, types);
+        if fixed(&leaf, types).is_some() && (all.len() > CARRIED || changes(&path)) {
+            return vec![(path, leaf)];
+        }
+        (all.into_iter())
             .map(|(below, t)| ([&path[..], &below].concat(), t))
-            .collect(),
+            .collect()
     };
     leaves(ty, types).into_iter().flat_map(inside).collect()
 }

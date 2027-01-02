@@ -1,0 +1,146 @@
+/// What a draw hands its shaders beside arrays: vectors, a matrix, records side by side and an option.
+/// Then the shaders of the example Rocks, which read all they have through vectors.
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Ink, Pixel, Placed, Renderer, View, flat, ink, solid } from "std/graphics/scene"
+import { Transform } from "std/graphics/transform"
+import { Vec3, Vec4 } from "std/graphics/vector"
+import { newGame } from "../../../../examples/rocks/game"
+import {
+    Sky, grid, groundCorner, nearness, rockCorner, rockJoins, rockSize, shipCorner, stone,
+} from "../../../../examples/rocks/shaders"
+
+type Lamp = { glow: Float32, many: Int64 }
+
+type Room = {
+    far: Int64,
+    tint: Vec3,
+    move: Transform<Float32, 3>,
+    lamps: Array<Lamp, 3>,
+    level: Option<Int64>,
+    on: Bool,
+}
+
+type Corner = { at: Vec4 }
+
+impl Placed for Corner {
+    fn place(self) -> Vec4 { return self.at }
+}
+
+/// One triangle over the whole frame.
+fn corner(room: Room, i: Int64) -> Corner {
+    return Corner { at: flat(if i == 1 { 3.0 } else { -1.0 }, if i == 2 { 3.0 } else { -1.0 }) }
+}
+
+fn mixed(room: Room) -> Vec3 {
+    let moved = room.move.point(room.tint)
+    let lamp = room.lamps[1]
+    let level = match room.level {
+        Some(n) => Float32(n) * 0.25,
+        None => 1.0,
+    }
+    let last = room.lamps[2]
+    return [
+        moved.x * lamp.glow,
+        moved.y * Float32(lamp.many) * level,
+        if room.on && room.far == 4611686018427387905 { moved.z * last.glow } else { 0.0 },
+    ]
+}
+
+fn color(room: Room, c: Corner, pixel: Pixel) -> Ink { return ink(mixed(room)) }
+
+/// Whether the color `px` is `c`, as an sRGB picture keeps it where `c` is 0 or 1.
+fn near(px: UInt32, c: Vec3) -> Bool {
+    let has = [px >> 16 & 255, px >> 8 & 255, px & 255]
+    let wants = [c.x, c.y, c.z]
+    for i in 0..3 {
+        let full: UInt32 = if wants[i] > 0.99 { 255 } else { 0 }
+        if has[i] != full {
+            return false
+        }
+    }
+    return true
+}
+
+fn rocks(gpu: Gpu) -> Option<Int64> {
+    let Ok(renderer) = Renderer.hidden(gpu, 96, 54, 1) else { return None }
+    let Ok(shadows) = renderer.target(128, 128) else { return None }
+    let Ok(dark) = renderer.patches(rockSize, rockJoins, rockCorner, nearness) else { return None }
+    let Ok(stones) = renderer.patches(rockSize, rockJoins, rockCorner, stone) else { return None }
+    let Ok(ship) = renderer.pipeline(shipCorner, stone, solid().bothSides()) else { return None }
+    let Ok(ground) = renderer.pipeline(groundCorner, grid) else { return None }
+    let sun = View.flat([-8.0, -2.0, 17.3], [0.0, 4.0, 0.0], [0.0, 1.0, 0.0], 22.0, 26.0, 40.0)
+    let mut sky = Sky {
+        view: sun,
+        sun: sun,
+        shadows: shadows,
+        rocks: newGame(24).rocks,
+        hull: [[-3.0, -3.0, 0.5], [3.0, -3.0, 0.5], [0.0, 3.0, 0.5]],
+        ship: 0.0,
+        over: false,
+        flown: 0.0,
+    }
+    let count = sky.rocks.length * 6
+    let Some(frame) = renderer.next() else { return None }
+    frame.into(shadows, [0.0, 0.0, 0.0])
+    frame.draw(dark, count, sky)
+    sky.view = View.from([0.0, -7.0, 4.5], [0.0, 3.0, 0.0], [0.0, 0.0, 1.0], 50.0, frame.ratio())
+    frame.background([1.0, 0.0, 0.0])
+    frame.draw(ground, 6, sky)
+    frame.draw(stones, count, sky)
+    frame.draw(ship, 3, sky)
+    let _ = move(frame)
+    let px = renderer.pixels() ?? []
+    let mut blue = 0
+    for p in px {
+        let (red, other) = (p >> 16 & 255, p & 255)
+        if other > 110 && other > red * 2 {
+            blue += 1
+        }
+    }
+    return Some(blue)
+}
+
+fn main() -> Int64 {
+    let Some(gpu) = Gpu.open() else { return 1 }
+    let Ok(renderer) = Renderer.hidden(gpu, 8, 8, 1) else { return 1 }
+    let Ok(whole) = renderer.pipeline(corner, color) else {
+        print(renderer.failure())
+        return 1
+    }
+    let mut wrong = 0
+    for level in [Some(2), None] {
+        for on in [true, false] {
+            let room = Room {
+                far: 4611686018427387905,
+                tint: [0.0, 0.25, 0.5],
+                move: Transform.move([0.5, 0.25, 0.0]),
+                lamps: [
+                    Lamp { glow: 0.0, many: 0 },
+                    Lamp { glow: 2.0, many: 4 },
+                    Lamp { glow: 2.0, many: 9 },
+                ],
+                level: level,
+                on: on,
+            }
+            let Some(frame) = renderer.next() else { return 1 }
+            frame.draw(whole, 3, room)
+            let _ = move(frame)
+            for p in renderer.pixels() ?? [] {
+                if !near(p, mixed(room)) {
+                    wrong += 1
+                }
+            }
+        }
+    }
+    print("\{wrong} pixels are wrong")
+    match rocks(gpu) {
+        Some(blue) => {
+            print("the ship of Rocks is \{if blue > 400 { "drawn" } else { "missing" }}")
+        }
+        None => { print("no pipelines for Rocks") }
+    }
+    return 0
+}
+
+fn move<T>(v: consume T) -> Int64 { return 0 }
