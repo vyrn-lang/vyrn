@@ -64,6 +64,7 @@ extern "window" fn vyrn_window_next(
     words: modify Array<Int64>,
     at: modify Array<Float64>,
 ) -> Int32
+extern "window" fn vyrn_window_woke() effects waits
 extern "window" fn vyrn_window_text() -> Array<UInt8>
 extern "window" fn vyrn_window_path(i: Int64) -> Array<UInt8>
 extern "window" fn vyrn_window_pads() -> Bool
@@ -513,6 +514,13 @@ export fn rumble(pad: Int64, heavy: Float64, light: Float64, time: Duration) -> 
 /// without motion sensors.
 export fn setMotion(pad: Int64, on: Bool) -> Bool {
     return vyrn_window_start() == 1 && vyrn_window_tilts(pad, on)
+}
+
+/// Moves the clock of `sleep` to now, after `windowEvents` waited. That clock stands while the
+/// program computes, and the host takes a wait for an event for that: without this a `sleep`
+/// that follows is over at once. The answer of another thread moves it.
+export to "std/desktop" fn windowsWoke() {
+    await vyrn_window_woke()
 }
 
 /// What happened in the program's windows since the last call. If nothing did, it waits for up

@@ -2,6 +2,7 @@
 
 import { print } from "std/io"
 import { both, sleep } from "std/task"
+import { monotonic } from "std/time"
 import { Duration } from "std/time/duration"
 
 extern "shapes" fn open_gate()
@@ -16,11 +17,24 @@ fn opens() -> Int64 {
     return 1
 }
 
+/// How long `sleep` of 100 ms takes after 200 ms of work and a call on another thread, whose
+/// answer moves the clock that `sleep` counts by.
+fn sleptAfterWork() -> Duration {
+    let from = monotonic()
+    while monotonic() - from < Duration.millis(200) {}
+    let mut xs: Array<Int32> = []
+    await scale(xs)
+    let slept = monotonic()
+    await sleep(Duration.millis(100))
+    return monotonic() - slept
+}
+
 fn main() -> Int64 {
     let got = await both(fork gate_total([1.5, 2.5]), fork opens())
     print(got.first)
     let mut xs: Array<Int32> = [1, 2]
     await scale(xs)
     print("\{xs} \{await strstr("hello world", "wor") ?? "none"} \{await strstr("a", "b") ?? "none"}")
+    print(await sleptAfterWork() >= Duration.millis(90))
     return 0
 }

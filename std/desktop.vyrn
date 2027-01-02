@@ -43,7 +43,7 @@ import { Duration } from "std/time/duration"
 import {
     Closed, Composing, Focused, KeyDown, KeyUp, Modifiers, PointerDown, PointerLeft, PointerMoved,
     PointerUp, Resized, Scrolled, Themed, Typed, Window, WindowEvent,
-    copyText, isDark, pastedText, setPointerShape, windowEvents,
+    copyText, isDark, pastedText, setPointerShape, windowEvents, windowsWoke,
 } from "std/graphics/window"
 
 /// A font of an app: the name `font-family` finds it by, and how bold it is.
@@ -2099,6 +2099,9 @@ fn nextEvents(known: Array<Int64>) -> Array<WindowEvent> {
         // Nothing waits for an event and for the host's other operations at once, so while a
         // task waits for one of those, this looks for events 250 times a second.
         let events = if goes { windowEvents(Duration.millis(0)) } else { windowEvents() }
+        if !goes {
+            await windowsWoke()
+        }
         if events.length > 0 {
             return events
         }

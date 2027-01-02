@@ -47,6 +47,7 @@ const WAITS: &str = "\
 another task runs
 4.0
 [2, 4] world none
+true
 ";
 
 fn library() -> std::path::PathBuf {
