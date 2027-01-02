@@ -275,8 +275,10 @@ impl S3 {
                     match e {
                         Unreachable => {}
                         BadUrl => {
+                            // A name and a password may stand before an `@`.
+                            let host = self.host.substring((self.host.lastIndexOf("@") ?? -1) + 1)
                             return Err(S3Offline(
-                                "the endpoint `\{self.scheme}://\{self.host}` is no address",
+                                "the endpoint at `\{host}` is no address such as `https://host:9000`",
                             ))
                         }
                         Untrusted => {
@@ -863,6 +865,14 @@ test "an empty key is refused before a request is sent" {
         panic("no request")
     }
     assertEq(a.path, "/a.txt")
+}
+
+test "the error of an endpoint with a password does not hold it" {
+    let s = S3.at("b", S3Keys { id: "k", secret: "s" }, "us-east-1", "http://user:hunter2@h:1")
+    assertEq(match await s.get("x") {
+        Ok(_) => "",
+        Err(e) => e.toString(),
+    }, "the endpoint at `h:1` is no address such as `https://host:9000`")
 }
 
 test "printed keys hold no secret" {
