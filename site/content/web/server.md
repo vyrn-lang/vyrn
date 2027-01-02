@@ -39,7 +39,7 @@ hello, Ada
 | `req.query` | the text after the `?`, here `q=tea`, or `""` if there is none |
 | `req.header("accept")` | a header as an `Option<String>` |
 | `req.body` | the body as bytes |
-| `req.bodyText()` | the body as text, or `None` if it is not UTF-8 |
+| `req.bodyText()` | the body as text in `Ok`, or `Err` with the reason if it is not UTF-8 |
 
 A path arrives in one spelling, and the routers of `std/web` match it exactly:
 
