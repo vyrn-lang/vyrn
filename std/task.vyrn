@@ -1305,7 +1305,9 @@ test "a position is found by its id until it is taken out" {
     let mut p = Places { cells: [], count: 0 }
     // Ids that count up and down, and some that stay while others leave.
     for k in 1..200 {
+        roomFor(p)
         place(p, k, k)
+        roomFor(p)
         place(p, 0 - k, k + 1000)
         if k > 20 && k % 7 != 0 {
             unplace(p, k - 20)
