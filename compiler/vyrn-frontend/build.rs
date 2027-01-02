@@ -58,7 +58,7 @@ fn main() {
         // constructor protocol's impl (`impl P for T<_>`) or an inherent impl for.
         // A type only the modules beside it may import is no home.
         let (mut declared, mut ctor) = (Vec::new(), Vec::new());
-        let closed = text.lines().any(|l| l.starts_with("export module to "));
+        let closed = text.lines().any(|l| l.starts_with("export module to"));
         // Whether the module holds module state.
         let mut stateful = false;
         let mut own = Vec::new();
