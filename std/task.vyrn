@@ -349,7 +349,14 @@ impl<T> Group<T> {
         await settle(self.ids, self.limit)
         // `join` takes the results of those that returned. Without their ids the next `room`
         // looks at no more tasks than the limit.
-        self.ids = self.ids.filter(id -> stateOf(id) == 2)
+        let mut k = 0
+        while k < self.ids.length {
+            if stateOf(self.ids[k]) == 2 {
+                k = k + 1
+            } else {
+                self.ids.swapRemove(k)
+            }
+        }
     }
 
     /// Adds `t`.
