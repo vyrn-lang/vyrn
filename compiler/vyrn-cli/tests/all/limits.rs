@@ -646,6 +646,16 @@ fn a_metric_that_contradicts_itself_traps() {
             "    Counter.of(\"x\", \"one\").add(1.0, [\"page name\": \"a\"])\n",
             "`page name` is no name of a label",
         ),
+        (
+            "metricnanbound",
+            "    let h = Histogram.of(\"x\", \"one\", [0.0 / 0.0])\n",
+            "the histogram x has the bound NaN, which is not finite",
+        ),
+        (
+            "metricinfbound",
+            "    let h = Histogram.of(\"x\", \"one\", [1.0, 1.0 / 0.0])\n",
+            "the histogram x has the bound inf, which is not finite",
+        ),
     ] {
         let src = format!(
             "import {{ Counter, Gauge, Histogram }} from \"std/metrics\"\n\nfn main() -> Int64 {{\n{body}    return 0\n}}\n"

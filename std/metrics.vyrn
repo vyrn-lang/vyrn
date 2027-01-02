@@ -26,6 +26,7 @@
 
 import { assertEq, panic } from "std/assert"
 import { Response } from "std/http"
+import { isFinite } from "std/math"
 import { Asc, sort } from "std/sorting"
 import { serverStats } from "std/web/server"
 
@@ -145,16 +146,19 @@ export type Histogram = { at: Int64 }
 
 impl Histogram {
     /// The histogram `name`; `help` says what it observes. `bounds` holds the
-    /// upper bound of each bucket, in rising order; one more bucket takes what lies
-    /// above the last. Left out, they suit a time in seconds, from 5 milliseconds
+    /// upper bound of each bucket, finite and in rising order; one more bucket takes
+    /// what lies above the last. Left out, they suit a time in seconds, from 5 milliseconds
     /// to 10 seconds, as Prometheus's own clients choose them.
     fn of(
         name: MetricName,
         help: String,
         bounds: Array<Float64> = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0],
     ) -> Histogram {
-        for i in 1..bounds.length {
-            if !(bounds[i - 1] < bounds[i]) {
+        for i in 0..bounds.length {
+            if !isFinite(bounds[i]) {
+                panic("the histogram \{name} has the bound \{bounds[i]}, which is not finite")
+            }
+            if i > 0 && bounds[i - 1] >= bounds[i] {
                 panic("the bounds of the histogram \{name} do not rise")
             }
         }
