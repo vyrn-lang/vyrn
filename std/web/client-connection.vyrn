@@ -4,13 +4,14 @@
 
 export module to "std/web/http-client", "std/web/websocket-client"
 
-import { assertEq } from "std/assert"
+import { assert, assertEq } from "std/assert"
 import { NoReply, lengthOf, lineText, part } from "std/web/http-messages"
 import { Header, headerOf } from "std/http"
 import {
     Connection, Directions, Input, NetError, NotTrusted, Output, ReadLimit, Socket,
 } from "std/sockets"
 import { Duration } from "std/time/duration"
+import { monotonic } from "std/time"
 import { TlsConnection } from "std/tls"
 
 type Port = Int64 where 0 <= value <= 65535
@@ -199,6 +200,9 @@ export to "std/web/http-client", "std/web/websocket-client" fn readOn(
     r.heard = true
     if r.at == r.held.length {
         r.held = b
+    } else if r.at == 0 {
+        // A line that comes in many small pieces is not copied for each of them.
+        r.held.append(b)
     } else {
         let mut rest = part(r.held, r.at, r.held.length)
         rest.append(b)
@@ -359,12 +363,16 @@ export to "std/web/http-client", "std/web/websocket-client" fn valueOf(
     return found
 }
 
-/// The input of a server that has said all.
-type Ended = {}
+/// How many bytes `a` a [`Dripping`] server still sends, each alone.
+let mut drops = 0
 
-impl Input for Ended {
+/// The input of a server that sends `drops` bytes and then nothing.
+type Dripping = {}
+
+impl Input for Dripping {
     fn read(self, most: ReadLimit) -> Result<Array<UInt8>, NetError> {
-        return Ok([])
+        drops = drops - 1
+        return Ok(if drops >= 0 { ['a'] } else { [] })
     }
 
     fn readWithin(
@@ -385,11 +393,20 @@ fn saidX(lines: Array<UInt8>) -> String {
     let mut held = bytes("HTTP/1.1 200 OK\r\n")
     held.append(lines.copy())
     held.append(bytes("\r\n\r\n"))
-    let mut r = Reader { wire: Ended {}, held: held, at: 0, heard: false }
+    let mut r = Reader { wire: Dripping {}, held: held, at: 0, heard: false }
     return match await answerHead(r) {
         Ok(a) => valueOf(a.lines, "x") ?? "none",
         Err(why) => why,
     }
+}
+
+test "a line that comes byte by byte costs its length, not the square of it" {
+    drops = 200000
+    let mut r = Reader { wire: Dripping {}, held: bytes("x\r\na"), at: 3, heard: false }
+    let from = monotonic()
+    assertEq(await nextLine(r, 300000) ?? "the end", "the end")
+    assertEq(r.held.length - r.at, 200001)
+    assert(monotonic() - from < Duration.seconds(10))
 }
 
 test "a header of an answer that is no UTF-8 is Latin-1" {
