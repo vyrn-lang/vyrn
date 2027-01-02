@@ -1,0 +1,100 @@
+kind: pr
+head: web-server-holds-under-attack
+base: main
+title: fix!: servers, files, databases and readers of std hold against hostile input
+
+## What changed
+
+The review of std found these faults. Each one is a commit with a test that failed before. The branch joins `servers-data-security-fixes`, `escape-and-bound-hostile-text`, `odd-and-hostile-input-in-formats`, `map-keys-with-a-secret` and `failed-checks-keep-module-state-whole`.
+
+### What a stranger could do
+
+**Get past a check**
+
+| Before | After |
+|---|---|
+| `/admin?`, `/admin/` and `//admin` passed a guard on `req.path` in front of `pages` | the guard and the router read one path |
+| a page of another site could send a write, or open a WebSocket, with the visitor's cookies | 403, unless `trusts` names the site |
+| a program with two servers answered on both ports with the last handler, so a public port could show the admin pages | each server answers with its own |
+| broken JSON on a route with a placeholder was a 200, and the write ran without the field | 422 |
+| a `.von` file could call a function of the program that loads it | it is refused |
+| a database at `127.evil.example` got the password without TLS | only addresses of this machine may go without TLS |
+| the time of a login told whether a name exists (0 and 74 ms) | 74 ms for both |
+| `writeAtomic` left a private file readable by all | the file keeps its mode |
+
+**Run a script, or hide text**
+
+| Before | After |
+|---|---|
+| a user's text in an attribute inside `<noscript>` ran a script | `<` and `>` are escaped in attributes |
+| an icon of an icon set could hold a script or load a file | an icon that does more than draw does not compile |
+| a log line could hold marks that turn or hide text | they are escaped |
+| one request's language changed the text of another | each message takes its language |
+
+**Stop the program, or fill its memory**
+
+| Before | After |
+|---|---|
+| 840 KB of requests in one packet: 11.5 s of CPU | 0.10 s |
+| a JSON body of 40,000 keys on a route with a placeholder: 3.8 s for all visitors | 19 ms |
+| a client that reads nothing held its answer for ever | closed after `Limits.write`, 30 s unless set |
+| 119 MB of WebSocket pings held 239 MB, of empty messages 1,240 MB | 8 and 4 MB |
+| one client that sends without a stop kept all timers from running | replies and timers take turns |
+| `fetch` took an answer of any size, and a large POST could wait for ever | 64 MiB unless `most` says otherwise; 50 MB echoed |
+| a child that writes without end took all memory | it is killed after 256 MiB in one stream, and the answer is an `Err` |
+| 50 KB of a Markdown table became 450 MB of HTML | 315 KB |
+| 200 KB of wrong JSON took 3.6 GB to refuse | 4 MB |
+| 1 MB of JSON with chosen keys kept `fromJson` into a `Map` busy for 31.7 s | 34 ms: each run hashes keys with a secret of its own |
+| after a check failed in a function with module state as `modify`, later requests read freed memory, or the server stopped | the state holds what the failed request wrote |
+| a fetch that was given up freed memory twice | the caller releases what the callee left |
+| a short message of a database server, or a path with a NUL, ended the program | an `Err` |
+| a server that sends its body slowly made `timeout(.., fork fetchText(url))` free memory twice, or keep 20 MB for each fetch | the memory is freed once |
+
+The last one was a fault of the compiler, for every program: a callee that grew an array of its caller and was cancelled while it waited left the caller the old address.
+
+### Also fixed
+
+- std/s3 works with a store that checks the signature (MinIO), and refuses an empty key.
+- GraphQL answers a union whose records have a literal tag. Before, each member was null.
+- The OpenAPI document names the paths that the server answers.
+- `compressed` works under `vyrn dev`, keeps each `Vary` line and leaves a part of a file alone.
+- An icon in a view that the browser builds has a size.
+- About 80 faults in JSON, VON, `.env`, Markdown, highlighting, translations, icons and themes.
+
+### BREAKING CHANGE
+
+- `Request` has a field `query`, and `path` holds no query. Routers match exactly: `/admin/` is 404 where the page is `/admin`. `Limits` has a field `write`.
+- The server refuses writes and WebSockets of other sites. `serve(handle, .., trusts)` names the sites that may.
+- A message of std/i18n takes the language as its last argument. As a function value it needs a lambda: `names.map(tGreeting)` becomes `names.map(n -> tGreeting(n))`. `t(key)` takes only keys of messages without values.
+- JSON5 refuses a repeated key, and `fromJson` a number past the largest `Float64`.
+- `k.hash()` differs between two runs of a program. For an id to store or send, use `fnv1a` of std/hash.
+- `fileHref` of std/codekit encodes the path itself.
+
+### What would have prevented them
+
+- One parsed value for a guard and its router, in place of two readers of one text.
+- Each queue that a stranger can fill has a limit, and the limit counts what is held.
+- Each reader of outside text has a row in `tests/all/hostile.rs`, which compares n bytes with 4n.
+
+## Numbers
+
+Server, 64 connections, 30 interleaved runs, before the join: old best 126,571 requests a second and median 103,162; new 127,045 and 108,061. Noise is 8%.
+
+Map keys, best of 9: an `Int64` hit takes 7.8 ns (before 8.2), a text of 14 bytes 26.9 (24.0), one of 40 bytes 34.5 (28.1).
+
+60 million pushes through a `modify` array: 365 ms, before 367.
+
+Fuel: `lrucache` +5.1%, `knucleotide` and `measurements` +0.9%, `regexredux` +0.2%; `jsondecode` -3.2%, and six others spend a little less.
+
+Compiler allocations: 26 of 398 examples need over 1.3% more, `markdown` the most (14.4%, 1,491 allocations), then `vondemo` 9.4%, `secrets` 5.1% and `jsondecode` 4.9%.
+
+## Gates
+
+On the joined branch, Linux x86-64:
+
+- [x] the workspace suite: 2,698 tests, two of them record files written after it and run again
+- [x] std's proofs, `fnverdicts`, `canon`, the wasm record, the censuses and `fuel`
+- [x] 193 web tests, the site's own 26 and its 171 node tests but one, which needs the playground's module built fresh, and the editor server's 202
+- [x] `cargo check` for Windows
+
+Not run here: the corpus diff, `given`, `recheck`, the GPU tests, Windows, ARM and macOS.
