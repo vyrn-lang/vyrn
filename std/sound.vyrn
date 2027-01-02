@@ -327,14 +327,15 @@ impl Mixer {
 
     /// Gives the memory of a clip back. What still plays of it ends, and nothing plays it again.
     fn remove(modify self, clip: Clip) {
+        let n = self.taken(clip)
         for id in self.playing.keys() {
             if let Some(known) = self.playing[id] {
-                if known.clip == clip.n {
+                if known.clip == n {
                     self.stop(Playing { id: id })
                 }
             }
         }
-        self.changes.push(Removed { clip: clip.n })
+        self.changes.push(Removed { clip: n })
     }
 
     /// Makes a group, such as music or voices.
@@ -375,15 +376,13 @@ impl Mixer {
         priority: Int64 = 0,
         group: Group = everything()
     ) -> Playing {
-        if clip.n >= self.clips {
-            panic("the clip is of another mixer")
-        }
+        let n = self.taken(clip)
         self.voices += 1
-        let known = Known { clip: clip.n, group: self.known(group), repeat: repeat }
+        let known = Known { clip: n, group: self.known(group), repeat: repeat }
         self.playing[self.voices] = known
         self.changes.push(Started { voice: Voice {
             id: self.voices,
-            clip: clip.n,
+            clip: n,
             group: group.n,
             repeat: repeat,
             priority: priority,
@@ -470,6 +469,13 @@ impl Mixer {
         forget(self, kept.ended)
         kept.ended = []
         self.engine = Some(kept)
+    }
+
+    fn taken(self, clip: Clip) -> Int64 {
+        if clip.n >= self.clips {
+            panic("the clip is of another mixer")
+        }
+        return clip.n
     }
 
     fn known(self, group: Group) -> Int64 {
