@@ -115,6 +115,9 @@ fn failed(db: sqlite3, code: Int32) -> SqlError {
 }
 
 fn opened(path: String, flags: Int32) -> Result<Sqlite, SqlError> {
+    if path.contains("\u{0}") {
+        return Err(SqlOffline("a path that holds a NUL names no file"))
+    }
     let mut at: Option<sqlite3> = None
     let code = vyrn_sqlite_open(path, flags, at)
     let Some(p) = at else {
@@ -490,6 +493,15 @@ fn strays() -> Result<Array<String>, SqlError> {
         })
     }
     return Ok(out)
+}
+
+test "a path with a NUL is no file, and the program goes on" {
+    for db in [Sqlite.open("a\u{0}b"), Sqlite.openToRead("\u{0}")] {
+        assertEq(match db {
+            Ok(_) => "a database",
+            Err(e) => e.toString(),
+        }, "a path that holds a NUL names no file")
+    }
 }
 
 test "a query is one statement, and its holes are its only values" {
