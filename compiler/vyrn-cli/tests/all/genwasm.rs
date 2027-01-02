@@ -259,7 +259,7 @@ fn a_splice_with_no_rule_traps() {
 /// `note` returns a data-segment literal through a call the plan says transfers.
 /// If the append trusted that, the first `+` would grow the literal in place over
 /// its neighbour in the string pool (`std/web/graphql`'s `sdl` has this shape). The
-/// all-ones capacity decides instead (`std/runtime.vyrn`'s `strAppend`).
+/// literal's `cap == len` decides instead (`std/runtime.vyrn`'s `strAppend`).
 #[test]
 fn an_accumulator_seeded_by_a_call_does_not_grow_a_literal_in_place() {
     let dir = std::env::temp_dir().join(format!("vyrn_m5_seeded_{}", std::process::id()));

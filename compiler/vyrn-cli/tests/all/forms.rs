@@ -28,12 +28,7 @@ const FORM_COLUMNS: &[(&str, &[&str])] = &[
     ),
     (
         "lower",
-        &[
-            "vyrn-lower/src/lib.rs",
-            "vyrn-lower/src/core.rs",
-            // The String accumulator whitelist the builder and the emitter ask.
-            "vyrn-lower/src/append.rs",
-        ],
+        &["vyrn-lower/src/lib.rs", "vyrn-lower/src/core.rs"],
     ),
     ("shared", &["vyrn-codegen/src/lib.rs"]),
     ("wasm", &["vyrn-codegen/src/direct.rs"]),

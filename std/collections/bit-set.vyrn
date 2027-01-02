@@ -1,0 +1,269 @@
+/// `BitSet`, a set of whole numbers from 0 up that takes one bit for each number.
+
+import { assert, assertEq } from "std/assert"
+import { isNone } from "std/option"
+
+/// Whole numbers, each held once. It has the members of `Set<Int64>` and is faster, but its
+/// memory grows with the largest number and not with how many there are: a set that holds
+/// 8,000,000 takes a megabyte. Use `Set` for numbers that are large and few.
+///
+/// Bit `k % 64` of `words[k / 64]` says whether `k` is in the set.
+export type BitSet = { words: Array<UInt64> }
+
+fn bit(k: Int64) -> UInt64 {
+    return UInt64(1) << UInt64(k & 63)
+}
+
+/// `s.has(k)` answers whether the set holds `k`.
+impl Contains for BitSet {
+    type Key = Int64
+
+    fn has(self, k: Int64) -> Bool {
+        let at = k >> 6
+        return at >= 0 && at < self.words.length && self.words[at] & bit(k) != 0
+    }
+}
+
+/// `let s: BitSet = [3, 1, 3]` holds 1 and 3.
+impl FromItems for BitSet {
+    type Item = Int64
+
+    fn fromItems<N: UInt32>(items: consume Array<Int64, N>) -> BitSet {
+        let mut out = BitSet { words: [] }
+        for k in items {
+            let _ = out.add(k)
+        }
+        return out
+    }
+}
+
+/// `s.length` is the number of values. It counts the bits, 64 at a time.
+impl Length for BitSet {
+    fn length(self) -> Int64 {
+        let mut n = 0
+        for w in self.words {
+            n += Int64(w.popcount())
+        }
+        return n
+    }
+}
+
+/// Two sets are equal if they hold the same numbers.
+impl Eq for BitSet {
+    fn eq(self, other: BitSet) -> Bool {
+        return self.isSubsetOf(other) && other.isSubsetOf(self)
+    }
+}
+
+/// `{1, 2}`, the smallest first.
+impl Show for BitSet {
+    fn toString(self) -> String {
+        return "{" + String.join(self.toArray().map(k -> k.toString()), ", ") + "}"
+    }
+}
+
+impl BitSet {
+    /// The numbers of `xs`.
+    fn of(xs: Array<Int64>) -> BitSet {
+        let mut out = BitSet { words: [] }
+        for k in xs {
+            let _ = out.add(k)
+        }
+        return out
+    }
+
+    /// Adds `k` and returns whether it was absent.
+    fn add(modify self, k: Int64 where value >= 0) -> Bool {
+        let at = k >> 6
+        while self.words.length <= at decreases at - self.words.length + 1 {
+            self.words.push(0)
+        }
+        let word = self.words[at]
+        self.words[at] = word | bit(k)
+        return word & bit(k) == 0
+    }
+
+    /// Removes `k` and returns whether the set held it.
+    fn remove(modify self, k: Int64) -> Bool {
+        let at = k >> 6
+        if at < 0 || at >= self.words.length {
+            return false
+        }
+        let word = self.words[at]
+        self.words[at] = word & ~bit(k)
+        return word & bit(k) != 0
+    }
+
+    /// The smallest number of the set that is `from` or more.
+    ///
+    /// ```vyrn
+    /// import { BitSet } from "std/collections/bit-set"
+    ///
+    /// fn sum(s: BitSet) -> Int64 {
+    ///     let mut total = 0
+    ///     let mut at = 0
+    ///     while let Some(k) = s.next(at) {
+    ///         total += k
+    ///         at = k + 1
+    ///     }
+    ///     return total
+    /// }
+    /// ```
+    fn next(self, from: Int64) -> Option<Int64> {
+        let start = if from > 0 { from } else { 0 }
+        let mut at = start >> 6
+        if at >= self.words.length {
+            return None
+        }
+        // The bits below `start` are cleared in the first word alone.
+        let mut word = self.words[at] >> UInt64(start & 63) << UInt64(start & 63)
+        while word == 0 decreases self.words.length - at {
+            at += 1
+            if at >= self.words.length {
+                return None
+            }
+            word = self.words[at]
+        }
+        return Some(at * 64 + Int64(word.ctz()))
+    }
+
+    /// The numbers of the set, the smallest first.
+    fn toArray(self) -> Array<Int64> {
+        let mut out: Array<Int64> = []
+        out.reserve(self.length)
+        for i in 0..self.words.length {
+            let mut word = self.words[i]
+            for _ in 0..Int64(word.popcount()) {
+                out.push(i * 64 + Int64(word.ctz()))
+                word = word & (word - 1)
+            }
+        }
+        return out
+    }
+
+    /// Adds every number of `other`.
+    fn addAll(modify self, other: BitSet) {
+        for i in 0..other.words.length {
+            if i < self.words.length {
+                self.words[i] = self.words[i] | other.words[i]
+            } else {
+                self.words.push(other.words[i])
+            }
+        }
+    }
+
+    /// Removes every number that `other` does not hold.
+    fn keepAll(modify self, other: BitSet) {
+        for i in 0..self.words.length {
+            self.words[i] = self.words[i] & (if i < other.words.length {
+                other.words[i]
+            } else {
+                0
+            })
+        }
+    }
+
+    /// Removes every number of `other`.
+    fn removeAll(modify self, other: BitSet) {
+        for i in 0..self.words.length {
+            if i < other.words.length {
+                self.words[i] = self.words[i] & ~other.words[i]
+            }
+        }
+    }
+
+    /// The numbers of either set.
+    fn union(self, other: BitSet) -> BitSet {
+        let mut out = self.copy()
+        out.addAll(other)
+        return out
+    }
+
+    /// The numbers both sets hold.
+    fn intersection(self, other: BitSet) -> BitSet {
+        let mut out = self.copy()
+        out.keepAll(other)
+        return out
+    }
+
+    /// The numbers of this set that `other` does not hold.
+    fn difference(self, other: BitSet) -> BitSet {
+        let mut out = self.copy()
+        out.removeAll(other)
+        return out
+    }
+
+    /// Whether `other` holds every number of this set.
+    fn isSubsetOf(self, other: BitSet) -> Bool {
+        for i in 0..self.words.length {
+            let there = if i < other.words.length { other.words[i] } else { 0 }
+            if self.words[i] & ~there != 0 {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Removes every number and keeps the memory.
+    fn clear(modify self) {
+        for i in 0..self.words.length {
+            self.words[i] = 0
+        }
+    }
+}
+
+test "a bit set holds each number once" {
+    let mut s: BitSet = [64, 3, 63, 3]
+    assertEq("\{s}", "{3, 63, 64}")
+    assertEq(s.length, 3)
+    assert(!s.add(64))
+    assert(s.add(1000))
+    assert(s.has(1000) && !s.has(999) && !s.has(-1) && !s.has(1 << 40))
+    assert(s.remove(1000))
+    assert(!s.remove(1000) && !s.remove(-5))
+    assert(s == BitSet.of([63, 64, 3]))
+    assertEq(s.next(4) ?? -1, 63)
+    assertEq(s.next(64) ?? -1, 64)
+    assertEq(s.next(-9) ?? -1, 3)
+    assert(isNone(s.next(65)) && isNone(s.next(1 << 40)))
+    s.clear()
+    assertEq(s.length, 0)
+    assert(isNone(s.next(0)))
+}
+
+test "bit sets of different lengths combine" {
+    let a: BitSet = [1, 2, 300]
+    let b: BitSet = [2, 3]
+    assertEq(a.union(b).toArray(), [1, 2, 3, 300])
+    assertEq(b.union(a).toArray(), [1, 2, 3, 300])
+    assertEq(a.intersection(b).toArray(), [2])
+    assertEq(b.intersection(a).toArray(), [2])
+    assertEq(a.difference(b).toArray(), [1, 300])
+    assertEq(b.difference(a).toArray(), [3])
+    assert(a.intersection(b).isSubsetOf(b) && !a.isSubsetOf(b))
+}
+
+test "a bit set agrees with an array of answers" {
+    let mut s = BitSet.of([])
+    let mut held: Array<Bool> = Array.filled(300, false)
+    let mut seed = 7
+    for _ in 0..3000 {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        let k = seed / 65536 % 300
+        if seed / 1024 % 3 == 0 {
+            assertEq(s.remove(k), held[k])
+            held[k] = false
+        } else {
+            assertEq(s.add(k), !held[k])
+            held[k] = true
+        }
+    }
+    let mut want: Array<Int64> = []
+    for k in 0..300 {
+        if held[k] {
+            want.push(Int64(k))
+        }
+    }
+    assertEq(s.toArray(), want)
+    assertEq(s.length, want.length)
+}

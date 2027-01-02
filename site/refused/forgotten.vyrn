@@ -1,0 +1,8 @@
+type Transfer = { from: String }
+
+impl MustUse for Transfer {}
+
+fn main() -> Int64 {
+    let t = Transfer { from: "Ada" }
+    return 0
+}

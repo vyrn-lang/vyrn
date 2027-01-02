@@ -101,12 +101,6 @@ pub struct NameInfo {
     /// at the call site, so its free stands there; the `@`-spelled producers
     /// (`@concat`, `@str`, `@copy`) use the arena and stay region-gated.
     pub receiver_malloc: bool,
-    /// A String accumulator `vyrn_lower::append::append_candidates` admits:
-    /// `s = s + e` on it is one `@strAppend` row ([`crate::prelude::Spec::Rebuilds`]). A read
-    /// of a module-state accumulator
-    /// (`vyrn_lower::append::global_append_candidates`) is that row's receiver
-    /// for `g = g + e`.
-    pub grows: bool,
     /// For a temporary holding a place read: the path the reader wrote
     /// (`p.name`, `xs[i]`), which a refusal about the temporary quotes. `None`
     /// for a name the program spells, whose `source` is the reader's.
@@ -212,7 +206,6 @@ impl NameInfo {
             payload: None,
             lent: None,
             receiver_malloc: false,
-            grows: false,
             path: None,
             for_consume: false,
             owns_part: false,

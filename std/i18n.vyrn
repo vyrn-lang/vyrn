@@ -286,16 +286,13 @@ type Decl = { name: String, arg: String, func: String, opts: Array<Opt> }
 gen fn argsSaid(args: Array<Arg>) -> String {
     let mut out: Array<String> = []
     for a in args {
-        out.push(if a.kind == "tag" {
-            "`{#\{a.name}}..{/\{a.name}}`"
-        } else if a.kind == "mark" {
-            "`{#\{a.name}/}`"
-        } else if a.kind == "select" {
-            "`{$\{a.name} :string}` with the keys `\{String.join(sorted(a.keys), "`, `")}`"
-        } else if a.kind == "price" {
-            "`{$\{a.name} :currency}`"
-        } else {
-            "`{$\{a.name} :\{a.kind}}`"
+        out.push(match a.kind {
+            "tag" => "`{#\{a.name}}..{/\{a.name}}`",
+            "mark" => "`{#\{a.name}/}`",
+            "select" =>
+                "`{$\{a.name} :string}` with the keys `\{String.join(sorted(a.keys), "`, `")}`",
+            "price" => "`{$\{a.name} :currency}`",
+            _ => "`{$\{a.name} :\{a.kind}}`",
         })
     }
     return if out.length == 0 { "no arguments" } else { String.join(sorted(out), ", ") }
@@ -392,19 +389,13 @@ gen fn mfKey(k: mf.I18nKey) -> String {
 /// The kind of argument a function makes, or "" when std/i18n knows no such function.
 /// A `:currency` that names its currency reads a number.
 gen fn mfKind(func: String, opts: Array<Opt>) -> String {
-    if func == "number" || func == "integer" || func == "percent" {
-        return "number"
+    return match func {
+        "number" | "integer" | "percent" => "number",
+        "currency" => if option(opts, "currency", "") == "" { "price" } else { "number" },
+        "time" | "datetime" => "time",
+        "date" | "string" | "list" => func.copy(),
+        _ => "",
     }
-    if func == "currency" {
-        return if option(opts, "currency", "") == "" { "price" } else { "number" }
-    }
-    if func == "time" || func == "datetime" {
-        return "time"
-    }
-    if func == "date" || func == "string" || func == "list" {
-        return func.copy()
-    }
-    return ""
 }
 
 /// The index of the declaration binding `name`, or -1.
@@ -884,26 +875,29 @@ gen fn mfValue(
     let use = mfReads(m.decls, e)
     let kind = m.args[argIndex(m.args, use.arg)].kind.copy()
     let v = name(use.arg)
-    if kind == "number" {
-        if use.func == "currency" {
-            return vyrn"\{currencyFn(keys, shared, l, use.opts)}(\{v})"
+    match kind {
+        "number" => {
+            if use.func == "currency" {
+                return vyrn"\{currencyFn(keys, shared, l, use.opts)}(\{v})"
+            }
+            return vyrn"\{numberFn(keys, shared, l, if use.func == "" { "number" } else { use.func.copy() }, use.opts)}(\{v})"
         }
-        return vyrn"\{numberFn(keys, shared, l, if use.func == "" { "number" } else { use.func.copy() }, use.opts)}(\{v})"
-    }
-    if kind == "price" {
-        return vyrn"\{currencyFn(keys, shared, l, use.opts)}(\{v}, \{currencyOf(use.arg)})"
-    }
-    if kind == "date" {
-        return vyrn"\{dateFn(keys, shared, l, "date", use.opts)}(\{v})"
-    }
-    if kind == "time" {
-        if use.func == "date" {
-            return vyrn"\{dateFn(keys, shared, l, "date", use.opts)}(\{v}.date)"
+        "price" => {
+            return vyrn"\{currencyFn(keys, shared, l, use.opts)}(\{v}, \{currencyOf(use.arg)})"
         }
-        return vyrn"\{dateFn(keys, shared, l, if use.func == "" { "datetime" } else { use.func.copy() }, use.opts)}(\{v})"
-    }
-    if kind == "list" {
-        return vyrn"\{listFn(keys, shared, l)}(\{v})"
+        "date" => {
+            return vyrn"\{dateFn(keys, shared, l, "date", use.opts)}(\{v})"
+        }
+        "time" => {
+            if use.func == "date" {
+                return vyrn"\{dateFn(keys, shared, l, "date", use.opts)}(\{v}.date)"
+            }
+            return vyrn"\{dateFn(keys, shared, l, if use.func == "" { "datetime" } else { use.func.copy() }, use.opts)}(\{v})"
+        }
+        "list" => {
+            return vyrn"\{listFn(keys, shared, l)}(\{v})"
+        }
+        _ => {},
     }
     return vyrn"\{v}"
 }

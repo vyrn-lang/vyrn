@@ -769,14 +769,19 @@ pub fn place_steps(e: &Expr) -> Option<(Id, &str, Vec<At<'_>>)> {
             path.push(At::Index(&args[1]));
             Some((id, name, path))
         }
+        // `t.entry(k)`, where a member may give a place.
+        Expr::Call {
+            name: member,
+            args,
+            form: crate::ast::CallForm::Method,
+            ..
+        } if !member.starts_with('@') => {
+            let (id, name, mut path) = place_steps(args.first()?)?;
+            path.push(At::Member(e));
+            Some((id, name, path))
+        }
         _ => None,
     }
-}
-
-/// The place `a[k]` of `a[k] ?? d`, where a statement that reads the value and
-/// writes another stores it: `(a[k] ?? d) += v` is `a[k] = (a[k] ?? d) + v`.
-fn or_default(e: &Expr) -> Option<&Expr> {
-    (e.as_or_default()).filter(|e| matches!(store_target(e), Some((.., Step::Index(_)))))
 }
 
 /// What an expression before a `=` is to a statement.
@@ -787,6 +792,8 @@ pub(crate) enum StoreShape {
     OverIndex,
     /// `f()[0].x = v`: a field of such an element.
     OverField,
+    /// `(a ?? b) += v`: a value that `??` answered.
+    Default,
     /// Anything else: the statement ends before the `=`.
     Value,
 }
@@ -794,19 +801,8 @@ pub(crate) enum StoreShape {
 /// Reads the expression at event `open` and returns its [`StoreShape`]. The shape
 /// is read before the value parses, so an unreachable target gets its own refusal,
 /// not an error from the right side.
-///
-/// `applies` says that the token is an operator's, `+=`, whose target may be
-/// `a[k] ?? d` ([`or_default`]).
-pub(crate) fn store_shape(
-    view: View<'_>,
-    open: usize,
-    applies: bool,
-    answers: &HashSet<String>,
-) -> StoreShape {
+pub(crate) fn store_shape(view: View<'_>, open: usize, answers: &HashSet<String>) -> StoreShape {
     let e = Build::read(view, open, answers).expr();
-    if applies && or_default(&e).is_some() {
-        return StoreShape::Place;
-    }
     let (mut under, mut fields) = (&e, 0);
     while let Expr::Field { expr, .. } = under {
         (under, fields) = (expr, fields + 1);
@@ -817,6 +813,7 @@ pub(crate) fn store_shape(
         (true, ..) => StoreShape::Place,
         (false, true, 0) => StoreShape::OverIndex,
         (false, true, _) => StoreShape::OverField,
+        (false, false, _) if under.is_or_default() => StoreShape::Default,
         (false, false, _) => StoreShape::Value,
     }
 }
@@ -842,8 +839,7 @@ pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<Stri
 /// is discarded, or the push lands on a copy. `sq.push(v)` is
 /// `sq = @push(sq, v)`, `r.f.push(v)` is `r.f = @push(r.f, v)`,
 /// `a[i].f.push(v)` is `a[i].f = @push(a[i].f, v)`; [`hoist_operands`] keeps an
-/// index that calls to one evaluation. `(a[k] ?? d).push(v)` is
-/// `a[k] = @push(a[k] ?? d, v)` ([`or_default`]). `pop`, `swapRemove` and `remove` return
+/// index that calls to one evaluation. `pop`, `swapRemove` and `remove` return
 /// a value and mutate, so they stay calls over their place. `None` where `e` is
 /// no rebuild call over a variable, a field or an element of one.
 fn write_back(e: &mut Expr) -> Option<&mut Expr> {
@@ -851,19 +847,18 @@ fn write_back(e: &mut Expr) -> Option<&mut Expr> {
         match e {
             Expr::Var { .. } => true,
             Expr::Field { expr, .. } => has_root(expr),
-            Expr::Call { name, args, .. } => {
-                name == crate::project::AT && args.len() == 2 && has_root(&args[0])
+            Expr::Call {
+                name, args, form, ..
+            } => {
+                let member = *form == crate::ast::CallForm::Method && !name.starts_with('@');
+                (member || name == crate::project::AT && args.len() == 2) && has_root(&args[0])
             }
             _ => false,
         }
     }
     match e {
         Expr::Call { name, args, .. } if crate::prelude::rebuilds(name) => {
-            let recv = args.first_mut()?;
-            if or_default(recv).is_some() {
-                return recv.as_or_default_mut();
-            }
-            Some(recv).filter(|place| has_root(place))
+            args.first_mut().filter(|place| has_root(place))
         }
         _ => None,
     }
@@ -936,7 +931,7 @@ fn hoist_operands(e: &mut Expr, later: bool, line: usize, once: &mut Vec<Stmt>) 
     }
     match e {
         Expr::Field { expr, .. } => hoist_operands(expr, later, line, once),
-        Expr::Call { args, .. } => {
+        Expr::Call { name, args, .. } if name == crate::project::AT => {
             let [root, index] = &mut args[..] else { return };
             let later_or_here = later || !still(index);
             hoist_operands(root, later_or_here, line, once);
@@ -951,6 +946,18 @@ fn hoist_operands(e: &mut Expr, later: bool, line: usize, once: &mut Vec<Stmt>) 
     }
 }
 
+/// Makes `e`, the place a statement reads and then stores into, read through
+/// the name of the place its last member gives ([`crate::project::GIVEN`]), so
+/// `t.entry(k).n += 1` asks the member once.
+pub(crate) fn once_given(e: &mut Expr) {
+    match e {
+        Expr::Field { expr, .. } => once_given(expr),
+        Expr::Call { name, args, .. } if name == crate::project::AT => once_given(&mut args[0]),
+        Expr::Call { line, .. } => *e = Expr::var(crate::project::GIVEN, *line),
+        _ => {}
+    }
+}
+
 /// The store of the [`write_back`] call `e`, which it moves out of `e`, after
 /// the `let`s of [`hoist_operands`] it pushes to `once`; `None`, with `e`
 /// untouched, where `e` is no such call.
@@ -958,11 +965,11 @@ fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
     let place = write_back(e)?;
     hoist_operands(place, false, line, once);
     let step = store_target(place);
+    once_given(place);
     let root = match place {
         Expr::Var { name, id, .. } => Some((name.clone(), Id::at(id.col()))),
         _ => None,
     };
-    take_or_default(e);
     let value = std::mem::replace(e, Expr::Bool(false, Id::NEW));
     Some(match (step, root) {
         (Some((id, name, base, leaf)), _) => Stmt::Store {
@@ -983,23 +990,6 @@ fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
             }
         }
     })
-}
-
-/// Makes the receiver `a[k] ?? d` of the [`write_back`] call `e` take the entry
-/// out of its place, which the store of the call's result fills.
-fn take_or_default(e: &mut Expr) {
-    let Expr::Call { args, .. } = e else { return };
-    let Some(place) = args.first_mut().and_then(Expr::as_or_default_mut) else {
-        return;
-    };
-    let line = place.line();
-    let entry = Box::new(std::mem::replace(place, Expr::Bool(false, Id::NEW)));
-    let id = Id::NEW;
-    *place = Expr::Consume {
-        place: entry,
-        line,
-        id,
-    };
 }
 
 /// Whether `await` and the postfix chain at event `open` mark a call, under any
@@ -4411,16 +4401,12 @@ impl<'a> Build<'a> {
             let op = self.store_op();
             let mut once = Vec::new();
             if op.is_some() {
-                let place = match or_default(&e).is_some() {
-                    true => e.as_or_default_mut().expect("read just above"),
-                    false => &mut e,
-                };
-                hoist_operands(place, false, line, &mut once);
+                hoist_operands(&mut e, false, line, &mut once);
             }
-            let place = or_default(&e).unwrap_or(&e);
-            let Some((id, name, base, leaf)) = store_target(place) else {
+            let Some((id, name, base, leaf)) = store_target(&e) else {
                 unreachable!("the recognizer lets a store through after a place")
             };
+            once_given(&mut e);
             let value = self.expr();
             self.eat_semi();
             let value = match op {
@@ -4965,7 +4951,11 @@ impl<'a> Build<'a> {
             Tok::Byte(v) => Expr::Byte(v, Id::NEW),
             Tok::Float(v) => Expr::Float(v, Id::NEW),
             Tok::Str(s) => Expr::str(s),
-            Tok::Vself => Expr::var("self", line),
+            Tok::Vself => Expr::Var {
+                name: "self".to_string(),
+                line,
+                id: spelled,
+            },
             Tok::TemplateStr { parts, exprs } => self.template(parts, &exprs, line),
             Tok::True => Expr::Bool(true, Id::NEW),
             Tok::False => Expr::Bool(false, Id::NEW),
@@ -6784,6 +6774,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
         let step = |s: &Step| match s {
             Step::Field(f, _) => format!(".{f}"),
             Step::Index(_) => "[]".to_string(),
+            Step::Member(_) => "()".to_string(),
         };
         (name.clone(), base.iter().map(step).collect(), step(leaf))
     }

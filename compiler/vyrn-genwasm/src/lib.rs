@@ -720,60 +720,52 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
             &mut dec,
         )?;
     }
-    // `lex` is shadowable: a user function of that name wins, and emitting no
+    // Each is shadowable: a user function of that name wins, and emitting no
     // entry leaves that call site alone.
-    if reaches("lex") && !p.functions.iter().any(|f| f.name == "lex") {
-        entry(
-            vyrn_codegen::GEN_ENTRY_LEX.to_string(),
-            vec![str_param("src")],
+    let nodes = || Type::array(named("VyrnNode"));
+    for (builtin, entry_name, answer, kind) in [
+        (
+            "lex",
+            vyrn_codegen::GEN_ENTRY_LEX,
             Type::array(named("Token")),
             vyrn_codegen::REFLECT_LEX,
-            Expr::var("src", 0),
-            &mut dec,
-        )?;
-    }
-    for (builtin, entry_name, kind) in [
+        ),
         (
             "vyrnModule",
             vyrn_codegen::GEN_ENTRY_VYRN_MODULE,
+            nodes(),
             vyrn_codegen::REFLECT_VYRN_MODULE,
         ),
         (
             "vyrnType",
             vyrn_codegen::GEN_ENTRY_VYRN_TYPE,
+            nodes(),
             vyrn_codegen::REFLECT_VYRN_TYPE,
+        ),
+        (
+            "testImports",
+            vyrn_codegen::GEN_ENTRY_TEST_IMPORTS,
+            Type::array(Type::Int),
+            vyrn_codegen::REFLECT_TEST_IMPORTS,
+        ),
+        (
+            "codeRuns",
+            vyrn_codegen::GEN_ENTRY_CODE_RUNS,
+            Type::array(named("CodeRun")),
+            vyrn_codegen::REFLECT_CODE_RUNS,
+        ),
+        (
+            "valueChains",
+            vyrn_codegen::GEN_ENTRY_VALUE_CHAINS,
+            Type::array(named("ValueChain")),
+            vyrn_codegen::REFLECT_VALUE_CHAINS,
         ),
     ] {
         if reaches(builtin) && !p.functions.iter().any(|f| f.name == builtin) {
-            entry(
-                entry_name.to_string(),
-                vec![str_param("src")],
-                Type::array(named("VyrnNode")),
-                kind,
-                Expr::var("src", 0),
-                &mut dec,
-            )?;
+            let params = vec![str_param("src")];
+            let src = Expr::var("src", 0);
+            entry(entry_name.to_string(), params, answer, kind, src, &mut dec)?;
         }
-    }
-    if reaches("testImports") && !p.functions.iter().any(|f| f.name == "testImports") {
-        entry(
-            vyrn_codegen::GEN_ENTRY_TEST_IMPORTS.to_string(),
-            vec![str_param("src")],
-            Type::array(Type::Int),
-            vyrn_codegen::REFLECT_TEST_IMPORTS,
-            Expr::var("src", 0),
-            &mut dec,
-        )?;
-    }
-    if reaches("codeRuns") && !p.functions.iter().any(|f| f.name == "codeRuns") {
-        entry(
-            vyrn_codegen::GEN_ENTRY_CODE_RUNS.to_string(),
-            vec![str_param("src")],
-            Type::array(named("CodeRun")),
-            vyrn_codegen::REFLECT_CODE_RUNS,
-            Expr::var("src", 0),
-            &mut dec,
-        )?;
     }
     // One nullary entry per declared contract: a contract name is a
     // declaration, not a value, and there are few per module closure.
@@ -1915,6 +1907,9 @@ fn link<X: 'static, A: wasi::Address>(
                 }
                 vyrn_codegen::REFLECT_CODE_RUNS => {
                     streams.stream_rows(vyrn_frontend::gen::gen_code_runs(&arg))
+                }
+                vyrn_codegen::REFLECT_VALUE_CHAINS => {
+                    streams.stream_rows(vyrn_frontend::gen::gen_value_chains(&arg))
                 }
                 vyrn_codegen::REFLECT_TEST_IMPORTS => {
                     let lit = vyrn_frontend::gen::gen_test_imports_lit(&arg);

@@ -5,12 +5,15 @@
 - [std/arrays/fixed](std/arrays/fixed.md) — Fixed-length inline arrays built from shorter ones, apart from `std/arrays` so
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
 - [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
+- [std/binary](std/binary.md) — A reader and a writer for binary files and messages: each keeps its position, so a format is
 - [std/bytes](std/bytes.md) — Whole numbers in an array of bytes, at any offset and in either byte order.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/codekit](std/codekit.md) — What the components in `std/codekit` share, and the folder itself: code, a diff, Markdown and
+- [std/collections/bit-set](std/collections/bit-set.md) — `BitSet`, a set of whole numbers from 0 up that takes one bit for each number.
 - [std/collections/columns](std/collections/columns.md) — A record type laid out as one array per field.
 - [std/collections/deque](std/collections/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
 - [std/collections/heap](std/collections/heap.md) — `Heap<T>`, a priority queue: the smallest value is always the next one out.
+- [std/collections/ring](std/collections/ring.md) — `Ring<T>`, the last values of a stream: at a fixed size, each new value replaces the oldest.
 - [std/collections/set](std/collections/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
 - [std/collections/slots](std/collections/slots.md) — A generational slab over `Array`, in Vyrn.
 - [std/collections/small-array](std/collections/small-array.md) — `SmallArray<T, N>`, an array that keeps its first `N` elements in the value
@@ -49,12 +52,14 @@
 - [std/generator/symbol-map](std/generator/symbol-map.md) — The symbol map of a generated module: for each
 - [std/generator/syntax](std/generator/syntax.md) — A parser written from a `.syntax` grammar, as ordinary Vyrn code.
 - [std/generator/text-scanner](std/generator/text-scanner.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
+- [std/generator/vyrn-hints](std/generator/vyrn-hints.md) — A rule for Vyrn code that `vyrn check` reports only where a project asks for it.
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
 - [std/gpu/kernel-tests](std/gpu/kernel-tests.md) — Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
 - [std/gpu/kernels](std/gpu/kernels.md) — A device that runs one function over many indexes, and the CPU's threads as one.
 - [std/gpu/matrix-tiles](std/gpu/matrix-tiles.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
 - [std/gpu/spirv](std/gpu/spirv.md) — A translator to SPIR-V, the form a Vulkan device takes a kernel in.
 - [std/gpu/wgsl](std/gpu/wgsl.md) — Kernels in WGSL, the language of a web page's GPU.
+- [std/graph](std/graph.md) — Graphs: places with links between them, the order they depend on each other, and the shortest
 - [std/graphics/draw](std/graphics/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
 - [std/graphics/font](std/graphics/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
 - [std/graphics/paragraph](std/graphics/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic

@@ -1176,6 +1176,20 @@ impl Module {
         self.program.heads.contains(name) || (self.cut.iter()).any(|c| c.mentions.contains(name))
     }
 
+    /// Whether a value may need the implied `hash` of its type: a map's key
+    /// ([`crate::ast::Program::keyed`]), or an argument of what asks for
+    /// `Hashable`. A cut module is std's, whose maps take their caller's keys, and
+    /// a cut function asks once it is reached.
+    fn hashes(&self) -> bool {
+        let p = &self.program;
+        let hashable = crate::prelude::Role::Hashable.name();
+        let bounds = (p.type_decls.iter().map(|d| &d.type_bounds))
+            .chain(p.functions.iter().map(|f| &f.type_bounds));
+        p.keyed && self.cut.is_none()
+            || (p.protocols.iter()).any(|p| p.requires.iter().any(|r| r == hashable))
+            || (bounds.flatten()).any(|(_, bs)| bs.iter().any(|b| b.protocol == hashable))
+    }
+
     /// Whether it exports a `gen fn` and spells a builtin that reflects a
     /// module.
     fn reflects(&self) -> bool {
@@ -1621,14 +1635,16 @@ runtime_calls! {
     /// Allocate a `String` block: an `Array<UInt8>`'s `{ len, cap }` header, then `cap` bytes.
     str_new = "strNew" (Addr, Addr) -> (Addr);
     concat = "strConcat" (Addr, Addr) -> (Addr);
-    /// Grow a `String` accumulator in place; called at every `s = s + ...`.
-    str_append = "strAppend" (Addr; 3) -> (Addr);
+    /// Grow a `String` in place; called where `s + ...` goes back into `s`.
+    str_append = "strAppend" (Addr, Addr) -> (Addr);
     /// Its failure message, interned from `io_message`, is its last argument, so the wording
     /// stays `trap.rs`'s. `std/text`'s `stringFault`, called at the site, decides whether it
     /// fails.
     str_from_bytes = "strFromBytes" (Addr; 4) -> (I64, I64) for BYTES_CHECKED;
     strlen = "strLen" (Addr) -> (Addr);
     strcmp = "strCmp" (Addr, Addr) -> (I32);
+    /// `==` and `!=`: two lengths tell most unequal texts apart.
+    str_same = "strSame" (Addr, Addr) -> (I32);
     /// Called only from `std/runtime`; the row reserves its index.
     starts = "starts" (Addr, Addr) -> (I32) for [];
     int_str = "intStr" (I64, I32) -> (Addr);
@@ -9097,7 +9113,7 @@ fn link(
     let visible_span = crate::prof::phase("link: visibility");
 
     // Per-module import and visibility checks.
-    let keyed = (modules.iter()).any(|m| m.program.keyed && m.cut.is_none());
+    let keyed = (modules.iter()).any(Module::hashes);
     // The `export to` paths of `def_module`'s `name` when they leave out
     // `importer`. Every refusal of a qualified export asks this one function.
     let real_paths = std::cell::RefCell::new(HashMap::new());
@@ -9678,12 +9694,35 @@ fn link(
 /// or a cut body holds ([`crate::prelude::TYPE_HOME_FNS`]). A dot call whose
 /// receiver's syntax fixes another home's type ([`Keys::receiver`]) links
 /// only that home, because a home implements only its own types.
+/// A bound on a type parameter asks for an impl that no name in the program may
+/// spell: `xs.traverse(f)` needs the `Zip` of whatever `f` returns, and an impl of a
+/// `protocol Mine: Zip` needs the `Zip` of its type. So a bound of a declared function
+/// or of a protocol member that a home answers, and what a declared protocol requires,
+/// link each home that implements the protocol ([`crate::prelude::implementers`]).
 fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
     let mut heads = Vec::new();
     let keys = Keys::declared(modules);
     let homed = |k: &str| crate::prelude::TYPE_HOMES.iter().any(|(t, _)| *t == k);
+    let link = |t: &'static str, heads: &mut Vec<&'static str>| {
+        if !heads.contains(&t) {
+            heads.push(t);
+        }
+    };
+    let ask = |bound: &str, heads: &mut Vec<&'static str>| {
+        crate::prelude::implementers(bound).for_each(|t| link(t, heads));
+    };
     for m in modules {
         let p = &m.program;
+        // A member of a prelude protocol asks where it is called, below.
+        let given = |n: &str| crate::prelude::protocol_named(&p.protocols, n).is_some();
+        let own = |f: &&Function| !f.name.split_once('$').is_some_and(|(n, _)| given(n));
+        let bounds = (p.functions.iter().filter(own))
+            .flat_map(|f| f.type_bounds.values().flatten())
+            .map(|b| &b.protocol);
+        let required = p.protocols.iter().flat_map(|d| &d.requires);
+        for asked in bounds.chain(required).filter(|n| given(n)) {
+            ask(asked, &mut heads);
+        }
         let fns = (p.functions.iter())
             .chain(
                 p.impls
@@ -9728,6 +9767,7 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                 });
                 k.as_ref().map(|k| k.as_deref() != Some(t))
             };
+            let asks = crate::prelude::member_bounds(name).next().is_some();
             for (t, _) in crate::prelude::TYPE_HOMES {
                 let owns = || {
                     crate::prelude::TYPE_HOME_FNS
@@ -9735,8 +9775,9 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                         .is_ok()
                         && other(t) != Some(true)
                 };
-                if !heads.contains(t) && (head == Some(*t) || owns()) {
-                    heads.push(*t);
+                if (asks || !heads.contains(t)) && (head == Some(*t) || owns()) {
+                    link(t, &mut heads);
+                    crate::prelude::member_bounds(name).for_each(|b| ask(b, &mut heads));
                 }
             }
             true
@@ -9754,9 +9795,8 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
         for (of, f) in dotted {
             let answers = |(t, g): &&(&str, &str)| *g == f && (of.is_empty() || *t == of);
             for (t, _) in crate::prelude::TYPE_HOME_FNS.iter().filter(answers) {
-                if !heads.contains(t) {
-                    heads.push(*t);
-                }
+                link(t, &mut heads);
+                crate::prelude::member_bounds(f).for_each(|b| ask(b, &mut heads));
             }
         }
     }
@@ -10367,8 +10407,7 @@ fn parse_reached(
         for d in m.program.derivations() {
             d.spelled(&mut names);
         }
-        // A cut module is std's, whose maps take their caller's keys.
-        if m.program.keyed && m.cut.is_none() {
+        if m.hashes() {
             names.push(crate::prelude::Role::Hashable.member(0));
         }
         // A proof names an import's function by itself, which the imports
@@ -10470,6 +10509,16 @@ fn parse_reached(
                 continue;
             }
             clause_names.extend(b.clause_words(r));
+            if r.generic
+                && b.declared(r)
+                    .contains(crate::prelude::Role::Hashable.name())
+            {
+                reach(
+                    crate::prelude::Role::Hashable.member(0),
+                    &mut waiting,
+                    &mut work,
+                );
+            }
             if gives && r.gen && !giving {
                 deferred.push((mi, ri));
                 continue;

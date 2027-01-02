@@ -1,0 +1,21 @@
+<script>
+import { Item } from "./models"
+props { item: Item }
+
+fn stateOf(left: Int64) -> String {
+    return if left == 0 { "gone" } else { "there" }
+}
+
+fn linkOf(id: Int64) -> String {
+    return "/items/\{id}"
+}
+</script>
+
+<template>
+<tr :class="stateOf(item.left)">
+    <td>{{ item.id }}</td>
+    <td><a :href="linkOf(item.id)">{{ item.name }}</a></td>
+    <td v-if="item.left == 0">sold out</td>
+    <td v-else>{{ item.left }} left</td>
+</tr>
+</template>

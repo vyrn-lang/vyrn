@@ -259,7 +259,7 @@ fn the_profile_counts_blocks_per_line() {
     let table = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(
         table.contains(
-            "1,094 blocks; 1,402,088 bytes; 1,094 freed; peak live bytes 337,960; live blocks at exit 0"
+            "1,089 blocks; 1,401,944 bytes; 1,089 freed; peak live bytes 337,960; live blocks at exit 0"
         ),
         "{table}"
     );

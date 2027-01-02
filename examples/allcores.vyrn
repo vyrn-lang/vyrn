@@ -1,0 +1,48 @@
+// The steps that the points of a Mandelbrot picture take, added up. Each row is
+// a job of its own, and the jobs run on all cores. Rows in the middle take
+// longer than rows at the edge.
+
+import { print } from "std/io"
+import { parallelMap } from "std/parallel"
+
+let order = 100
+
+fn stepsAt(x: Float64, y: Float64) -> Int64 {
+    let mut a = 0.0
+    let mut b = 0.0
+    for step in 0..500 {
+        let aa = a * a
+        let bb = b * b
+        if aa + bb > 4.0 {
+            return step
+        }
+        b = 2.0 * a * b + y
+        a = aa - bb + x
+    }
+    return 500
+}
+
+type Row = { y: Int64, size: Int64 }
+
+fn stepsIn(row: Row) -> Int64 {
+    let size = Float64(row.size)
+    let y = 2.0 * Float64(row.y) / size - 1.0
+    let mut sum = 0
+    for x in 0..row.size {
+        sum += stepsAt(3.0 * Float64(x) / size - 2.0, y)
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let mut rows: Array<Row> = []
+    for y in 0..order {
+        rows.push(Row { y: y, size: order })
+    }
+    let mut sum = 0
+    for steps in parallelMap(rows, stepsIn) {
+        sum += steps
+    }
+    print("steps \{sum}")
+    return 0
+}

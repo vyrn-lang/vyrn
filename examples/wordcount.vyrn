@@ -34,7 +34,7 @@ fn sampleText(words: Int64) -> String {
 fn countWords(text: String) -> Top {
     let mut counts: Map<String, Int64> = [:]
     for word in text.splitWhitespace() {
-        (counts[word] ?? 0) += 1
+        counts.getOrInsert(word, 0) += 1
     }
     let mut top = Top { word: "", count: 0, distinct: counts.length }
     for e in counts.entries() {

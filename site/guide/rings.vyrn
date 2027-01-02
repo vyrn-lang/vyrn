@@ -1,0 +1,12 @@
+import { print } from "std/io"
+import { Ring } from "std/collections/ring"
+
+fn main() -> Int64 {
+    let mut recent: Ring<Int64> = Ring.of(3)
+    for degrees in [18, 19, 21, 24] {
+        recent.push(degrees)
+    }
+    print(recent.toArray())
+    print("newest \{recent[recent.length - 1]}")
+    return 0
+}

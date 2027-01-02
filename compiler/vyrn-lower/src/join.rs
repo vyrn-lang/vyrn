@@ -336,12 +336,10 @@ fn with_bodies(
     };
     let (last, between) = list[1..].split_last()?;
     whole.extend_from_slice(between);
-    let mut grows = None;
     match last {
         St::Let(to, call @ Rhs::Call { .. }) => {
             let new = place(call, *to, Some(out), body)?;
             whole.extend(new.rows);
-            grows = new.grows.map(|b| (*to, b));
         }
         s => match counted::length(s, out) {
             Some(n) => whole.extend(counted::loops(n, out, body)),
@@ -349,11 +347,6 @@ fn with_bodies(
         },
     }
     let joined = pair([before, tail], &whole, made, out, body, pass)?;
-    if let Some((to, binding)) = grows {
-        let to = &mut body.names[to.index()];
-        to.grows = true;
-        to.binding.get_or_insert(binding);
-    }
     *left = after;
     Some(joined)
 }

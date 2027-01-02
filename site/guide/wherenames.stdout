@@ -1,0 +1,2 @@
+Password.long: Some { value: true }
+Password.digit: Some { value: false }

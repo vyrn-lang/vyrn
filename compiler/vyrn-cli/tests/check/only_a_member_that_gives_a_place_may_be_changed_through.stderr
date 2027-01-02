@@ -1,0 +1,5 @@
+only_a_member_that_gives_a_place_may_be_changed_through.vyrn:11:0: `twice` gives a value, so a change of it would be lost: only a member with `-> modify T` gives a place to change
+  fix: give `twice` a result `-> modify T`, or change a copy and store it
+only_a_member_that_gives_a_place_may_be_changed_through.vyrn:13:0: cannot mutate a field of `fixed` (declared without `mut`)
+only_a_member_that_gives_a_place_may_be_changed_through.vyrn:15:0: `getOrInsert` may not change what `getOrInsert` gives in the same statement: pass what `getOrInsert` gives to a function with a `modify` parameter, and call `getOrInsert` there
+only_a_member_that_gives_a_place_may_be_changed_through.vyrn:17:0: type Order has no field `count`

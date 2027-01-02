@@ -501,9 +501,6 @@ impl Impls {
     }
 
     pub fn place(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {
-        if crate::project::is_builtin_container(ty) {
-            return None;
-        }
         let key = type_key(ty)?;
         let of = |own: bool| {
             (self.of_key(&key).filter(move |i| i.is_own() == own))

@@ -1,0 +1,16 @@
+import { print } from "std/io"
+
+type Sized<T, n: Int64> = Array<T> where value.length == n
+
+fn add(a: Array<Int64>, b: Sized<Int64, a.length>) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for i in 0..a.length {
+        out.push(a[i] + b[i])
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    print(add([1, 2, 3], [10, 20, 30]))
+    return 0
+}

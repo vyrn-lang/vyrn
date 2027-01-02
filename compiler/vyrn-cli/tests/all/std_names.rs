@@ -44,6 +44,14 @@ fn exported_names(src: &str) -> Vec<(String, usize)> {
 /// Collisions that have been reviewed and kept, with why.
 const REVIEWED: &[(&str, &str)] = &[
     (
+        "Binary",
+        "std/binary's protocol of what has a form in bytes and std/generator/checked-code's operation with two sides, which only a generator reads",
+    ),
+    (
+        "Cycle",
+        "std/graph's places that lead to each other and std/generator/checked-code's loop, which only a generator reads",
+    ),
+    (
         "Error",
         "std/log's highest level and std/generator/diagnostics's worst severity; a program that needs both renames one",
     ),
@@ -60,12 +68,20 @@ const REVIEWED: &[(&str, &str)] = &[
         "std/html's attribute that keys an element and std/map/known-keys' key a container holds; a program that needs both renames one",
     ),
     (
+        "Ring",
+        "std/collections/ring's last values of a stream and std/logic/arithmetic's numbers with the laws of `+` and `*`, which proofs read",
+    ),
+    (
         "Set",
         "std/collections/set's collection and std/logic/body-model's assignment statement in proofs",
     ),
     (
         "Skip",
         "std/test's mark of a test and std/logic/body-model's empty statement in proofs",
+    ),
+    (
+        "Step",
+        "std/graph's step to the next place and std/logic/body-model's statement in proofs",
     ),
     (
         "join",

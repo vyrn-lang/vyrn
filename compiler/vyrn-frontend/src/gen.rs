@@ -570,6 +570,24 @@ pub fn gen_code_runs(source: &str) -> Rows {
     }
 }
 
+/// Returns the `valueChains` list as rows of `ValueChain`, from the finder the editor's
+/// "Turn into `match`" reads.
+pub fn gen_value_chains(source: &str) -> Rows {
+    let cells = crate::chains::find(source).into_iter().flat_map(|c| {
+        [
+            Cell::Int(c.lines[0] as i64),
+            Cell::Int(c.col as i64),
+            Cell::Int(c.lines.len() as i64),
+            Cell::Str(c.subject.into()),
+        ]
+    });
+    Rows {
+        of: "ValueChain",
+        fields: &["line", "col", "branches", "subject"],
+        cells: cells.collect(),
+    }
+}
+
 /// Returns the `vyrnModule` or `vyrnType` answer as rows of `VyrnNode`.
 pub fn gen_vyrn_nodes(source: &str, start: crate::recognizer::Start) -> Rows {
     let nodes = crate::reader::read(source, start).into_iter();

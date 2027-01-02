@@ -1203,7 +1203,7 @@ arithmetic needs matching numeric operands, found {l} and {r}
 
 arithmetic needs matching numeric operands, found {l} and {r}
 
-- Fix: give a value to use in place of `None`: `(a ?? 0) + b`, or `(m[k] ?? 0) += b` for an entry of a map
+- Fix: give a value to use in place of `None`: `(a ?? 0) + b`, or `m.getOrInsert(k, 0) += b` for an entry of a map
 
 [Example](../compiler/vyrn-cli/tests/check/arithmetic_on_an_entry_that_may_be_missing_names_the_default.vyrn)
 
@@ -1557,7 +1557,7 @@ a hole glued to a word writes part of a name, so it takes a `Name`, found {t}
 
 `push` needs an Array, and `{place}[..]` is {other}, because the key may be missing
 
-- Fix: `({place}[..] ?? []).push(..)` adds the key with an empty array if it is missing
+- Fix: `{place}.getOrInsert(.., []).push(..)` adds the key with an empty array if it is missing
 
 [Example](../compiler/vyrn-cli/tests/check/a_push_into_an_entry_that_may_be_missing_names_the_default.vyrn)
 
@@ -2455,6 +2455,34 @@ a module-state initializer cannot wait, and `{callee}` waits: state is set befor
 
 [Example](../compiler/vyrn-cli/tests/check/a_module_state_initializer_cannot_wait.vyrn)
 
+## MemberGivesValue
+
+`{member}` gives a value, so a change of it would be lost: only a member with `-> modify T` gives a place to change
+
+- Fix: give `{member}` a result `-> modify T`, or change a copy and store it
+
+[Example](../compiler/vyrn-cli/tests/check/only_a_member_that_gives_a_place_may_be_changed_through.vyrn)
+
+## MemberOfGivenPlace
+
+`{member}` may not change what `{first}` gives in the same statement: pass what `{first}` gives to a function with a `modify` parameter, and call `{member}` there
+
+[Example](../compiler/vyrn-cli/tests/check/only_a_member_that_gives_a_place_may_be_changed_through.vyrn)
+
+## GivenPlaceHolds
+
+the place that `{member}` gives holds {want}, and the value is {got}
+
+[Example](../compiler/vyrn-cli/tests/check/what_a_statement_writes_reads_as_the_writers_own.vyrn)
+
+## GivenPlaceChanged
+
+`{place}` is changed here while this statement holds one of its entries, which may be gone after the change
+
+- Fix: compute the value in a `let` before this statement
+
+[Example](../compiler/vyrn-cli/tests/check/an_entry_may_not_go_while_a_statement_changes_it.vyrn)
+
 ## ModifyNotMut
 
 `{fname}` argument {arg} is `modify`, so `{vn}` must be declared `mut`
@@ -3015,9 +3043,17 @@ the left side of `[i].field = ..` must be an array variable, a record field, or 
 
 ## PushNoPlace
 
-this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary. An entry of a map takes a default: `(m[k] ?? []).push(v)`.
+this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary. `m.getOrInsert(k, []).push(v)` changes an entry of a map.
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
+
+## DefaultNoPlace
+
+`a ?? b` is a value, so a change of it would be lost
+
+- Fix: `m.getOrInsert(k, b)` gives the entry of a map to change, and adds `b` if the key is missing
+
+[Example](../compiler/vyrn-cli/tests/check/a_change_of_a_value_or_its_default_is_refused.vyrn)
 
 ## PatRangeEnd
 
@@ -4270,7 +4306,7 @@ String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode 
 
 cannot access field `{field}` on non-record type {other}
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/what_a_statement_writes_reads_as_the_writers_own.vyrn)
 
 ## FieldOnSum
 

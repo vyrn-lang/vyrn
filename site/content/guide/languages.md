@@ -122,4 +122,6 @@ These forms are enough for most languages:
 | `list A sep ',' until ')'` | `A` any number of times, with commas between |
 | `eof` | the end of the text |
 
+[Larger languages](/guide/grammars.html) covers comments, quoted text, several mistakes at once and one language inside another.
+
 `std/generator/syntax.syntax` describes the format itself. The grammars of Vyrn, [GraphQL](https://github.com/vyrn-lang/vyrn/blob/main/std/web/graphql.syntax) and `.vyx` files are longer examples.
