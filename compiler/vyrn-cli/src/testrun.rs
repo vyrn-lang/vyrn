@@ -911,6 +911,15 @@ fn run_bodies(
             false => m,
         })
     };
+    let told = |run: &mut FileRun, case: Case| {
+        if let Some(live) = asked.told.live {
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all((live.each)(&case).as_bytes());
+            let _ = out.flush();
+        }
+        run.cases.push(case);
+    };
     let ends = |run: &mut FileRun, k: usize, status, message, runs, millis| {
         let case = Case {
             kind: plans[k].phase.clone(),
@@ -921,13 +930,7 @@ fn run_bodies(
             runs,
             millis,
         };
-        if let Some(live) = asked.told.live {
-            use std::io::Write;
-            let mut out = std::io::stdout().lock();
-            let _ = out.write_all((live.each)(&case).as_bytes());
-            let _ = out.flush();
-        }
-        run.cases.push(case);
+        told(run, case);
     };
     let millis = |from: Instant| from.elapsed().as_secs_f64() * 1000.0;
 
@@ -1094,6 +1097,23 @@ fn run_bodies(
         && run.cases.iter().all(|c| c.status == Status::Passed);
     if let Some(rows) = covered.as_ref().filter(|_| asked.covers()) {
         run.coverage = Coverage::read(&prog, main.as_ref(), path, res.line_counts(rows));
+    }
+    // What an audited build finds left once every test passed: a failed one keeps what it held.
+    if vyrn_frontend::loader::audit_build(generation) && run.count(Status::Failed) == 0 {
+        let from = Instant::now();
+        let (said, left) = res.call_body(vyrn_codegen::wasm::LEFT_EXPORT);
+        if left.is_some() {
+            let case = Case {
+                kind: kind.to_string(),
+                name: "memory left".to_string(),
+                line: 0,
+                status: Status::Failed,
+                message: said.trim().to_string(),
+                runs: 1,
+                millis: millis(from),
+            };
+            told(&mut run, case);
+        }
     }
     run.notes = snapshots.notes(res.opened(), whole);
     run.notes.extend(fuzzed);

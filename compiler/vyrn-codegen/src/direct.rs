@@ -1034,6 +1034,7 @@ fn compile_linked(
         Some(_) => Some(run_queue("mainEnd")?),
         None => None,
     };
+    let tests = program.host.test;
     // Whether the first teardown ran.
     let torn = first_teardown.map(|_| m.reserve(4, 4));
     // What follows `main`, with its exit code on the stack: `_start` runs it after a `main`
@@ -1042,7 +1043,8 @@ fn compile_linked(
     let tail = |b: &mut Frame, ran: Option<u32>| {
         // Both trap paths write to fd 2 first, so need no flush.
         flush(b, cx.rt.write_all);
-        if let (Some(at), Some(end), Some(ti)) = (torn, main_end, first_teardown) {
+        if let (Some(at), Some(end), Some(ti)) = (torn, main_end, first_teardown.filter(|_| !tests))
+        {
             // A normal build has no teardown, so nothing here is the program's own work.
             let (code, from) = (b.local(ValType::I64), b.here());
             b.ins(&Instruction::LocalSet(code))
@@ -1067,8 +1069,9 @@ fn compile_linked(
             b.instrument_since(from);
         }
         // After the flush, so a leaking program's output precedes the report, and before the
-        // exit, because the report replaces the exit code with 135.
-        if let Some(ti) = teardown_index {
+        // exit, because the report replaces the exit code with 135. The tests of a test host
+        // run after this, so its host asks for both once they have ([`crate::wasm::LEFT_EXPORT`]).
+        if let Some(ti) = teardown_index.filter(|_| !tests) {
             let from = b.here();
             // The run queue is freed here too, and a host that gives up a wake asks it what
             // is left. `taskTrapped` reads this word first. Only a wake is given up: a host
@@ -1081,7 +1084,7 @@ fn compile_linked(
             b.ins(&Instruction::Call(ti));
             b.instrument_since(from);
         }
-        if let Some((_, exit, _)) = audit {
+        if let Some((_, exit, _)) = audit.filter(|_| !tests) {
             b.ins(&Instruction::Call(exit));
             b.instrument_since(b.here() - 1);
         }
@@ -1184,6 +1187,15 @@ fn compile_linked(
         .ins(&Instruction::Unreachable);
     });
     m.export(crate::wasm::STOP_EXPORT, stop);
+    if let Some((_, exit, _)) = audit.filter(|_| tests) {
+        let left = m.func(&[], &[], &[], 0, |b| {
+            for ti in first_teardown.into_iter().chain(teardown_index) {
+                b.ins(&Instruction::Call(ti));
+            }
+            b.ins(&Instruction::Call(exit));
+        });
+        m.export(crate::wasm::LEFT_EXPORT, left);
+    }
     // An `export extern fn`, under its own name. An export is also a sweep root. One that waits
     // is exported as a step that starts its task, the root after `main`'s: it takes the host's id
     // for the task before the declared parameters and returns nothing, and its root's end hands
