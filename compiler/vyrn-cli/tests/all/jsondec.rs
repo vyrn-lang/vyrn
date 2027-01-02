@@ -764,6 +764,28 @@ fn the_decode_corpus_answers_exactly_this() {
     );
 }
 
+/// The schema of a record states the default of each field that has one.
+#[test]
+fn a_records_schema_states_its_defaults() {
+    let dir = common::scratch("default-schema");
+    let prog = dir.join("shop.vyrn");
+    let source = "type Port = Int64 where 1 <= value <= 65535\n\
+                  type Db = { url: String, poolSize: Port = 10 }\n\
+                  type Shop = { port: Port = 8080, name: String = \"a \\\"b\\\"\", db: Db }\n\
+                  fn main() -> Int64 {\n    print(jsonSchema<Shop>())\n    return 0\n}\n";
+    std::fs::write(&prog, common::with_imports(source)).unwrap();
+    let out = vyrn().arg("run").arg(&prog).output().expect("vyrn");
+    let said = String::from_utf8_lossy(&out.stdout);
+    for part in [
+        r##""port":{"$ref":"#/$defs/Port","default":8080}"##,
+        r#""name":{"type":"string","default":"a \"b\""}"#,
+        r#""url":{"type":"string"}"#,
+        r##""poolSize":{"$ref":"#/$defs/Port","default":10}"##,
+    ] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+}
+
 /// The schema of a map says which texts its keys may be.
 #[test]
 fn a_maps_schema_says_which_keys_it_takes() {

@@ -1213,7 +1213,7 @@ fn wire_schema(ty: &Type, docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
             let val = type_schema(&val, cx);
             format!(r#"{{"type":"object",{names}"additionalProperties":{val}}}"#)
         }
-        Ok(Wire::Record(fields)) => record_schema(&fields, docs, cx),
+        Ok(Wire::Record(fields)) => record_schema(&fields, docs, &[], cx),
         Ok(Wire::Result(ok, err)) => {
             let sum = crate::sums::result();
             let of =
@@ -1351,11 +1351,12 @@ fn decl_schema(decl: &TypeDecl, cx: &mut SchemaCx) -> String {
         // JSON Schema cannot relate properties, so a record's `where` becomes
         // a `$comment`.
         Type::Record(fields) if pred.is_some() => {
-            let obj = record_schema(fields, &decl.member_docs, cx);
+            let obj = record_schema(fields, &decl.member_docs, &decl.field_defaults, cx);
             let comment = unmapped_comment(pred.unwrap());
             format!("{}{}}}", &obj[..obj.len() - 1], format!(",{comment}"))
         }
-        t @ (Type::Record(_) | Type::Enum(_)) => wire_schema(t, &decl.member_docs, cx),
+        Type::Record(fields) => record_schema(fields, &decl.member_docs, &decl.field_defaults, cx),
+        t @ Type::Enum(_) => wire_schema(t, &decl.member_docs, cx),
         other => type_schema(other, cx),
     }
 }
@@ -1484,12 +1485,23 @@ fn json_escape(s: &str) -> String {
 }
 
 /// A record is an `object`; its non-`Option` fields are `required`.
-fn record_schema(fields: &[Field], docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
+fn record_schema(
+    fields: &[Field],
+    docs: &[MemberDoc],
+    defaults: &[(String, Expr)],
+    cx: &mut SchemaCx,
+) -> String {
     // `toJson` forces a `lazy T` field, so it is a `T` on the wire.
     let props: Vec<String> = fields
         .iter()
         .map(|f| {
             let schema = described(type_schema(&forced(&f.ty), cx), doc_in(docs, &f.name));
+            let default = (defaults.iter().find(|(n, _)| *n == f.name))
+                .and_then(|(_, e)| crate::codec::constant(e, &f.ty, cx.types));
+            let schema = match default {
+                Some(d) => format!("{},\"default\":{d}}}", &schema[..schema.len() - 1]),
+                None => schema,
+            };
             format!("\"{}\":{schema}", f.name)
         })
         .collect();
