@@ -316,6 +316,11 @@ fn emit_von_refuses_a_name_or_a_number_it_cannot_spell() {
             "VRecord(\"Cfg\", [VonField { name: \"a b\", value: VBool(true), line: 0 }])",
             "is not a usable field name",
         ),
+        (
+            "variant-call",
+            "VVariant(\"exit\", [VInt(\"1\")])",
+            "is not a usable variant name",
+        ),
         ("int-hex", "VInt(\"0x1f\")", "is not a usable integer"),
         (
             "int-leading-zero",
@@ -405,6 +410,7 @@ fn a_document_loads_as_a_checked_value() {
         ("port: 0", "c.von:4:1", "0 does not satisfy `Port`"),
         ("prt: 7", "c.von:4:1", "record `Config` has no field `prt`"),
         ("port: 07", "c.von:5:11", "`07` has a leading zero"),
+        ("port: exit(7)", "c.von:5:15", "is written like a call"),
         ("port: \"7", "c.von:6:28", "unterminated string literal"),
     ] {
         let (code, text) = run(port);

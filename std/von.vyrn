@@ -9,7 +9,8 @@
 /// `parseVon` reads it with the compiler's `lex()`, which only a `gen fn` can
 /// call, so a config error is a build error. The strictness rules:
 /// a bare word is a variant name, never a boolean or a
-/// string; duplicate fields and map keys are errors naming both lines; numbers
+/// string, and one with values after it starts with a capital letter, as a function
+/// does not; duplicate fields and map keys are errors naming both lines; numbers
 /// keep their source text and refuse a leading zero; `\{` in a string, a tab in
 /// indentation and a byte-order mark are errors. Errors read
 /// `line N, col M: <reason>`.
@@ -474,10 +475,24 @@ fn readNamed(p: modify VonP, depth: Int64) -> Result<Von, String> {
         return readRecord(p, name, d)
     }
     if atPunct(p, "(") {
+        if isLowerCase(name) {
+            return Err(errAt(
+                p,
+                "`" + name
+                    + "(\u{2026})` is written like a call, and a VON document has none \u{2014} write the fields of a record in lower case by name: `"
+                    + name + " { \u{2026} }`",
+            ))
+        }
         let d = deeper(p, depth)?
         return readVariantArgs(p, name, d)
     }
     return Ok(VVariant(name, []))
+}
+
+/// Whether `name` starts as a function's name does. `import type { f }` takes a function
+/// too, and a generator splices a document into a program, so `f(1)` would run it.
+fn isLowerCase(name: String) -> Bool {
+    return name[0] < 'A' || name[0] > 'Z'
 }
 
 fn readValue(p: modify VonP, depth: Int64) -> Result<Von, String> {
@@ -1008,6 +1023,12 @@ fn emitVariant(name: String, xs: Array<Von>, depth: Int64) -> String {
     if xs.length == 0 {
         return name.copy()
     }
+    if isLowerCase(name) {
+        panic(
+            "von: `" + name
+                + "` is not a usable variant name \u{2014} with values after it, a name in lower case reads as a call; write a `VRecord`",
+        )
+    }
     return emitVariantArgs(name, xs, depth)
 }
 
@@ -1380,6 +1401,7 @@ fn accepted() -> Array<Case> {
             answer: "T {\n    type: 1,\n    region: 2,\n    true: 3,\n    self: 4,\n}",
         },
         Case { text: "T(\"\"\"a\n\tb\"\\\"\"\"\", 1)", answer: "T(\"a\\n\\tb\\\"\\\"\", 1)" },
+        Case { text: "t { a: none, b: u {} }", answer: "t {\n    a: none,\n    b: u {},\n}" },
         Case { text: "/// a\n// b\nT // c\n/// d\n", answer: "T" },
         Case { text: "T(\"a\n\tb\") // \"\n", answer: "T(\"a\\n\\tb\")" },
     ]
@@ -1399,6 +1421,14 @@ fn refused() -> Array<Case> {
         Case {
             text: "T { type: 1, type: 2 }",
             answer: "line 2, col 14: duplicate field `type` (first at line 2)",
+        },
+        Case {
+            text: "T { a: readFile(\"/etc/passwd\") }",
+            answer: "line 2, col 16: `readFile(\u{2026})` is written like a call, and a VON document has none \u{2014} write the fields of a record in lower case by name: `readFile { \u{2026} }`",
+        },
+        Case {
+            text: "_t()",
+            answer: "line 2, col 3: `_t(\u{2026})` is written like a call, and a VON document has none \u{2014} write the fields of a record in lower case by name: `_t { \u{2026} }`",
         },
         Case {
             text: "T { /// a\na: 1 }",
