@@ -1586,6 +1586,7 @@ int main(int argc, char** argv) {
     g_argv = utf8_all(argv);
     g_environ = utf8_all(variables);
 #else
+    for (int i = 0; i < argc; i++) argv[i] = utf8_name(argv[i]);
     g_argv = argv;
 #endif
 #ifdef _WIN32

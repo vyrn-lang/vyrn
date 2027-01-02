@@ -261,6 +261,26 @@ fn main() -> Int64 {
     }
 }
 
+/// An argument that is not UTF-8 reaches the program as a String that JSON takes.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_argument_that_is_not_utf8_is_a_string() {
+    use std::os::unix::ffi::OsStrExt;
+    let _end = deadline("an_argument_that_is_not_utf8_is_a_string", 120);
+    let dir = scratch("oddargument");
+    let src = r#"import { args } from "std/env"
+import { print } from "std/io"
+fn main() -> Int64 {
+    print(toJson(args()))
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        c.arg(std::ffi::OsStr::from_bytes(b"a\xffb")).arg("\u{e9}");
+        assert_eq!(said(&mut c).trim_end(), "[\"a\u{fffd}b\",\"\u{e9}\"]");
+    }
+}
+
 const CLI: &str = r#"import { cli } from "std/cli"
 import { args } from "std/env"
 import { print } from "std/io"
