@@ -752,6 +752,18 @@ fn columnsOf(line: String) -> String {
     return out
 }
 
+/// A row may lack this many cells and still get an empty one for each. A row that lacks more
+/// ends in one wide cell, so a table's HTML grows with its text and not with its columns times
+/// its rows.
+fn mostEmpty() -> Int64 {
+    return 8
+}
+
+/// The most columns a cell of HTML may span.
+fn mostSpanned() -> Int64 {
+    return 1000
+}
+
 fn tableHtml(r: Reader, n: Int64, look: MarkdownLook, open: Bool, out: modify Array<UInt8>) {
     let columns = r.nodes[n].info.copy()
     let rows = String.fromBytesOr(r.nodes[n].text, "").trim().split("\n")
@@ -769,8 +781,10 @@ fn tableHtml(r: Reader, n: Int64, look: MarkdownLook, open: Bool, out: modify Ar
             },
         )
         let cells = cellsOf(row)
+        let missing = columns.byteLength - cells.length
+        let single = if missing > mostEmpty() { cells.length } else { columns.byteLength }
         let mut c = 0
-        while c < columns.byteLength {
+        while c < single {
             let side = columns[c]
             put(out, "<" + tag + match side {
                 'l' => " class=\"left\">",
@@ -789,6 +803,10 @@ fn tableHtml(r: Reader, n: Int64, look: MarkdownLook, open: Bool, out: modify Ar
             }
             put(out, "</" + tag + ">")
             c = c + 1
+        }
+        if single < columns.byteLength {
+            let wide = if missing > mostSpanned() { mostSpanned() } else { missing }
+            put(out, "<" + tag + " colspan=\"" + wide.toString() + "\"></" + tag + ">")
         }
         put(out, if line == 0 { "</tr></thead>" } else { "</tr>" })
         line = line + 1
@@ -1837,6 +1855,28 @@ test "GitHub's tables and task lists" {
         html("- [x] a\n- [ ] b\n"),
         "<ul><li><input type=\"checkbox\" checked disabled aria-label=\"Done\"> a</li><li><input type=\"checkbox\" disabled aria-label=\"To do\"> b</li></ul>",
     )
+}
+
+test "a row that lacks many cells ends in one wide cell" {
+    let head = "|a".repeat(10) + "|\n" + "|-:".repeat(10) + "|\n"
+    let empty = "<td class=\"right\"></td>"
+    let two = "<td class=\"right\">x</td>".repeat(2)
+    assert(
+        html(head + "|x|x|\n").endsWith("<tr>" + two + empty.repeat(8) + "</tr></tbody></table>"),
+    )
+    assert(html(head + "|x\n").endsWith(">x</td><td colspan=\"9\"></td></tr></tbody></table>"))
+    assert(
+        html("|a".repeat(3000) + "|\n" + "|-".repeat(3000) + "|\nx\n").contains("colspan=\"1000\""),
+    )
+}
+
+/// The size of the HTML of a table of `n` columns whose `n` rows have one cell.
+fn sizeOfSparse(n: Int64) -> Int64 {
+    return html("|a".repeat(n) + "|\n" + "|-".repeat(n) + "|\n" + "a\n".repeat(n)).byteLength
+}
+
+test "a table's HTML grows with its text" {
+    assert(sizeOfSparse(800) < 5 * sizeOfSparse(200))
 }
 
 test "a link leads where the page says, and its text says where" {
