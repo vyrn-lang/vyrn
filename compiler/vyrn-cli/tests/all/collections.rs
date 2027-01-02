@@ -149,3 +149,46 @@ fn main() -> Int64 {
         "a BitSet holds numbers below 17179869056, and 35184372088832 is not one",
     );
 }
+
+/// A record with the field `capacity` hid the argument of that name in the code `@columns`
+/// wrote.
+#[test]
+fn a_record_has_columns_whatever_its_fields_are_called() {
+    let said = prints(
+        r#"import { print } from "std/io"
+import { columns } from "std/collections/columns"
+
+@columns
+type Tank = { capacity: Int64, out: String, c: Int64, v: Int64, i: Int64 }
+
+fn main() -> Int64 {
+    let mut tanks = tankColumns(2)
+    pushTank(tanks, Tank { capacity: 1, out: "a", c: 2, v: 3, i: 4 })
+    print("\{tankAt(tanks, 0)}")
+    return 0
+}
+"#,
+    );
+    assert_eq!(said, "Tank { capacity: 1, out: a, c: 2, v: 3, i: 4 }\n");
+}
+
+#[test]
+fn columns_says_in_one_sentence_what_it_cannot_lay_out() {
+    for (row, why) in [
+        ("type Row = {}", "which has no field"),
+        ("type Row<T> = { a: T, b: Int64 }", "which is generic"),
+        ("type Row = Int64", "which is no record type"),
+        (
+            "type row = { a: Int64 }",
+            "a type name that begins with a capital",
+        ),
+    ] {
+        let said = refused(&format!(
+            "import {{ columns }} from \"std/collections/columns\"\n\n@columns\n{row}\n\n\
+             fn main() -> Int64 {{\n    return 0\n}}\n"
+        ));
+        assert!(said.contains(why), "{row}:\n{said}");
+        assert_eq!(said.lines().count(), 1, "{row}:\n{said}");
+        assert!(said.starts_with("main.vyrn:3:"), "{row}:\n{said}");
+    }
+}
