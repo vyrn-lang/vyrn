@@ -174,7 +174,12 @@ impl Tool {
                 eprint!("{said}");
                 Ok(())
             }
-            false => Err(format!("{of}: {tool} refused it\n{}", said.trim_end())),
+            false => {
+                // Microsoft's linker says why on its standard output.
+                let more = String::from_utf8_lossy(&out.stdout);
+                let said = format!("{more}{said}");
+                Err(format!("{of}: {tool} refused it\n{}", said.trim_end()))
+            }
         }
     }
 
@@ -252,6 +257,8 @@ impl Tool {
         // A function of the library is its own, also if it has the name of one that `vyrn`
         // links, such as libc's `times`.
         let flags: &[&str] = match () {
+            // Objects in a static library alone do not tell the linker which machine they are for.
+            _ if cfg!(all(windows, target_arch = "aarch64")) => &["-shared", "-Wl,/MACHINE:ARM64"],
             _ if cfg!(windows) => &["-shared"],
             _ if cfg!(target_os = "macos") => &["-shared", "-pthread"],
             _ => &["-shared", "-pthread", "-Wl,-Bsymbolic"],
@@ -297,6 +304,8 @@ const WRITTEN_FOR: &str = "//@ ";
 fn placed(said: &str, files: &[(String, String)]) -> String {
     let mut out = said.to_string();
     for (name, text) in files.iter().filter(|(_, text)| text.contains(WRITTEN_FOR)) {
+        // As a tool of this system writes the path.
+        let name = name.replace('/', std::path::MAIN_SEPARATOR_STR);
         let marks: Vec<Option<&str>> = (text.lines())
             .scan(None, |at, l| {
                 *at = l.trim_start().strip_prefix(WRITTEN_FOR).or(*at);

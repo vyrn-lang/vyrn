@@ -702,9 +702,18 @@ mod tests {
         assert!(some.contains("void w2c_vyrn_jsLog(struct w2c_vyrn* a0, u32 a1, u64 a2) {"));
         assert!(some.contains("f64 w2c_vyrn_jsNow(struct w2c_vyrn* a0) {"));
         // Only the non-void stub returns.
+<<<<<<< HEAD
         assert!(some.contains("    stop(\"extern `jsNow` is not available on this target\");"));
         assert!(some.contains("\");\n    return 0;\n}"), "f64 returns");
         assert!(some.contains("\");\n}"), "void does not");
+=======
+        assert!(some.contains("stop(\"extern `jsNow` is not available on this target\");"));
+        assert!(
+            some.contains(" target\");\n    return 0;\n}"),
+            "f64 returns"
+        );
+        assert!(some.contains(" target\");\n}"), "void does not");
+>>>>>>> pages-find-their-libraries
         // A forward declaration is not a prototype and must not become a stub.
         assert!(!some.contains("struct w2c_vyrn; {"));
     }

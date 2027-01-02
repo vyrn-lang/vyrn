@@ -102,7 +102,8 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
                         )
                     }
                     if first == "" { first = name.copy() }
-                    let folder = of.startsWith(".") || of.startsWith("/")
+                    // What `under` leaves as it is starts at a root or a drive.
+                    let folder = of.startsWith(".") || under("", of) == of
                     p.local = p.local || folder
                     let from = if folder { "path = \{quoted(under(s.folder, of))}" } else {
                         "version = \{quoted(of)}"
@@ -241,16 +242,14 @@ fn names(code: String, name: String) -> Bool {
 fn system(host: String) -> Array<String> {
     return match host {
         "windows" => [
-            "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-ladvapi32", "-lbcrypt",
+            "-lkernel32", "-lntdll", "-luserenv", "-lsynchronization", "-lws2_32", "-ldbghelp",
+            "-ladvapi32", "-lbcrypt",
         ],
         "macos" => [
             "-Wl,-dead_strip",
-            "-lSystem",
             "-liconv",
-            "-framework",
-            "CoreFoundation",
-            "-framework",
-            "Security",
+            "-Wl,-framework,CoreFoundation",
+            "-Wl,-framework,Security",
         ],
         _ => ["-Wl,--gc-sections", "-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"],
     }
