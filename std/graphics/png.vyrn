@@ -260,7 +260,9 @@ fn unpacked(head: Head, packed: Array<UInt8>, side: Side) -> Result<Image, Image
             size += (head.row(wide) + 1) * steps(head.high, p.y, p.down)
         }
     }
-    let mut raw = unzlib(packed, size)?
+    // Data for more rows than the head states is damage: the picture itself is not too large.
+    let Ok(stated) = unzlib(packed, size) else { return Err(Damaged) }
+    let mut raw = stated
     if raw.length != size {
         return Err(Damaged)
     }
@@ -376,6 +378,16 @@ test "a picture whose data has another checksum or header is refused" {
         assertEq(why(readPng(bent)), "the picture is damaged")
         assertEq(why(readPng(file)), "")
     }
+}
+
+test "a picture with data for more rows than it has is damaged" {
+    let mut file = png([1, 2, 3, 4], 2)
+    file[23] = 1
+    let sum = Int64(crc32(file.slice(12, 29)))
+    let mut bent = file.slice(0, 29)
+    putWord(bent, sum)
+    bent.append(file.slice(33, file.length))
+    assertEq(why(readPng(bent)), "the picture is damaged")
 }
 
 /// Why a picture was not read, or nothing.
