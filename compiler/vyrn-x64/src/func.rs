@@ -195,6 +195,7 @@ struct Cold {
     blocks: Vec<Block>,
 }
 
+#[derive(Default)]
 pub struct Code {
     pub bytes: Vec<u8>,
     pub relocs: Vec<Reloc>,

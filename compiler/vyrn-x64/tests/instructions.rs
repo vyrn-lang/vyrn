@@ -1167,11 +1167,14 @@ fn module() -> Cases {
     }
     f.instruction(&I::LocalGet(9)).instruction(&I::End);
     code.function(&f);
+    // No host calls this one, and one case does.
+    funcs.function(0);
+    code.function(&kept());
     let mut add = |name: String, f: Function| {
         exports.export(
             &format!("f{}", names.len()),
             ExportKind::Func,
-            2 + names.len() as u32,
+            3 + names.len() as u32,
         );
         names.push(name);
         funcs.function(0);
@@ -1224,11 +1227,13 @@ fn module() -> Cases {
         i64::MAX as u64,
     ]
     .map(|v| Shape::Constant(1, v));
-    // The first case has the index 2.
+    // The first case has the index 3.
     add("a long function".into(), long());
     for known in [-1, 0, 7, 99, 100, 1 << 40] {
-        add(format!("a long function of {known}"), calls(2, known));
+        add(format!("a long function of {known}"), calls(3, known));
     }
+    add("a value below a block".into(), kept());
+    add("a function called from one place".into(), only(2));
     for first in [true, false] {
         add(format!("an arm that fails, first {first}"), fails(first));
     }
@@ -1304,6 +1309,62 @@ fn long() -> Function {
             .instruction(&I::LocalSet(2));
     }
     f.instruction(&I::LocalGet(2)).instruction(&I::End);
+    f
+}
+
+/// A value made before a block that three ways lead out of, and behind it a jump that takes
+/// the value along. It has more operations than a function that stands in each caller.
+fn kept() -> Function {
+    let mut f = Function::new([(1, I64)]);
+    f.instruction(&I::LocalGet(0)).instruction(&I::LocalSet(2));
+    for k in 0..12 {
+        f.instruction(&I::LocalGet(2))
+            .instruction(&I::I64Const(k * 91 + 3))
+            .instruction(&I::I64Mul)
+            .instruction(&I::LocalGet(1))
+            .instruction(&I::I64Add)
+            .instruction(&I::LocalSet(2));
+    }
+    f.instruction(&I::Block(BlockType::Result(I64)))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::I64Sub)
+        .instruction(&I::Block(BlockType::Empty));
+    for (below, gives) in [(1, 5), (100, 6)] {
+        f.instruction(&I::LocalGet(1))
+            .instruction(&I::I64Const(below))
+            .instruction(&I::I64LtU)
+            .instruction(&I::If(BlockType::Empty))
+            .instruction(&I::LocalGet(2))
+            .instruction(&I::I64Const(gives))
+            .instruction(&I::I64Add)
+            .instruction(&I::LocalSet(2))
+            .instruction(&I::Br(1))
+            .instruction(&I::End);
+    }
+    f.instruction(&I::LocalGet(2))
+        .instruction(&I::I64Const(7))
+        .instruction(&I::I64Xor)
+        .instruction(&I::LocalSet(2))
+        .instruction(&I::End)
+        .instruction(&I::Br(0))
+        .instruction(&I::Unreachable)
+        .instruction(&I::End)
+        .instruction(&I::LocalGet(2))
+        .instruction(&I::I64Xor)
+        .instruction(&I::End);
+    f
+}
+
+/// The only call of the function `index`, whose result goes on into a sum.
+fn only(index: u32) -> Function {
+    let mut f = Function::new([]);
+    f.instruction(&I::LocalGet(1))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::Call(index))
+        .instruction(&I::I64Add)
+        .instruction(&I::End);
     f
 }
 

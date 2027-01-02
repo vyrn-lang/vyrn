@@ -123,8 +123,10 @@ impl<'a> Module<'a> {
                 _ => {}
             }
         }
-        m.small = (0..m.bodies.len())
-            .map(|k| Small::of(&m, k))
+        m.small = inline::called_once(&m)?
+            .into_iter()
+            .enumerate()
+            .map(|(k, only)| Small::of(&m, k, only))
             .collect::<Result<_, _>>()?;
         inline::specialize(&mut m)?;
         Ok(m)

@@ -145,11 +145,16 @@ fn finish_for<T: Target>(
         }
     }
 
-    // Where each piece of code lies in the program.
+    // Where each piece of code lies in the program. One that nothing calls, such as a
+    // function that stands in its callers, takes no room.
     let mut starts = Vec::new();
     let mut end = (HEAD + data.len()).next_multiple_of(64);
-    for c in &code {
+    let used = used(&code, first_c as usize, entries.iter().flatten().copied());
+    for (c, used) in code.iter_mut().zip(&used) {
         starts.push(end);
+        if !used {
+            *c = Code::default();
+        }
         end = (end + c.bytes.len()).next_multiple_of(16);
     }
     let mut own = head(m, stack, stack_pointer, nesting, |e| {
@@ -195,6 +200,21 @@ fn finish_for<T: Target>(
         Form::Pe => pe::with(host, &program),
         Form::MachO => macho::with(host, &program),
     }
+}
+
+/// Whether each piece of code can run: one of the `entries`, or what such a piece calls.
+/// From `own` on, symbols are the host's.
+fn used(code: &[Code], own: usize, entries: impl Iterator<Item = usize>) -> Vec<bool> {
+    let mut used = vec![false; code.len()];
+    let mut next: Vec<usize> = entries.collect();
+    while let Some(k) = next.pop() {
+        if std::mem::replace(&mut used[k], true) {
+            continue;
+        }
+        let calls = code[k].relocs.iter().map(|r| r.symbol as usize);
+        next.extend(calls.filter(|s| *s < own));
+    }
+    used
 }
 
 /// A program, ready to go behind its host.
