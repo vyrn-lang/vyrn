@@ -21,15 +21,23 @@ fn written(grammar: &Path) -> String {
     vyrn_syntax::parser(&g).expect("the grammar lowers").0
 }
 
-/// Runs `main` in a new directory that holds the two grammars this crate owns,
-/// under the free audit.
+/// Runs `main` beside the two grammars this crate owns.
 fn run_beside_the_grammars(stem: &str, main: &str) -> (Option<i32>, String) {
+    let grammars = [format_grammar(), grammar_dir().join("vyrn.syntax")].map(|g| {
+        let text = std::fs::read_to_string(&g).expect("the grammar reads");
+        (g.file_name().unwrap().to_str().unwrap().to_string(), text)
+    });
+    run_beside(stem, &grammars, main)
+}
+
+/// Runs `main` in a new directory that holds `grammars`, each a name and its text, under the
+/// free audit.
+fn run_beside(stem: &str, grammars: &[(String, String)], main: &str) -> (Option<i32>, String) {
     let dir = std::env::temp_dir().join(format!("vyrn-stdsyntax-{stem}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create the directory");
-    for grammar in [format_grammar(), grammar_dir().join("vyrn.syntax")] {
-        let name = grammar.file_name().expect("a file name");
-        std::fs::copy(&grammar, dir.join(name)).expect("copy the grammar");
+    for (name, text) in grammars {
+        std::fs::write(dir.join(name), text).expect("write the grammar");
     }
     std::fs::write(dir.join("main.vyrn"), main).expect("write the program");
     let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
@@ -175,4 +183,50 @@ fn a_catalogue_member_that_is_no_sentence_is_refused_at_the_catalogue() {
     let said = norm(&out.stderr);
     let want = "toy.errors/en.json:1:1: the catalogue's `expected` is no sentence: a sentence is a JSON string";
     assert!(said.contains(want), "{said}");
+}
+
+/// Two alternatives that start alike on each of 300 brackets: a parser that reads the inside
+/// again for each takes `2^300` steps. A lexical rule backtracks on its own, a syntactic one
+/// in an `@` and under an `&`.
+#[test]
+fn an_attempt_over_a_nested_rule_remembers_its_misses() {
+    let lexical = "document = nest\nnest = '(' nest ')' / '(' nest ']' / [0-9]+\n";
+    let syntactic = |round: &str, document: &str| {
+        format!(
+            "trivia = [ ]*\nDocument = {document}value:Nest\nNest = Round / Square / Num\n\
+             Round = {round}\nSquare = '(' inner:Nest ']'\nNum = text:number\nnumber = [0-9]+\n"
+        )
+    };
+    let grammars = [
+        lexical.to_string(),
+        syntactic("@('(' inner:Nest ')')", ""),
+        syntactic("&('(' Nest ')') '(' inner:Nest ')'", ""),
+        syntactic("@('(' inner:Nest ')')", "&Nest "),
+    ];
+    let mut main = String::from("import { syntax } from \"std/generator/syntax\"\n");
+    let mut calls = String::new();
+    let mut files = Vec::new();
+    for (i, g) in grammars.iter().enumerate() {
+        main += &format!("import {{ parseDocument as parse{i} }} from syntax(\"./g{i}.syntax\")\n");
+        for (text, says) in [
+            ("\\{open}1\\{close}", "read"),
+            ("\\{open}1\\{close})", "refused"),
+        ] {
+            calls += &format!(
+                "    match parse{i}(\"{text}\") {{\n        Ok(d) => print(\"{i} read, {says} asked\"),\n        \
+                 Err(e) => print(\"{i} refused, {says} asked\"),\n    }}\n"
+            );
+        }
+        let text = format!("syntax Nest{i}\n\nexpect ^Expected(token=token)\n\n{g}");
+        files.push((format!("g{i}.syntax"), text));
+    }
+    main += &format!(
+        "\nfn main() -> Int64 {{\n    let mut open = \"\"\n    let mut close = \"\"\n    for i in 0..150 {{\n        \
+         open = open + \"((\"\n        close = close + \"])\"\n    }}\n{calls}    return 0\n}}\n"
+    );
+    let (code, text) = run_beside("nested", &files, &with_imports(&main));
+    let want: String = (0..grammars.len())
+        .map(|i| format!("{i} read, read asked\n{i} refused, refused asked\n"))
+        .collect();
+    assert_eq!((code, text.as_str()), (Some(0), want.as_str()));
 }

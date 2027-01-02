@@ -22,6 +22,10 @@
 //! outside ASCII counts as a letter, which is what the loader's first-byte sets
 //! assume, so `alpha`, `alnum` and a word's boundary read no Unicode table.
 //!
+//! An attempt that can read its own rule again, such as an alternative, an `@e` or an `&e`
+//! over a nested rule, remembers where it missed in `p.tried`. Without that, a text of `n`
+//! nested brackets that two alternatives start alike on takes `2^n` steps.
+//!
 //! The statements each expression writes compute a Vyrn expression with no side
 //! effect, which [`Writer::hit`] returns and its caller reads at once.
 
@@ -86,6 +90,11 @@ pub fn parser(g: &Grammar) -> Result<(String, Vec<Island>), Refused> {
         looking: 0,
         into: None,
         muts: BTreeSet::new(),
+        reach: (0..g.rules.len() as u32)
+            .map(|r| reached_from(g, RuleId(r)))
+            .collect(),
+        looked: looked(g),
+        sites: 0,
     };
     for &r in &rules {
         w.rule(r)?;
@@ -195,6 +204,48 @@ fn callees(e: &E) -> Vec<RuleId> {
         _ => {}
     });
     out
+}
+
+/// The rules `r` calls, in any number of steps.
+fn reached_from(g: &Grammar, r: RuleId) -> BTreeSet<u32> {
+    let (mut seen, mut todo) = (BTreeSet::new(), callees(&g.body(r).body));
+    while let Some(r) = todo.pop() {
+        if seen.insert(r.0) {
+            todo.extend(callees(&g.body(r).body));
+        }
+    }
+    seen
+}
+
+/// The rules the predicates of `g` read, in any number of steps.
+fn looked(g: &Grammar) -> BTreeSet<u32> {
+    let mut out: BTreeSet<u32> = g.rule("token").map(|r| r.0).into_iter().collect();
+    for rule in &g.rules {
+        walk(&rule.body, &mut |e| {
+            let tests: &[&E] = match e {
+                E::And(x) | E::Not(x) | E::List(_, _, x) => &[x],
+                E::Many(_, x, Recover::Decl(y)) => &[x, y],
+                E::Many(_, x, _) => &[x],
+                _ => &[],
+            };
+            out.extend(tests.iter().flat_map(|x| callees(x)).map(|r| r.0));
+        });
+    }
+    let more: Vec<u32> = (out.iter().flat_map(|&r| reached_from(g, RuleId(r)))).collect();
+    out.extend(more);
+    out
+}
+
+/// Whether `e` itself records a refusal and goes on.
+fn records(e: &E) -> bool {
+    let mut hit = false;
+    walk(e, &mut |x| {
+        hit |= matches!(
+            x,
+            E::Skip(_) | E::Many(_, _, Recover::Stmt | Recover::Decl(_))
+        );
+    });
+    hit
 }
 
 /// The rules the written module holds, in file order: what `starts` reach, and
@@ -458,6 +509,12 @@ struct Writer<'g> {
     into: Option<String>,
     /// The mutable locals of the function being written.
     muts: BTreeSet<String>,
+    /// The rules each rule calls, in any number of steps.
+    reach: Vec<BTreeSet<u32>>,
+    /// The rules a predicate reads, in any number of steps.
+    looked: BTreeSet<u32>,
+    /// The attempts that remember their misses, so far.
+    sites: usize,
 }
 
 impl Writer<'_> {
@@ -770,8 +827,9 @@ impl Writer<'_> {
         let flags: String = (self.g.flags.iter())
             .map(|f| format!(", {f}: false"))
             .collect();
+        let tried = if self.sites > 0 { ", tried: [:]" } else { "" };
         self.line(format!(
-            "let mut p = Parse {{ pos: 0, last: 0, stop: text.byteLength, oplen: 0, quiet: 0, looking: 0, depth: 0, refused: false, errors: []{flags} }}"
+            "let mut p = Parse {{ pos: 0, last: 0, stop: text.byteLength, oplen: 0, quiet: 0, looking: 0, depth: 0, refused: false, errors: []{flags}{tried} }}"
         ));
         if rule.syntactic && self.g.rule("trivia").is_some() {
             self.line("lexTrivia(text, p)");
@@ -861,10 +919,13 @@ export fn parsed{name}(text: {island}) -> {ty} {{
         for f in &g.flags {
             let _ = writeln!(head, "    {f}: Bool,");
         }
+        if self.sites > 0 {
+            head.push_str("    tried: Map<Int64, Int64>,\n");
+        }
         head.push_str("}\n\n");
         let mut text = self.o;
         // Each helper calls only helpers later in the list, so one pass finds them.
-        for (name, body) in helpers(g, &self.rows) {
+        for (name, body) in helpers(g, &self.rows, self.sites) {
             if text.contains(&format!("{name}(")) {
                 text.push_str(&body);
                 text.push('\n');
@@ -991,10 +1052,10 @@ export fn parsed{name}(text: {island}) -> {ty} {{
             None => &v[i],
         };
         if tests.is_empty() {
-            return self.put_into(h, x);
+            return self.attempt(h, x);
         }
         self.open(format!("if {} {{", tests.join(" && ")));
-        self.put_into(h, x)?;
+        self.attempt(h, x)?;
         self.close();
         Ok(())
     }
@@ -1026,6 +1087,73 @@ export fn parsed{name}(text: {island}) -> {ty} {{
         }
         let h = self.local("h");
         self.line(format!("let mut {h} = {hit}"));
+        Ok(h)
+    }
+
+    /// The number of the attempt at `x`, where it has to remember its misses: `x` reads the
+    /// rule being written again. An `x` that records a refusal and goes on does so each time.
+    fn site(&mut self, x: &E) -> Option<usize> {
+        let calls = callees(x);
+        let again = |r: &RuleId| *r == self.at || self.reach[r.0 as usize].contains(&self.at.0);
+        // `attemptAt` packs the number, the depth and the flags into 31 bits.
+        let depths = self.g.nest_limit.as_ref().map_or(0, |n| u64::from(n.0)) + 1;
+        let fits = self.sites < 4094
+            && self.g.flags.len() < 18
+            && ((depths * 4096) << (self.g.flags.len() + 1)) < 1 << 31;
+        if !fits || !calls.iter().any(again) {
+            return None;
+        }
+        let under = calls.iter().flat_map(|r| {
+            let more = self.reach[r.0 as usize].iter();
+            more.copied().chain([r.0])
+        });
+        let speaks = |r: u32| records(&self.g.body(RuleId(r)).body);
+        if records(x) || under.into_iter().any(speaks) {
+            return None;
+        }
+        self.sites += 1;
+        Some(self.sites - 1)
+    }
+
+    /// Whether a miss of `x` can come after it read a rule. In a syntactic rule one does only
+    /// under a predicate, since it refuses elsewhere. An `@e` remembers on its own.
+    fn backs(&self, x: &E) -> bool {
+        let looks = self.looking > 0 || self.looked.contains(&self.at.0);
+        !matches!(x, E::Try(_)) && (looks || !self.syntactic())
+    }
+
+    /// Writes the attempt at `x` that a miss of leaves the rule to go on, so that the flag `h`,
+    /// declared and false, says whether it matched.
+    fn attempt(&mut self, h: &str, x: &E) -> Result<(), Refused> {
+        let site = if self.backs(x) { self.site(x) } else { None };
+        let Some(site) = site else {
+            return self.put_into(h, x);
+        };
+        self.open(format!("if !missed(p, {site}) {{"));
+        self.put_into(h, x)?;
+        self.open(format!("if !{h} && !p.refused {{"));
+        self.line(format!("remember(text, p, {site})"));
+        self.close();
+        self.close();
+        Ok(())
+    }
+
+    /// Whether [`Self::attempt`] at `x` remembers.
+    fn remembers(&mut self, x: &E) -> bool {
+        let before = self.sites;
+        let site = self.backs(x) && self.site(x).is_some();
+        self.sites = before;
+        site
+    }
+
+    /// [`Self::attempt`] with a flag of its own, where it remembers; `x` alone otherwise.
+    fn attempted(&mut self, x: &E) -> Result<String, Refused> {
+        if !self.remembers(x) {
+            return self.hit(x);
+        }
+        let h = self.local("h");
+        self.line(format!("let mut {h} = false"));
+        self.attempt(&h, x)?;
         Ok(h)
     }
 
@@ -1088,7 +1216,14 @@ export fn parsed{name}(text: {island}) -> {ty} {{
             E::Seq(v) if v.is_empty() => "true".into(),
             E::Seq(v) => self.seq(v, true)?,
             E::Alt(v) => {
+                let site = self.remembers(&v[0]);
                 let h = match self.guard_of(v, 0) {
+                    _ if site => {
+                        let h = self.local("h");
+                        self.line(format!("let mut {h} = false"));
+                        self.put_alt(&h, v, 0)?;
+                        h
+                    }
                     Some(_) => {
                         let h = self.local("h");
                         self.line(format!("let mut {h} = false"));
@@ -1113,7 +1248,7 @@ export fn parsed{name}(text: {island}) -> {ty} {{
                 h
             }
             E::Opt(x) => {
-                self.hit(x)?;
+                self.attempted(x)?;
                 "!p.refused".into()
             }
             E::And(x) => self.look(x)?,
@@ -1121,12 +1256,25 @@ export fn parsed{name}(text: {island}) -> {ty} {{
             E::Try(x) => {
                 let (q, l) = self.save();
                 let h = self.local("h");
+                let site = self.site(x);
+                match site {
+                    Some(site) => {
+                        self.line(format!("let mut {h} = false"));
+                        self.open(format!("if !missed(p, {site}) {{"));
+                    }
+                    None => {}
+                }
                 self.line("p.quiet = p.quiet + 1");
-                self.put(&format!("let {h} = "), x)?;
+                let head = if site.is_some() { "" } else { "let " };
+                self.put(&format!("{head}{h} = "), x)?;
                 self.line("p.quiet = p.quiet - 1");
                 self.open(format!("if !{h} {{"));
                 self.line("p.refused = false");
                 self.restore(&q, &l);
+                if let Some(site) = site {
+                    self.line(format!("remember(text, p, {site})"));
+                    self.close();
+                }
                 self.close();
                 h
             }
@@ -1477,7 +1625,7 @@ export fn parsed{name}(text: {island}) -> {ty} {{
         }
         let q = self.local("q");
         self.line(format!("let {q} = p.pos"));
-        let hit = self.hit(x)?;
+        let hit = self.attempted(x)?;
         self.open(format!("if !{hit} || p.pos == {q} {{"));
         self.line("break");
         self.close();
@@ -1510,15 +1658,32 @@ export fn parsed{name}(text: {island}) -> {ty} {{
         }
         let (q, l) = self.save();
         let h = self.local("h");
+        // A predicate remembers a match too: under the next number.
+        let site = self.site(x);
+        if let Some(site) = site {
+            self.sites += 1;
+            self.line(format!("let mut {h} = missed(p, {})", site + 1));
+            self.open(format!("if !{h} && !missed(p, {site}) {{"));
+        }
         self.line("p.looking = p.looking + 1");
         self.line("p.quiet = p.quiet + 1");
         self.looking += 1;
-        self.put(&format!("let {h} = "), x)?;
+        let head = if site.is_some() { "" } else { "let " };
+        self.put(&format!("{head}{h} = "), x)?;
         self.looking -= 1;
         self.line("p.looking = p.looking - 1");
         self.line("p.quiet = p.quiet - 1");
         self.line("p.refused = false");
         self.restore(&q, &l);
+        if let Some(site) = site {
+            self.open(format!("if {h} {{"));
+            self.line(format!("remember(text, p, {})", site + 1));
+            self.ind -= 1;
+            self.open("} else {");
+            self.line(format!("remember(text, p, {site})"));
+            self.close();
+            self.close();
+        }
         Ok(h)
     }
 
@@ -1965,7 +2130,21 @@ fn union(o: &mut String, name: &str, cases: &[(String, String)]) {
 }
 
 /// The helpers a written module may call, each before the helpers it calls.
-fn helpers(g: &Grammar, rows: &BTreeMap<Rc<str>, Vec<Rc<str>>>) -> Vec<(&'static str, String)> {
+fn helpers(
+    g: &Grammar,
+    rows: &BTreeMap<Rc<str>, Vec<Rc<str>>>,
+    sites: usize,
+) -> Vec<(&'static str, String)> {
+    let mut state = format!("    let mut state = p.depth * {sites} + site\n");
+    for f in ["p.looking > 0".to_string()]
+        .into_iter()
+        .chain(g.flags.iter().map(|f| format!("p.{f}")))
+    {
+        let _ = write!(
+            state,
+            "    state = state * 2\n    if {f} {{\n        state = state + 1\n    }}\n"
+        );
+    }
     let trivia = match g.rule("trivia").is_some() {
         true => "    lexTrivia(text, p)\n",
         false => "",
@@ -2024,6 +2203,43 @@ fn helpers(g: &Grammar, rows: &BTreeMap<Rc<str>, Vec<Rc<str>>>) -> Vec<(&'static
         }
     }
     vec![
+        (
+            "missed",
+            "/// Whether the attempt `site` missed here before, with all that it reads the same.
+fn missed(p: Parse, site: Int64) -> Bool {
+    if p.tried.length == 0 {
+        return false
+    }
+    if let Some(at) = p.tried[attemptAt(p, site)] {
+        return at == p.last * 4294967296 + p.stop
+    }
+    return false
+}
+"
+            .into(),
+        ),
+        (
+            "remember",
+            "/// Keeps that the attempt `site` missed here. A text of 2 GB or more is not kept: its
+/// offsets share one number.
+fn remember(text: String, p: modify Parse, site: Int64) {
+    if text.byteLength < 2147483648 {
+        p.tried[attemptAt(p, site)] = p.last * 4294967296 + p.stop
+    }
+}
+"
+            .into(),
+        ),
+        (
+            "attemptAt",
+            format!(
+                "/// The attempt `site` at the cursor, with the depth and the flags it reads.
+fn attemptAt(p: Parse, site: Int64) -> Int64 {{
+{state}    return state * 4294967296 + p.pos
+}}
+"
+            ),
+        ),
         (
             "syncToStatement",
             "/// Skips a failed statement's tokens to a token on a new line at this block's
