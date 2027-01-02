@@ -14500,9 +14500,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         }
                     }
                     self.core_releases(m, b)?;
-                    // Every region scope this return leaves pops rather than frees: a value
-                    // built in a region points into the arena, and the caller owns it.
-                    self.exit_regions_above(b, 0, false)?;
+                    // A value built in a region points into the arena, and the caller owns it,
+                    // so a region this return leaves is freed only where the value owns no
+                    // heap.
+                    let frees = !self.owns_heap(&self.ret_ty);
+                    self.exit_regions_above(b, 0, frees)?;
                     b.ins(&Instruction::Br(self.depth));
                 }
                 // An exit's releases run after the read it hands back: the value is on the
