@@ -83,7 +83,7 @@ fn fixedLengths() -> Array<Int64> {
 
 /// The code of each symbol, its first bit lowest, for symbols of these code
 /// lengths: codes of one length count up in symbol order (section 3.2.2).
-export to "std/graphics/webp/lossless" fn codesOf(lengths: Array<Int64>) -> Array<Int64> {
+fn codesOf(lengths: Array<Int64>) -> Array<Int64> {
     let mut next = Array.filled(16, 0)
     for l in lengths {
         next[l] = next[l] + 1
@@ -625,7 +625,7 @@ impl BitReader {
 }
 
 /// How many of these lengths, each below 16, are 0, 1, 2 and so on.
-fn lengthCounts(lengths: Array<Int64>) -> Array<Int64, 16> {
+export to "std/graphics/webp/lossless" fn lengthCounts(lengths: Array<Int64>) -> Array<Int64, 16> {
     let mut out: Array<Int64, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for l in lengths {
         out[l] += 1
@@ -635,7 +635,7 @@ fn lengthCounts(lengths: Array<Int64>) -> Array<Int64, 16> {
 
 /// How many values of 15 bits start with no code of these lengths, or a number below 0 if two codes
 /// start alike.
-fn freeValues(counts: Array<Int64, 16>) -> Int64 {
+export to "std/graphics/webp/lossless" fn freeValues(counts: Array<Int64, 16>) -> Int64 {
     let mut free = 1 << 15
     for l in 1..16 {
         free -= counts[l] << 15 - l
@@ -650,7 +650,7 @@ fn freeValues(counts: Array<Int64, 16>) -> Int64 {
 /// A code longer than `first` has `place << 8 | 16 | n` there. The `n` bits after those choose an
 /// entry from `place` on, whose `bits` count from there. Such a second table is as small as its codes
 /// let it be, so the work is in step with the number of symbols and `1 << first`.
-fn addTable(
+export to "std/graphics/webp/lossless" fn addTable(
     table: modify Array<UInt32>,
     lengths: Array<Int64>,
     counts: Array<Int64, 16>,

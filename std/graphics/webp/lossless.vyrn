@@ -2,7 +2,7 @@
 export module to "std/graphics/webp"
 
 import { readUInt } from "std/bytes"
-import { codesOf } from "std/compression/deflate"
+import { addTable, freeValues, lengthCounts } from "std/compression/deflate"
 
 // ---- bits ----
 
@@ -68,61 +68,24 @@ fn symbol(s: modify Bits, table: Array<UInt32>, code: Int64) -> Int64 {
     return f >> 8
 }
 
-/// Adds the table of a code to `table`, in which symbol `s` has a code of `lengths[s]` bits. An entry
-/// is `symbol << 8 | bits`, or `place << 8 | 16 | bits` for the second table of longer codes, which
-/// `bits` more bits look into. Answers `false` if the lengths form no code: two codes start alike, or
-/// some bits start none.
-fn addTable(table: modify Array<UInt32>, lengths: Array<Int64>) -> Bool {
-    let first = 1 << firstBits()
-    let mut room = 1 << 15
-    let mut used = 0
-    let mut last = 0
-    for s in 0..lengths.length {
-        if lengths[s] > 0 {
-            room -= 1 << 15 - lengths[s]
-            used += 1
-            last = s
-        }
-    }
-    if used == 1 {
+/// Adds the table of a code to `table` if `keep`. Answers `false` if the lengths form no code: two
+/// codes start alike, or some bits start none.
+fn addCode(table: modify Array<UInt32>, lengths: Array<Int64>, keep: Bool) -> Bool {
+    let counts = lengthCounts(lengths)
+    if lengths.length - counts[0] == 1 {
         // The one symbol takes no bits.
-        for _ in 0..first {
-            table.push(UInt32(last << 8))
+        for s in 0..lengths.length {
+            if keep && lengths[s] > 0 {
+                table.append(Array.filled(1 << firstBits(), UInt32(s << 8)))
+            }
         }
         return true
     }
-    if room != 0 {
+    if freeValues(counts) != 0 {
         return false
     }
-    let codes = codesOf(lengths)
-    // How many bits more the longest code takes that starts with each first bits.
-    let mut more = Array.filled(first, 0)
-    for s in 0..lengths.length {
-        let head = codes[s] & first - 1
-        let n = lengths[s] - firstBits()
-        more[head] = if n > more[head] { n } else { more[head] }
-    }
-    let start = table.length
-    let mut size = first
-    for n in more {
-        table.push(if n > 0 { UInt32(size << 8 | 16 | n) } else { 0 })
-        size += if n > 0 { 1 << n } else { 0 }
-    }
-    for _ in first..size {
-        table.push(0)
-    }
-    for s in 0..lengths.length {
-        let head = codes[s] & first - 1
-        // The table that the code ends in, its size, and where the code starts in it.
-        let long = lengths[s] > firstBits()
-        let from = if long { start + Int64(table[start + head] >> 8) } else { start }
-        let to = if long { 1 << more[head] } else { first }
-        let n = if long { lengths[s] - firstBits() } else { lengths[s] }
-        let mut i = if long { codes[s] >> firstBits() } else { codes[s] }
-        while n > 0 && i < to {
-            table[from + i] = UInt32(s << 8 | n)
-            i += 1 << n
-        }
+    if keep {
+        addTable(table, lengths, counts, firstBits())
     }
     return true
 }
@@ -132,25 +95,31 @@ fn lengthOrder() -> Array<Int64, 19> {
     return [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 }
 
-/// Reads a code of `symbols` symbols and adds its table to `table`. Answers `false` if it is damaged.
+/// Reads a code of `symbols` symbols and adds its table to `table` if `keep`. Answers `false` if it is
+/// damaged.
 fn readCode(
     s: modify Bits,
     data: Array<UInt8>,
     table: modify Array<UInt32>,
     symbols: Int64,
+    keep: Bool,
 ) -> Bool {
-    let mut lengths = Array.filled(symbols, 0)
+    // Up to the last symbol that the code states. The others have no code.
+    let mut lengths: Array<Int64> = []
     if s.take(data, 1) == 1 {
         // One or two symbols, as they are. One that does not exist has no code.
         let two = s.take(data, 1) == 1
         let short = s.take(data, 1) == 0
         for n in 0..if two { 2 } else { 1 } {
             let v = s.take(data, if short && n == 0 { 1 } else { 8 })
+            while v < symbols && lengths.length <= v {
+                lengths.push(0)
+            }
             if v < symbols {
                 lengths[v] = 1
             }
         }
-        return addTable(table, lengths)
+        return addCode(table, lengths, keep)
     }
     let order = lengthOrder()
     let mut own = Array.filled(19, 0)
@@ -158,7 +127,7 @@ fn readCode(
         own[order[k]] = s.take(data, 3)
     }
     let mut lengthTable: Array<UInt32> = []
-    if !addTable(lengthTable, own) {
+    if !addCode(lengthTable, own, true) {
         return false
     }
     // How many lengths are stated. The rest are 0.
@@ -171,14 +140,12 @@ fn readCode(
         }
     }
     let mut old = 8
-    let mut at = 0
-    while at < symbols && left > 0 {
+    while lengths.length < symbols && left > 0 {
         left -= 1
         s.fill(data)
         let v = symbol(s, lengthTable, 0)
         if v < 16 {
-            lengths[at] = v
-            at += 1
+            lengths.push(v)
             old = if v > 0 { v } else { old }
         } else {
             let n = match v {
@@ -186,16 +153,15 @@ fn readCode(
                 17 => 3 + s.take(data, 3),
                 _ => 11 + s.take(data, 7),
             }
-            if at + n > symbols {
+            if lengths.length + n > symbols {
                 return false
             }
-            for i in at..at + n {
-                lengths[i] = if v == 16 { old } else { 0 }
+            for _ in 0..n {
+                lengths.push(if v == 16 { old } else { 0 })
             }
-            at += n
         }
     }
-    return addTable(table, lengths)
+    return addCode(table, lengths, keep)
 }
 
 /// The codes of a picture. A group is five codes: of green, lengths and remembered colors, of red, of
@@ -240,16 +206,10 @@ fn readCodes(
         used[Int64(g)] = true
     }
     for g in 0..count {
-        let start = codes.table.length
         for symbols in [280 + remembered, 256, 256, 256, 40] {
             codes.starts.push(codes.table.length)
-            if s.ended() || !readCode(s, data, codes.table, symbols) {
+            if s.ended() || !readCode(s, data, codes.table, symbols, used[g]) {
                 return None
-            }
-        }
-        if !used[g] {
-            while codes.table.length > start {
-                codes.table.pop()
             }
         }
     }

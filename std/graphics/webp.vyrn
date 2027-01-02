@@ -2,13 +2,14 @@
 ///
 /// The pixels are those that Google's own decoder gives. An animated WebP is not read.
 
-import { assertEq } from "std/assert"
+import { assert, assertEq } from "std/assert"
 import { readUInt } from "std/bytes"
-import { Damaged, TooLarge } from "std/compression/deflate"
+import { BitWriter, Damaged, TooLarge, inflate } from "std/compression/deflate"
 import { base64DecodeBytes } from "std/encoding"
 import { Image, ImageError, Unsupported } from "std/graphics/image"
 import { readLossless } from "std/graphics/webp/lossless"
 import { readLossy } from "std/graphics/webp/lossy"
+import { monotonic } from "std/time"
 
 /// The number in the four bytes at `at`, the lowest first, or -1 if they are not there.
 fn wordAt(data: Array<UInt8>, at: Int64) -> Int64 {
@@ -247,4 +248,43 @@ test "a file that states too low a size for its picture is read" {
     assertEq(whole, known(Ok(Image { wide: 1, high: 1, pixels: [0xffff_0000] })))
     file[16] = 0
     assertEq(known(readWebp(file)), whole)
+}
+
+/// The bytes of `data` and then the bits of `start` and, 2,000 times, of `text`, written as 0
+/// and 1. A zero byte ends them.
+fn withBits(data: consume Array<UInt8>, start: String, text: String) -> Array<UInt8> {
+    let mut b = BitWriter.after(data)
+    for v in bytes("\{start}\{text.repeat(2000)}") {
+        b.put(Int64(v & 1), 1)
+    }
+    b.put(0, 8)
+    b.flush()
+    return consume b.out
+}
+
+test "a code costs in step with the bits that state it, however many symbols it may have" {
+    // A picture of one pixel: 2,000 groups of five codes, of which it uses the last. Each code may have up
+    // to 2,328 symbols and states the lengths of two.
+    let start = "011101100001011111001110111100000100010001000"
+    let group = "0000000010000010010000000".repeat(5)
+    let picture = withBits([47, 0, 0, 0, 0], start, group)
+    // Blocks of std/compression/deflate that state 16 codes of 4 bits are the measure.
+    let blocks = withBits(
+        [],
+        "",
+        "001000000000000011000000101100000000000000000000001101011111111000111011110110110001101111",
+    )
+    let mut ours = 1 << 62
+    let mut theirs = 1 << 62
+    for _ in 0..5 {
+        let a = monotonic()
+        assert(readLossless(picture, 5, picture.length, 1, 1) != None)
+        let b = monotonic()
+        assertEq((inflate(blocks, 0) ?? []).length, 0)
+        let c = monotonic()
+        ours = if (b - a).toNanos() < ours { (b - a).toNanos() } else { ours }
+        theirs = if (c - b).toNanos() < theirs { (c - b).toNanos() } else { theirs }
+    }
+    // A byte costs as much in both.
+    assert(ours * blocks.length < theirs * picture.length * 3)
 }
