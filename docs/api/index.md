@@ -145,7 +145,6 @@
 - [std/web/compressed](std/web/compressed.md) — Compressed answers: `compressed` gives a response the coding its client
 - [std/web/connect-rpc](std/web/connect-rpc.md) — Connect wire compatibility as a library, built on
 - [std/web/cookies](std/web/cookies.md) — Cookies: the ones a request sends, and the `Set-Cookie` line of a response.
-- [std/web/csrf](std/web/csrf.md) — CSRF tokens: proof that a form or a request came from a page this server
 - [std/web/dom](std/web/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
 - [std/web/forms](std/web/forms.md) — The form a request sends: its text fields and its uploaded files.
 - [std/web/graphql](std/web/graphql.md) — The contract as a GraphQL SDL document, built on

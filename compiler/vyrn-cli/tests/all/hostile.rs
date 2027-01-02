@@ -397,21 +397,6 @@ fn sent(line: String) -> Request {
 }
 
 #[test]
-fn csrf_tokens_of_any_length() {
-    grows_with_its_text(
-        "hostile-csrf",
-        r#"import { CsrfKey, csrfValid } from "std/web/csrf"
-
-fn refused(text: String) -> Int64 {
-    let key: CsrfKey = Array.filled(32, UInt8(1))
-    return if csrfValid(key, "ann", text) { 0 } else { 1 }
-}"#,
-        &[("digits", r#""A".repeat(n)"#)],
-        "refused(text)",
-    );
-}
-
-#[test]
 fn a_stored_password_of_any_text() {
     grows_with_its_text(
         "hostile-password",
@@ -840,7 +825,6 @@ fn a_header_of_many_parts() {
         "hostile-header",
         r#"import { formOf } from "std/web/forms"
 import { cookies } from "std/web/cookies"
-import { csrfValid } from "std/web/csrf"
 import { compressed } from "std/web/compressed"
 import { Request, Response } from "std/http"
 
@@ -849,7 +833,6 @@ fn sizeOf(name: String, text: String) -> Int64 {
     return match name {
         "cookie" => 1 + cookies(req).length,
         "accept-encoding" => compressed(req, Response.text(200, "text/plain", "x".repeat(2000))).body.length,
-        "x-csrf-token" => if csrfValid(bytes("0123456789012345678901234567890123456789"), "s", text) { 0 } else { 1 },
         _ => match formOf(req) {
             Ok(_) => 1,
             Err(refused) => refused.status,
@@ -859,7 +842,6 @@ fn sizeOf(name: String, text: String) -> Int64 {
         &[
             ("cookie", r#""a=b; ".repeat(n / 5)"#),
             ("accept-encoding", r#""a;q=1,".repeat(n / 6)"#),
-            ("x-csrf-token", r#""A".repeat(n)"#),
             (
                 "content-type",
                 r#""multipart/form-data; " + "a=\"\\\";".repeat(n / 6)"#,

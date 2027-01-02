@@ -22,7 +22,7 @@ import { zstd } from "std/compression/zstd"
 ///
 /// Leave a page alone that repeats what the request sent beside a secret that stays the
 /// same: its size then tells an attacker about the secret (BREACH). Such a page says
-/// `Cache-Control: no-transform`. A token of `std/web/csrf` differs on each page.
+/// `Cache-Control: no-transform`.
 export fn compressed(req: Request, r: consume Response) -> Response {
     // The range of a 206 counts bytes of the body without a coding (RFC 9110, section 14.4).
     if r.status == 304 {

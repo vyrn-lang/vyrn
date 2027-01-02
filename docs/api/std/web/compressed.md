@@ -24,4 +24,4 @@ it is no part of a file (206).
 
 Leave a page alone that repeats what the request sent beside a secret that stays the
 same: its size then tells an attacker about the secret (BREACH). Such a page says
-`Cache-Control: no-transform`. A token of `std/web/csrf` differs on each page.
+`Cache-Control: no-transform`.

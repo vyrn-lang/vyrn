@@ -222,7 +222,7 @@ Site {
                 Group {
                     name: "Security",
                     icon: "bookmark",
-                    modules: ["crypto", "password", "uuid", "web/csrf"],
+                    modules: ["crypto", "password", "uuid"],
                 },
                 Group {
                     name: "Web",
@@ -475,7 +475,8 @@ Site {
         Moved { from: "/docs/std/connect", to: "/docs/std/web/connect-rpc" },
         Moved { from: "/docs/std/contract", to: "/docs/std/generator/contract" },
         Moved { from: "/docs/std/cookies", to: "/docs/std/web/cookies" },
-        Moved { from: "/docs/std/csrf", to: "/docs/std/web/csrf" },
+        Moved { from: "/docs/std/csrf", to: "/web/server" },
+        Moved { from: "/docs/std/web/csrf", to: "/web/server" },
         Moved { from: "/docs/std/deflate", to: "/docs/std/compression/deflate" },
         Moved { from: "/docs/std/deque", to: "/docs/std/collections/deque" },
         Moved { from: "/docs/std/desktop-views", to: "/docs/std/desktop/components" },
