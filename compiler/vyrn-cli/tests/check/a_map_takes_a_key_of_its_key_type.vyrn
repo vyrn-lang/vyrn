@@ -1,0 +1,30 @@
+// A key is a value of the map's key type, as an argument is of its
+// parameter's: `Id<Order>` has the fields of `Id<User>` and is another type.
+// A value of a refinement's base goes in, checked by its rule.
+type User = { name: String }
+
+type Order = { total: Int64 }
+
+type Id<T> = { n: Int64 }
+
+type Port = Int64 where value > 0
+
+fn takes(ports: modify Map<Port, Int64>, p: Port, n: Int64) {
+    ports[p] = 1
+    ports[n] = 2
+    ports.remove(n)
+}
+
+fn main() -> Int64 {
+    let order: Id<Order> = Id { n: 1 }
+    let mut names: Map<Id<User>, Int64> = [Id { n: 1 }: 4]
+    names[Id { n: 2 }] = 5
+    names[order] = 6
+    return names.length
+}
+
+fn reads(names: modify Map<Id<User>, Int64>, order: Id<Order>) -> Int64 {
+    let known = names.has(order)
+    names.remove(order)
+    return names[order] ?? 0
+}

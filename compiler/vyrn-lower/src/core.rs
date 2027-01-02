@@ -6346,13 +6346,9 @@ impl<'a> Builder<'a> {
             _ if shape == Type::Err => None,
             Some((kp, vp)) if kp.names_entry() => {
                 let (key, val) = (kp.take(&mut shape), vp.take(&mut shape));
-                let k = ity.map(|t| vyrn_frontend::types::resolve(&t, decls));
+                let k = ity.filter(|t| *vyrn_frontend::types::resolved(t, decls) != Type::Err);
                 match (k, vty) {
-                    // Both at their base, as a lookup takes its key.
-                    (Some(k), _)
-                        if k != Type::Err
-                            && !coercible(&k, &vyrn_frontend::types::resolve(&key, decls)) =>
-                    {
+                    (Some(k), _) if !coercible(&k, &key) => {
                         let ([key, k], []) = sp.say([&key, &k], []);
                         Some((rule!(MapStoreKey, name, key, k), index))
                     }

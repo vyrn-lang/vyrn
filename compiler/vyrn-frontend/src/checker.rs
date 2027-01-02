@@ -3367,7 +3367,7 @@ impl<'a> Checker<'a> {
                 let at = tys.iter().position(Option::is_none)?;
                 Some(crate::types::substitute(&g.params.get(at)?.ty, &solved))
             });
-            if let Some(want) = want.filter(|w| !self.key_fits(vty, w)) {
+            if let Some(want) = want.filter(|w| !self.coercible(vty, w)) {
                 return Err(cerr!(line, LetValueType, want, got = vty));
             }
         }
@@ -3381,10 +3381,6 @@ impl<'a> Checker<'a> {
         (self.resolve_fn(name).map(|d| &self.functions[d.index()]))
             .or_else(|| self.intrinsics.iter().find(|g| g.name == *name))
             .or_else(|| crate::prelude::method_decl(name))
-    }
-
-    fn key_fits(&self, k: &Type, key: &Type) -> bool {
-        self.coercible(&self.base(k), &self.base(key))
     }
 
     fn coercible(&self, from: &Type, to: &Type) -> bool {
@@ -5784,10 +5780,7 @@ impl<'a> Checker<'a> {
                                 },
                             };
                         let i = self.expr(index, scope, Some(&key), Some(ret))?;
-                        let fits = match entry {
-                            true => self.key_fits(&i, &key),
-                            false => self.coercible(&i, &key),
-                        };
+                        let fits = self.coercible(&i, &key);
                         if !fits && !matches!(self.base(&i), Type::Err) {
                             return Ok(());
                         }
@@ -6066,17 +6059,18 @@ impl<'a> Checker<'a> {
             Some(parts) => parts,
         };
         let key = kp.take(&mut base);
-        let k = self.base(&self.expr(index, scope, Some(&key), fn_ret)?);
-        if matches!(k, Type::Err) {
+        let k = self.expr(index, scope, Some(&key), fn_ret)?;
+        if matches!(self.base(&k), Type::Err) {
             return Ok(Type::Err);
         }
         if !kp.names_entry() {
+            let k = self.base(&k);
             return match k == key {
                 true => Ok(item.take(&mut base)),
                 false => Err(cerr!(line, IndexType, i = k)),
             };
         }
-        if !self.key_fits(&k, &key) {
+        if !self.coercible(&k, &key) {
             return Err(cerr!(line, MapKeyMismatch, key, k));
         }
         self.prove_coercion(index, &key, line)?;
@@ -7128,7 +7122,7 @@ impl<'a> Checker<'a> {
                 };
                 for (i, (k, v)) in entries.iter().enumerate() {
                     let kt = self.expr(k, scope, Some(&key_ty), fn_ret)?;
-                    if !self.key_fits(&kt, &key_ty) {
+                    if !self.coercible(&kt, &key_ty) {
                         return Err(cerr!(line, MapLiteralKeyMismatch, key_ty, kt));
                     }
                     self.prove_coercion(k, &key_ty, *line)?;
@@ -10312,8 +10306,8 @@ impl<'a> Checker<'a> {
                 }
                 self.record_modify_place(&args[0], scope, fn_ret, line);
             }
-            let k = self.base(&self.expr(&args[1], scope, Some(&key_ty), fn_ret)?);
-            if !matches!(k, Type::Err) && !self.key_fits(&k, &key_ty) {
+            let k = self.expr(&args[1], scope, Some(&key_ty), fn_ret)?;
+            if !matches!(self.base(&k), Type::Err) && !self.coercible(&k, &key_ty) {
                 return Err(cerr!(line, MapKeyMismatch, key = key_ty, k));
             }
             self.prove_coercion(&args[1], &key_ty, line)?;

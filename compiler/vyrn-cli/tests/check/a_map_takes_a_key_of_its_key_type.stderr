@@ -1,0 +1,4 @@
+a_map_takes_a_key_of_its_key_type.vyrn:22:11: `names` is keyed by Id<User>, but the key here is Id<Order>
+a_map_takes_a_key_of_its_key_type.vyrn:27:23: the map is keyed by Id<User>, but the key here is Id<Order>
+a_map_takes_a_key_of_its_key_type.vyrn:28:11: the map is keyed by Id<User>, but the key here is Id<Order>
+a_map_takes_a_key_of_its_key_type.vyrn:29:23: the map is keyed by Id<User>, but the key here is Id<Order>
