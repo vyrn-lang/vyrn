@@ -5,7 +5,7 @@ import { free, malloc } from "std/runtime"
 import { Addr, UAddr } from "std/runtime/address"
 import {
     addr, copy as copyBytes, fieldBytes, fill, heapBase, load32At, loadAddr, loadAddrAt, memorySize,
-    partAt, regionWord, store32, store32At, storeAddr, storeAddrAt,
+    partAt, regionWord, store32At, storeAddr, storeAddrAt,
 } from "std/runtime/memory"
 import { assert, panic } from "std/assert"
 import { stringFromBytes } from "std/text"
@@ -147,10 +147,15 @@ export to "std/parallel/turns" fn openImage() -> Addr {
     return image
 }
 
-/// Hands `image`, whose job starts at the block `root`, to a worker, and returns the job's id.
-export to "std/parallel/turns" fn sendImage(image: Addr, root: Addr, turns: Bool) -> Int32 {
+/// States in `image` that its job starts at the block `root`.
+fn jobOf(image: Addr, root: Addr, turns: Bool) {
     storeAddrAt(image, "Image.root", root)
     store32At(image, "Image.turns", if turns { 1 } else { 0 })
+}
+
+/// Hands `image`, whose job starts at the block `root`, to a worker, and returns the job's id.
+export to "std/parallel/turns" fn sendImage(image: Addr, root: Addr, turns: Bool) -> Int32 {
+    jobOf(image, root, turns)
     return hostStart(image - 8, blockEnd())
 }
 
@@ -525,23 +530,23 @@ fn heard(said: Int32) -> Int32 {
 export fn beside<Out, In>(
     body: consume fn(Channel<In, Out>) effects alloc + trap + unbounded + foreign,
 ) -> Option<Channel<Out, In>> {
-    let saved = setAside()
+    let image = openImage()
     let like: Option<fn() -> Addr> = None
     let root = blockFor(like)
-    let end = stay(root, () -> besideRun(body))
-    putBack(saved, false)
+    let end = stay(image, root, () -> besideRun(body))
+    closeImage(image)
     return if end == 0 { None } else { Some(Channel { end: end }) }
 }
 
 /// Hands `job` to a thread of its own, as `send` hands one to a worker.
 fn stay(
+    image: Addr,
     root: Addr,
     job: consume fn() -> Addr effects alloc + trap + unbounded + foreign,
 ) -> Int32 {
     blockPut(root, job)
-    // As in `send`.
-    store32(root - 8, 1)
-    return hostBeside(root - 8, blockEnd())
+    jobOf(image, root, false)
+    return hostBeside(image - 8, blockEnd())
 }
 
 /// The whole life of a thread of `beside`.

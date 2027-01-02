@@ -338,16 +338,16 @@ fn one_library(dir: &Path) {
     for (name, text) in [
         (
             "solo.h",
-            "long long each(long long n, long long (*of)(long long));\nint most(void);\n",
+            "#include <stdint.h>\nint64_t each(int64_t n, int64_t (*of)(int64_t));\nint most(void);\n",
         ),
         (
             "solo.c",
             r#"#include "solo.h"
 static volatile int inside, top;
-long long each(long long n, long long (*of)(long long)) {
-    long long sum = 0;
+int64_t each(int64_t n, int64_t (*of)(int64_t)) {
+    int64_t sum = 0;
     inside++;
-    for (long long i = 0; i < n; i++) {
+    for (int64_t i = 0; i < n; i++) {
         if (inside > top) top = inside;
         sum += of(i % 3);
     }
