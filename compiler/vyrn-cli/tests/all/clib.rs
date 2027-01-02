@@ -44,9 +44,11 @@ two 3
 
 /// What `tests/clib/waits.vyrn` prints.
 const WAITS: &str = "\
+40 texts
 another task runs
 4.0
 [2, 4] world none
+-1 7
 ";
 
 fn library() -> std::path::PathBuf {
@@ -525,6 +527,25 @@ fn clang_holds_a_record_to_the_header() {
             "{fields}:\n{said}"
         );
     }
+}
+
+/// A field in the padding between two others moves none and leaves the size as it is, and its value
+/// would be lost.
+#[test]
+fn clang_refuses_a_record_that_leaves_out_a_field() {
+    let Some(()) = clang() else { return };
+    let program = "extern \"shapes\" type mixed = { s: Float32, m: Float64, tag: Int8 }\n\
+        // `on` stands between these two.\n\
+        extern \"shapes\" type body = { first: mixed, axes: Array<Float32, 3>, owner: Int64 }\n\
+        extern \"shapes\" fn body_weight(b: body) -> Float64\n\
+        fn main() -> Int64 {\n    let m = mixed { s: 1.0, m: 1.0, tag: 1 }\n    \
+        body_weight(body { first: m, axes: [1.0, 1.0, 1.0], owner: 0 })\n    return 0\n}\n";
+    let (ok, said) = said("clib-gap", program, &["run"]);
+    assert!(!ok, "a body with no `on` runs");
+    assert!(
+        said.contains("main.vyrn:3:") && said.contains("VYRN_HAS_NO_MORE_FIELDS(body"),
+        "{said}"
+    );
 }
 
 /// The module `by` names says which keys a library has, and a project may bring its own.

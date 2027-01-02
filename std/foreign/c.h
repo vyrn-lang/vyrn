@@ -1,4 +1,5 @@
 /* The helpers of the C that calls a library (`std/foreign/c`). */
+#include <errno.h>
 #include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -25,6 +26,13 @@
     (VYRN_CLASS(e) == 5 || \
      (VYRN_CLASS(e) >= 1 && VYRN_CLASS(e) <= 3 && !VYRN_IS_BOOL(e) && \
       ((__typeof__(e))-1 < (__typeof__(e))1) == (is_signed)))
+/* Compiles only if the struct `record` has no field besides those that the values start. */
+#define VYRN_HAS_NO_MORE_FIELDS(record, ...) \
+    _Pragma("clang diagnostic push") \
+    _Pragma("clang diagnostic error \"-Wmissing-field-initializers\"") \
+    _Pragma("clang diagnostic ignored \"-Wexcess-initializers\"") \
+    _Static_assert(sizeof((record){__VA_ARGS__}) != 0, "") \
+    _Pragma("clang diagnostic pop")
 
 _Static_assert(sizeof(void*) == 8, "a C pointer crosses as 64 bits");
 
@@ -62,8 +70,7 @@ VYRN_UNUSED static void vyrn_free(void* p, uint64_t count, uint64_t number) {
 }
 
 /* Says at `to` where the text `p` stands, for the module to copy it. With `copied` the text may
-   lie in an argument that ends with the call, so it is a copy that `vyrn_free` frees; 0 if there
-   is no memory for it. */
+   end with the call, so it is a copy that `vyrn_free` frees; 0 if there is no memory for it. */
 VYRN_UNUSED static int vyrn_keep(const char* p, int copied, uint64_t* to) {
     size_t n = strlen(p);
     if (copied && n) {
@@ -78,7 +85,8 @@ VYRN_UNUSED static int vyrn_keep(const char* p, int copied, uint64_t* to) {
     return 1;
 }
 
-/* A call that another thread makes, as `ForeignCall` of `std/foreign` says. */
+/* A call that another thread makes, as `ForeignCall` of `std/foreign` says. `error` takes `errno`,
+   which is a thread's own, there and back. */
 struct vyrn_job {
     void (*run)(void*, uint64_t);
     void (*give)(void*, uint64_t, uint64_t);
@@ -86,20 +94,26 @@ struct vyrn_job {
     uint64_t slot;
     const char* (*call)(unsigned char*, uint64_t*);
     unsigned char* memory;
+    int error;
     uint64_t slots[];
 };
 
 VYRN_UNUSED static void vyrn_run(void* p, uint64_t zero) {
     struct vyrn_job* job = p;
     (void)zero;
+    errno = job->error;
     job->why = job->call(job->memory, job->slots);
+    job->error = errno;
     job->slot = job->slots[0];
 }
 
-VYRN_UNUSED static void vyrn_ran(void* slot, uint64_t one, uint64_t job) {
+VYRN_UNUSED static void vyrn_ran(void* slot, uint64_t one, uint64_t number) {
+    struct vyrn_job* job = (void*)(uintptr_t)number;
+    int error = job->error;
     (void)slot;
     (void)one;
-    free((void*)(uintptr_t)job);
+    free(job);
+    errno = error;
 }
 
 /* The address of a job that makes `call` with the `n` `slots`, or 0 if there is no memory. */
@@ -111,6 +125,7 @@ VYRN_UNUSED static uint64_t vyrn_later(const char* (*call)(unsigned char*, uint6
     job->give = vyrn_ran;
     job->call = call;
     job->memory = memory;
+    job->error = errno;
     memcpy(job->slots, slots, 8 * n);
     return (uint64_t)(uintptr_t)job;
 }

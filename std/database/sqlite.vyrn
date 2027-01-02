@@ -608,6 +608,15 @@ fn strays() -> Result<Array<String>, SqlError> {
     return Ok(out)
 }
 
+test "a path with a NUL is no file, and the program goes on" {
+    for db in [Sqlite.open("a\u{0}b"), Sqlite.openToRead("\u{0}")] {
+        assertEq(match db {
+            Ok(_) => "a database",
+            Err(e) => e.toString(),
+        }, "a path that holds a NUL names no file")
+    }
+}
+
 test "a query is one statement, and its holes are its only values" {
     let several = "the query holds more than one statement (1)"
     let said = strays() ?? []
