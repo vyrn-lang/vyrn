@@ -4010,11 +4010,11 @@ impl<'a> Build<'a> {
                 col: b.col,
             };
         }
-        let (variant, _) = pat.variant().expect("a `let` pattern is a variant");
-        let shape = match &pat {
-            Written::Nested(Pat::Fields(..)) => format!("{variant} {{ .. }}"),
-            _ if variant == TUPLE => "(..)".to_string(),
-            _ => format!("{variant}(..)"),
+        let shape = match (&pat, pat.variant()) {
+            // `let (4) = e` holds a value alone, or several.
+            (_, None | Some((TUPLE, _))) => "(..)".to_string(),
+            (Written::Nested(Pat::Fields(..)), Some((variant, _))) => format!("{variant} {{ .. }}"),
+            (_, Some((variant, _))) => format!("{variant}(..)"),
         };
         let msg = format!("let `{shape}` did not match");
         let twice = pat.fault().is_some();

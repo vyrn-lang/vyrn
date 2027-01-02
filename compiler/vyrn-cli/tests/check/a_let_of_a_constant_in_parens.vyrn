@@ -1,0 +1,12 @@
+// A constant is a pattern, in parens as in a `match`.
+
+fn isFour(n: Int64) -> Bool {
+    let (4) = n else {
+        return false
+    }
+    return true
+}
+
+fn main() -> Int64 {
+    return if isFour(4) && !isFour(5) { 0 } else { 1 }
+}
