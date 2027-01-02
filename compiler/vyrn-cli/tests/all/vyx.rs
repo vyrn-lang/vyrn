@@ -2768,3 +2768,48 @@ fn a_menu_and_a_dialog_name_what_they_open() {
         assert!(out.contains(part), "no {part} in {out}");
     }
 }
+
+/// What the component `source` renders, or what the compiler says of it.
+fn html_of(tag: &str, source: &str) -> (bool, String) {
+    let dir = scratch(tag);
+    write(&dir.join("comp/Widget.vyx"), source);
+    write(
+        &dir.join("app.vyrn"),
+        "import { components } from \"std/vyx\"\n\
+         import { widget } from components(\"./comp\")\n\
+         import { toHtmlString } from \"std/html\"\n\
+         import { print } from \"std/io\"\n\
+         fn main() -> Int64 {\n    print(toHtmlString(widget()))\n    return 0\n}\n",
+    );
+    run_app(&dir)
+}
+
+/// Each template renders the text a browser shows for the same HTML.
+#[test]
+fn the_space_between_words_reaches_the_page() {
+    for (markup, html) in [
+        ("<p>{{ 1 }}\n   {{ 2 }}</p>", "<p>1 2</p>"),
+        ("<p>{{ 1 }}\n   <b>x</b>\n</p>", "<p>1 <b>x</b></p>"),
+        (
+            "<p>\n  <b>x</b>\n  <i>y</i>\n</p>",
+            "<p><b>x</b><i>y</i></p>",
+        ),
+        (
+            "<p>\n  <!-- c -->\n  <b>x</b>\n  <!-- c -->\n  <i>y</i>\n</p>",
+            "<p><b>x</b><i>y</i></p>",
+        ),
+        (
+            "<pre>\na {\n    <b>b</b>(1)\n}\n</pre>",
+            "<pre>a {\n    <b>b</b>(1)\n}\n</pre>",
+        ),
+        ("<pre><i>a\n  b</i>\n</pre>", "<pre><i>a\n  b</i>\n</pre>"),
+        (
+            "<textarea> a\n  b</textarea>",
+            "<textarea> a\n  b</textarea>",
+        ),
+    ] {
+        let (ok, out) = html_of("space", &format!("<template>\n{markup}\n</template>\n"));
+        assert!(ok, "{markup}:\n{out}");
+        assert_eq!(out, format!("{html}\n"), "{markup}");
+    }
+}

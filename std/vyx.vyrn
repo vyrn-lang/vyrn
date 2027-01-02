@@ -107,8 +107,8 @@
 /// The view of a component with state reads module state, which
 /// `vyrn serve --workers` refuses.
 ///
-/// Whitespace: an all-whitespace run that spans a newline is dropped; a
-/// same-line whitespace run is one space; other runs collapse to single spaces.
+/// Whitespace: a run is one space, and a run with a line break between two elements, or at
+/// an end of an element, is dropped. A `<pre>` and a `<textarea>` keep each space and line.
 /// `<!-- ... -->` comments are inert, and a lone `{` in text is literal. The grammar
 /// is `std/vyx.syntax`, and each of its rows has its sentence in `std/vyx.errors`.
 ///
@@ -353,7 +353,7 @@ export to "./vyx.editor" fn vyxFindLast(
 }
 
 /// Collapses each run of ASCII whitespace in `s` to one space. An
-/// all-whitespace run becomes one space, which the caller drops.
+/// all-whitespace run becomes one space.
 fn vyxCollapseWs(s: String) -> String {
     let ba = bytes(s)
     let mut out: Array<UInt8> = []
@@ -784,6 +784,7 @@ type VyxOne = { node: VyxFlow, errs: Array<VyxErr> }
 /// module's name for the type a component's code calls `State`, `""` without a `state`
 /// block. What fills a slot in `again` renders more than once, so each use copies it.
 /// `own` are the declarations of the component `comp` the module spells [`vyxOwnName`].
+/// `verbatim` says that text stays as written, for what stands in a `<pre>`.
 type VyxSource = {
     path: String,
     bytes: Array<UInt8>,
@@ -794,6 +795,7 @@ type VyxSource = {
     again: Array<String>,
     own: Array<String>,
     comp: String,
+    verbatim: Bool,
 }
 
 /// The text `ba` of the file `path` with nothing readable in it yet.
@@ -808,6 +810,7 @@ fn vyxSourceOf(path: String, ba: Array<UInt8>, scope: String) -> VyxSource {
         again: [],
         own: [],
         comp: "",
+        verbatim: false,
     }
 }
 
@@ -825,16 +828,60 @@ fn vyxReading(src: VyxSource, more: Array<String>) -> VyxSource {
         again: src.again.copy(),
         own: src.own.copy(),
         comp: src.comp.copy(),
+        verbatim: src.verbatim,
     }
 }
 
-/// The text a run `raw` renders: each whitespace run collapsed to one space, one space
-/// for a same-line whitespace run, and `""`, no node, for one that holds a line break.
-fn vyxTextOf(raw: String) -> String {
-    if raw.trimAscii().byteLength == 0 {
-        return if raw.contains("\n") { "" } else { " " }
+/// The text a run `raw` renders: each whitespace run collapsed to one space. A run of
+/// whitespace with a line break in a `gap` ([`vyxGaps`]) is layout: `""`, no node.
+fn vyxTextOf(raw: String, gap: Bool) -> String {
+    if gap && raw.contains("\n") && raw.trimAscii().byteLength == 0 {
+        return ""
     }
     return vyxCollapseWs(raw)
+}
+
+/// For each of `nodes`, whether it stands between two elements, or an element and an end
+/// of the list. Whitespace beside it, which a comment cuts off, stands for what follows it.
+fn vyxGaps(nodes: Array<vx.VyxNode>) -> Array<Bool> {
+    let mut gaps: Array<Bool> = []
+    let mut edge = true
+    for n in nodes {
+        gaps.push(edge)
+        edge = vyxIsEdge(n, edge)
+    }
+    edge = true
+    let mut at = nodes.length
+    while at > 0 {
+        at = at - 1
+        gaps[at] = gaps[at] && edge
+        edge = vyxIsEdge(nodes[at], edge)
+    }
+    return gaps
+}
+
+/// Whether what stands beside `n` stands at an element, where `n`'s own side is `edge`.
+fn vyxIsEdge(n: vx.VyxNode, edge: Bool) -> Bool {
+    return match n {
+        vx.VyxNodeVyxElem(_) => true,
+        vx.VyxNodeVyxInterp(_) => false,
+        vx.VyxNodeVyxText(t) => edge && t.value.text.trimAscii().byteLength == 0,
+    }
+}
+
+/// `s` without the line break it starts with, which HTML drops right after `<pre>`.
+fn vyxNoFirstBreak(s: String) -> String {
+    for lead in ["\r\n", "\n"] {
+        if s.startsWith(lead) {
+            return s.substring(lead.byteLength, s.byteLength)
+        }
+    }
+    return s.copy()
+}
+
+/// Whether HTML keeps each space and line break of what `tag` holds.
+fn vyxKeepsText(tag: String) -> Bool {
+    return tag == "pre" || tag == "textarea"
 }
 
 /// Whether `tag` calls a component: it starts with an uppercase letter, or names a
@@ -905,8 +952,15 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
             col: vhtml.col,
         })]
     } else if let Some(kids) = e.body {
-        let g = vyxGroupNodes(kids.nodes, src, isComp, vyxIsCall(tag))
+        let mut within = src.copy()
+        within.verbatim = src.verbatim || vyxKeepsText(tag)
+        let g = vyxGroupNodes(kids.nodes, within, isComp, vyxIsCall(tag))
         childNodes = consume g.nodes
+        if vyxKeepsText(tag) && childNodes.length > 0 {
+            if let VNText(first) = childNodes[0] {
+                childNodes[0] = VNText(vyxNoFirstBreak(first))
+            }
+        }
         errs = consume g.errs
     }
     if inCall && vyxPaired(e) {
@@ -1030,7 +1084,9 @@ gen fn vyxGroupNodes(
     let mut bodies: Array<VyxBody> = []
     // The slot the open chain fills.
     let mut slot = ""
-    for n in nodes {
+    let gaps = vyxGaps(nodes)
+    for i in 0..nodes.length {
+        let n = nodes[i]
         if conds.length > 0 && vyxEndsChain(n, src) {
             out.push(vyxFill(slot, VNIf(conds, bodies, VyxBody { nodes: [] }, false)))
             conds = []
@@ -1039,7 +1095,11 @@ gen fn vyxGroupNodes(
         match n {
             vx.VyxNodeVyxText(t) => {
                 // Whitespace between branches belongs to no branch.
-                let text = vyxTextOf(t.value.text)
+                let text = if src.verbatim {
+                    t.value.text.copy()
+                } else {
+                    vyxTextOf(t.value.text, gaps[i])
+                }
                 if text.byteLength > 0 && (conds.length == 0 || text.trimAscii().byteLength > 0) {
                     out.push(VNText(text))
                 }
