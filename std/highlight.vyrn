@@ -420,7 +420,8 @@ fn holdsAt(
     if when.first && !r.fresh {
         return false
     }
-    if when.operand && r.value {
+    // A `/` with a blank after it that starts a line goes on with the division of the line before.
+    if when.operand && (r.value || r.fresh && end < stop && isInkBlank(src[end])) {
         return false
     }
     if when.letter && !(end < stop && isInkLetter(src[end])) {
@@ -649,6 +650,11 @@ export fn readOn(
             putInk(out, numberRole(), start, at)
             r.value = true
             r.fresh = false
+            continue
+        }
+        if r.value && (b == '+' || b == '-') && at + 1 < stop && src[at + 1] == b {
+            // `a++` is a value, as `a` is.
+            at = at + 2
             continue
         }
         if !isInkBlank(b) {

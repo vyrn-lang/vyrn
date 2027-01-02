@@ -907,3 +907,13 @@ test "a shift opens no heredoc" {
         assertEq(inked(c[0], c[1] + "x = 'c'"), inked(c[0], c[1]) + inked(c[0], "x = 'c'"))
     }
 }
+
+test "a `/` after a value divides" {
+    for lang in ["js", "ts", "ruby"] {
+        for src in ["x = a++ / 2; y = i / j", "x = a-- / b / c", "x = (a)\n  / b / c"] {
+            assert(!inked(lang, src).contains("\"s\""))
+        }
+        assert(inked(lang, "x = y\n/a b/.z").contains("<span class=\"s\">/a b/</span>"))
+        assert(inked(lang, "x = a + /b/").contains("<span class=\"s\">/b/</span>"))
+    }
+}
