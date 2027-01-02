@@ -38,6 +38,8 @@ export type FlacFile = {
     given: Int64,
     total: Int64,
     again: Bool,
+    /// The frames that damaged blocks may still cost.
+    patience: Int64,
     /// What each byte does to the sum at the end of a block.
     sums: Array<Int64>,
 }
@@ -66,6 +68,7 @@ impl FlacFile {
             given: 0,
             total: about & 0xfffffffff,
             again: again,
+            patience: patienceFor(file),
             sums: sumsOf(),
             data: file,
         }
@@ -185,7 +188,7 @@ impl FlacFile {
 
     /// Goes to the next head.
     fn find(modify self) -> Option<Head> {
-        while self.at < self.data.length {
+        while self.at < self.data.length && self.patience > 0 {
             if let Some(h) = self.headAt(self.at) { return Some(h) }
             self.at += 1
         }
@@ -248,11 +251,13 @@ impl Source for FlacFile {
                     return out
                 }
                 self.at += 1
+                self.patience -= h.frames
                 continue
             }
             if !self.again || self.given == 0 { return [] }
             self.at = self.start
             self.given = 0
+            self.patience = patienceFor(self.data)
             self.place = match self.headAt(self.start) {
                 Some(h) => h.place,
                 None => 0,
@@ -261,6 +266,10 @@ impl Source for FlacFile {
         return []
     }
 }
+
+/// How many frames are decoded in vain before the rest of a file is given up. Any bytes can look like the
+/// head of a block of 65,536 frames, and only its sum at the end tells that it is none.
+fn patienceFor(file: Array<UInt8>) -> Int64 { return 4194304 + file.length * 8 }
 
 /// What each byte does to a sum with the polynomial 0x8005.
 fn sumsOf() -> Array<Int64> {
