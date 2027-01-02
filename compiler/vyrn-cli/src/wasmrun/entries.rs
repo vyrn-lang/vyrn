@@ -133,7 +133,8 @@ impl Entries {
         let start = (inst.get_func(&mut *store, "_start")).ok_or("the module exports no _start")?;
         let top = stack_top(store, &inst);
         store.data_mut().x.waits.begin();
-        let ran = enter(&mut *store, start, &[], &mut []).and_then(|()| settle_waits(store, &inst));
+        let ran =
+            enter(&mut *store, start, &[], &mut []).and_then(|()| settle_waits(store, &inst, true));
         let ran = ran.map_err(|e| settle(e, store, &inst, top));
         let failed = ran.is_err();
         let ended = match wasi::exit_code(ran) {

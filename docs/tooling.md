@@ -110,7 +110,9 @@ while the program loads.
 
 Compiles the file and runs it. Arguments after the file reach the program's
 `args()`. The process exits with `main`'s return value once every task has
-ended; a trap prints one `error: ...` line on stderr and exits 1.
+ended; a trap prints one `error: ...` line on stderr and exits 1. If `main`
+waits and nothing is left that could wake a task, the run ends the same way with
+`no task can go on`.
 
 `vyrn run --profile [file] [args...]` and `vyrn run --profile=time [file]
 [args...]` also measure the run: see [`vyrn profile`](#vyrn-profile-file). The

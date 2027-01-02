@@ -437,25 +437,38 @@ fn record(store: &mut Store<Host>, inst: &wasmtime::Instance) -> Option<std::tim
 }
 
 /// The host's event loop around a module that waits: delivers each completion to
-/// `__vyrn_wake` as it comes, until none is pending. A module that exports no
+/// `__vyrn_wake` as it comes, until none is pending. `ends` says that the program is over
+/// then, so the last wake, of operation -1, tells the tasks that still wait. A module that exports no
 /// `__vyrn_wake` waits for nothing. The error is the wake's, a `proc_exit` included.
 ///
 /// Once the module listens, a trap ends the task it came in: the module has printed why, or
 /// this does, and the rest run on. One in `main`'s task, or in the last, is the error.
-fn settle_waits(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime::Result<()> {
+fn settle_waits(
+    store: &mut Store<Host>,
+    inst: &wasmtime::Instance,
+    ends: bool,
+) -> wasmtime::Result<()> {
     let Some(wake) = inst.get_func(&mut *store, WAKE) else {
         return Ok(());
     };
     let entry = Entry::of(store, inst);
     // Whether a trap left tasks ready to run, which a wake of no operation runs.
     let mut ready = false;
+    let mut told = false;
     loop {
         let w = match ready {
             true => Wake::default(),
             false => match next_wake(store, inst)? {
                 Next::Wake(w) => w,
                 Next::Paused => continue,
-                Next::Nothing => return Ok(()),
+                Next::Nothing if told || !ends => return Ok(()),
+                Next::Nothing => {
+                    told = true;
+                    Wake {
+                        id: -1,
+                        ..Wake::default()
+                    }
+                }
             },
         };
         ready = false;
@@ -791,7 +804,8 @@ pub fn run(bytes: &[u8], run: Run) -> Result<Outcome, String> {
     let start = (inst.get_func(&mut store, "_start")).ok_or("the module exports no _start")?;
     let clock = std::time::Instant::now();
     let top = stack_top(&mut store, &inst);
-    let ran = enter(&mut store, start, &[], &mut []).and_then(|()| settle_waits(&mut store, &inst));
+    let ran =
+        enter(&mut store, start, &[], &mut []).and_then(|()| settle_waits(&mut store, &inst, true));
     let code = match wasi::exit_code(ran.map_err(|e| settle(e, &mut store, &inst, top))) {
         Ok(code) => code,
         // A trap the program did not spell (`unreachable`, an out-of-bounds
@@ -1537,7 +1551,7 @@ pub fn start_on(
         .get_typed_func::<(), ()>(&mut *store, "_start")
         .map_err(|e| format!("_start: {e}"))?;
     let top = stack_top(store, inst);
-    let ran = (entry.call(&mut *store, ())).and_then(|()| settle_waits(store, inst));
+    let ran = (entry.call(&mut *store, ())).and_then(|()| settle_waits(store, inst, false));
     let ran = ran.map_err(|e| settle(e, store, inst, top));
     let code = wasi::exit_code(ran).map_err(|e| host_trap(&e))?;
     Ok((r, code))

@@ -1,0 +1,16 @@
+// `main` ends with 3 while a task waits for a permit that nobody gives back.
+import { print } from "std/io"
+import { permits, Permits } from "std/task/permits"
+
+fn hold(p: Permits) -> Int64 {
+    let a = await p.take()
+    let b = await p.take()
+    return 1
+}
+
+fn main() -> Int64 {
+    let p = permits(1)
+    let t = fork hold(p)
+    print("main ends")
+    return 3
+}

@@ -4,7 +4,7 @@
 /// marked `await` (language.md, Waiting).
 
 import { Duration } from "std/time/duration"
-import { assertEq } from "std/assert"
+import { panic, assertEq } from "std/assert"
 import { Addr, UAddr } from "std/runtime/address"
 import { arenaFree, arenaSwap, exited, regionExit } from "std/runtime"
 
@@ -899,8 +899,10 @@ fn cancelEnd(id: Int64, was: Int64, st: Addr) {
 }
 
 /// `__vyrn_wake`: the host's operation `id` ended with `code`, 0 completed
-/// or 1 cancelled, and `payload`. Returns how many tasks still wait.
+/// or 1 cancelled, and `payload`. An `id` of -1 says that no operation is left to
+/// end. Returns how many tasks still wait.
 fn wake(id: Int64, code: Int32, payload: Int64) -> Int32 {
+    idle = id == -1
     deliver(id, code, payload)
     drain()
     return pending()
@@ -922,6 +924,9 @@ let mut exitCode: Int64 = 0
 
 let mut exiting: Bool = false
 
+/// Whether the host has no operation left to end, so no task runs again.
+let mut idle: Bool = false
+
 /// `main` ended with exit code `code`, 0 to 255. Answers whether a task still
 /// runs: the exit then waits until `exitDue` answers the code.
 fn mainEnd(code: Int64) -> Bool {
@@ -934,10 +939,14 @@ fn mainEnd(code: Int64) -> Bool {
     return true
 }
 
-/// `main`'s exit code once it ended and no task runs, else -1. The emitter's
-/// `__vyrn_wake` asks after each wake.
+/// `main`'s exit code once it ended and no task runs or can run, else -1. The
+/// emitter's `__vyrn_wake` asks after each wake. A `main` that waits for a task
+/// that can't run ends the program.
 fn exitDue() -> Int64 {
-    if !exiting || pending() > 0 {
+    if idle && !exiting && pending() > 0 {
+        panic("no task can go on: each waits for another")
+    }
+    if !exiting || pending() > 0 && !idle {
         return -1
     }
     return exitCode

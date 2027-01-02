@@ -1,0 +1,10 @@
+// `main` holds the one permit and waits for it: nothing can wake the task.
+import { print } from "std/io"
+import { permits } from "std/task/permits"
+fn main() -> Int64 {
+    let p = permits(1)
+    let a = await p.take()
+    print("one")
+    let b = await p.take()
+    return 3
+}

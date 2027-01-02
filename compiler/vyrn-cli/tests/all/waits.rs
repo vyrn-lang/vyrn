@@ -773,3 +773,18 @@ fn a_bell_rung_before_the_first_host_wait_wakes_its_task() {
     let want = "exit Some(0)\nmain\nrung\n1\n2\n";
     assert_eq!(on_every_host(&waits_dir(), "rung_first.vyrn"), want);
 }
+
+/// Where no operation is left and `main` waits, the program ends with an error. Where
+/// `main` ended, its exit code holds. A page is never told: a click may still wake a task.
+#[test]
+fn a_program_whose_tasks_wait_for_each_other_ends_with_an_error() {
+    let said = on_both_engines(&waits_dir(), "stuck.vyrn");
+    let want = "exit Some(1)\none\nerror: no task can go on: each waits for another";
+    assert!(said.starts_with(want), "{said}");
+    let run = vyrn()
+        .args(["run", "stuck_task.vyrn"])
+        .current_dir(waits_dir())
+        .output()
+        .expect("vyrn run");
+    assert_eq!(say(&run), "exit Some(3)\nmain ends\n");
+}

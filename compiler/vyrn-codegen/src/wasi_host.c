@@ -990,6 +990,8 @@ static void guarded_turns(void) {
             }
             while (turn()) {
             }
+            /* No operation is left: the tasks that still wait are told. */
+            wake(-1, 0);
             return;
         }
         guest* sp = w2c_prog_0x5F_stack_pointer(&g_inst);
@@ -1743,11 +1745,15 @@ int main(int argc, char** argv) {
         /* A `main` that waits returns from `_start` and ends in a wake. */
 #ifdef VYRN_SOCKET
         while (!vyrn_serving())
-            if (!turn()) return 0;
+            if (!turn()) {
+                wake(-1, 0);
+                return 0;
+            }
         guarded_turns();
 #else
         while (turn()) {
         }
+        wake(-1, 0);
 #endif
 #endif
         /* `_start` ends in `proc_exit`; a plain return is exit 0 too. */
