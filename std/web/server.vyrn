@@ -93,6 +93,10 @@ export type Listen = { export host: String, export port: Int64 where 0 <= value 
 /// A larger body is refused with 413 on its announced length, before a byte of
 /// it is read. A connection that waits costs no thread.
 ///
+/// `request` is the time for the head and the start of the body, and starts again with
+/// each mebibyte of body, so a long upload needs a steady client and not a fast one. A
+/// client that takes longer is answered with 408.
+///
 /// A client that takes a long answer slowly is not cut: `write` starts again each
 /// time the system could send on, about every 64 KB that the client takes.
 export type Limits = {
@@ -594,11 +598,9 @@ fn converse(
                 }
             },
             Err(why) => {
-                if let Refused(status, text, method, target) = why {
-                    answers("\{method} \{target} ->", status, "")
-                    let r = Response.text(status, "text/plain", text)
-                    await send(c, responseBytes(r, today(), false, false))
-                }
+                answers("\{why.method} \{why.target} ->", why.status, "")
+                let r = Response.text(why.status, "text/plain", why.why)
+                await send(c, responseBytes(r, today(), false, false))
                 return
             },
         }
@@ -613,11 +615,10 @@ fn converse(
 /// and what came after it.
 type Whole = { request: Request, target: String, keeps: Bool, rest: Input }
 
-/// The client took longer to send a request than it may.
-type TooSlow = {}
-
-/// Why a request has no handler.
-type NoRequest = Refused | TooSlow
+/// The bytes of body that a client has the time of a whole request for.
+fn stride() -> Int64 {
+    return 1048576
+}
 
 /// The next bytes of a request on connection `c`, which the client began to send
 /// at `from`, the first time this is called for it. A client that stops before the end
@@ -626,7 +627,7 @@ fn more(
     s: Int64,
     c: String,
     from: modify Option<Duration>,
-) -> Result<Array<UInt8>, NoRequest> {
+) -> Result<Array<UInt8>, Refused> {
     let now = monotonic()
     let began = from ?? now
     from = Some(began)
@@ -634,12 +635,12 @@ fn more(
     if let Some(b) = await timeout(left, fork receive(c.copy())) {
         return if b.length == 0 { Err(malformed()) } else { Ok(b) }
     }
-    return Err(TooSlow)
+    return Err(Refused { status: 408, why: "request too slow", method: "-", target: "-" })
 }
 
 /// Reads one request off connection `c`, which starts with `sent`: its
 /// head, then the bytes of body the head announces.
-fn readRequest(s: Int64, c: String, sent: consume Input) -> Result<Whole, NoRequest> {
+fn readRequest(s: Int64, c: String, sent: consume Input) -> Result<Whole, Refused> {
     let mut at = sent.at
     let mut b = consume sent.bytes
     let mut began: Option<Duration> = None
@@ -684,7 +685,7 @@ fn readRest(
     b: consume Array<UInt8>,
     at: Int64,
     from: consume Option<Duration>,
-) -> Result<Whole, NoRequest> {
+) -> Result<Whole, Refused> {
     let end = if b.length - at < head.length { b.length } else { at + head.length }
     let mut body = part(b, at, end)
     let mut rest = if end < b.length { Input { bytes: b, at: end } } else { nothing() }
@@ -696,8 +697,20 @@ fn readRest(
         await send(c, bytes("HTTP/1.1 100 Continue\r\n\r\n"))
     }
     while body.length < head.length {
-        let more = await more(s, c, began)?
+        let came = await more(s, c, began)
+        if let Err(r) = came {
+            return Err(Refused {
+                status: r.status,
+                why: r.why.copy(),
+                method: head.method.copy(),
+                target: head.target.copy(),
+            })
+        }
+        let more = came?
         let left = head.length - body.length
+        if (body.length + more.length) / stride() > body.length / stride() {
+            began = None
+        }
         if more.length > left {
             body.append(part(more, 0, left))
             rest = Input { bytes: more, at: left }

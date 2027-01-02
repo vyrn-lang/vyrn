@@ -752,6 +752,66 @@ import { Limits, Listen, serveWithin, serverStats, usualLimits } from "std/web/s
     }
 }
 
+/// A client that stops in a request is told so. One that sends a large body for longer than
+/// `Limits.request`, a mebibyte of it in time, is answered.
+#[test]
+fn a_slow_request_is_answered_408_and_a_long_upload_is_taken() {
+    let src = r#"
+fn answer(req: Request) -> Response {
+    return Response.text(200, "text/plain", req.body.length.toString())
+}
+fn main() -> Int64 {
+    let usual = usualLimits()
+    return await serveWithin(
+        answer,
+        Listen { host: "127.0.0.1", port: 0 },
+        Limits {
+            body: usual.body,
+            request: Duration.seconds(1),
+            idle: usual.idle.copy(),
+            stop: usual.stop.copy(),
+            write: usual.write.copy(),
+        },
+    )
+}
+import { Duration } from "std/time/duration"
+import { Request, Response } from "std/http"
+import { Limits, Listen, serveWithin, usualLimits } from "std/web/server"
+"#;
+    for s in programs(src) {
+        let upload = |length: usize, piece: usize| {
+            let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+            write!(c, "PUT /u HTTP/1.1\r\nHost: localhost\r\n").expect("write");
+            write!(c, "Content-Length: {length}\r\nConnection: close\r\n\r\n").expect("write");
+            let from = Instant::now();
+            let mut sent = 0;
+            // A write fails once the server answered and closed.
+            while sent < length && c.write_all(&vec![b'a'; piece]).is_ok() {
+                sent += piece;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let mut got = Vec::new();
+            c.read_to_end(&mut got).ok();
+            (String::from_utf8_lossy(&got).into_owned(), from.elapsed())
+        };
+        let (long, took) = upload(4 << 20, 1 << 18);
+        assert!(took > Duration::from_millis(1500), "{took:?}");
+        assert!(long.ends_with("\r\n\r\n4194304"), "{long}");
+        let (slow, _) = upload(50, 1);
+        wait_for(&s.stderr, "PUT /u -> 408", Duration::from_secs(5));
+        // A byte that came after the answer may reset the connection before it is read.
+        assert!(
+            slow.is_empty() || slow.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
+            "{slow}"
+        );
+        let (_, head) = request_raw(s.server.port, "GET / HTTP/1.1\r\nHost");
+        assert!(
+            head.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
+            "{head}"
+        );
+    }
+}
+
 /// A page of metrics counts what the server answered, with the program's own.
 #[test]
 fn a_server_counts_its_answers() {
