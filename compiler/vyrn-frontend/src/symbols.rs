@@ -17,7 +17,7 @@ use crate::checker;
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{self, Tok};
 use crate::parser;
-use crate::schema_reflect::field_text;
+use crate::schema_reflect::member_text;
 use crate::symbolmap::MappedSymbol;
 
 /// Kind of a top-level symbol or a local binding (returned by [`resolve`]).
@@ -1022,7 +1022,8 @@ fn analyze_inner(
                         kind: SymbolKind::Field,
                         detail: {
                             let say = signature_speech(&spellings, &[&f.ty], &[]);
-                            field_text(
+                            member_text(
+                                t,
                                 f,
                                 |n| member_src.type_decls.iter().find(|d| d.name == n),
                                 &|t| say.ty(t).to_string(),
@@ -2042,6 +2043,104 @@ pub fn member_context(source: &str, line: usize, col: usize) -> bool {
         i -= 1;
     }
     i < chars.len() && (chars[i] == '.' || (chars[i] == ':' && i > 0 && chars[i - 1] == ':'))
+}
+
+/// A record literal with the cursor at the start of one of its fields.
+pub struct OpenRecord {
+    name: String,
+    /// The fields it gives elsewhere.
+    given: std::collections::HashSet<String>,
+    /// The source without the field that is being typed. A half of one does not parse, and a
+    /// program that does not parse links no module, so its types are unknown.
+    pub without: String,
+}
+
+/// The record literal around the 1-based `(line, col)` cursor of `source`, where the cursor
+/// stands at the start of a field. `None` anywhere else.
+pub fn open_record(source: &str, line: usize, col: usize) -> Option<OpenRecord> {
+    let tokens = crate::lexer::lex(source).ok()?;
+    let mut before = tokens.partition_point(|t| (t.line, t.col) < (line, col));
+    // The part of a name that is typed already.
+    if before > 0 && matches!(tokens[before - 1].tok, Tok::Ident(_)) {
+        before -= usize::from(tokens[before - 1].end >= (line, col));
+    }
+    let starts = |t: &Tok| matches!(t, Tok::LBrace | Tok::Comma);
+    if before == 0 || !starts(&tokens[before - 1].tok) {
+        return None;
+    }
+    // The bracket the cursor stands in.
+    let mut depth = 0;
+    let open = (0..before).rev().find(|&i| match tokens[i].tok {
+        Tok::RBrace | Tok::RBracket | Tok::RParen => {
+            depth += 1;
+            false
+        }
+        Tok::LBrace | Tok::LBracket | Tok::LParen if depth == 0 => true,
+        Tok::LBrace | Tok::LBracket | Tok::LParen => {
+            depth -= 1;
+            false
+        }
+        _ => false,
+    })?;
+    let Tok::Ident(name) = &tokens[open.checked_sub(1)?].tok else {
+        return None;
+    };
+    // `-> Point {` opens a body, as `impl Show for Point {` does.
+    let led = open.checked_sub(2).map(|i| &tokens[i].tok);
+    if tokens[open].tok != Tok::LBrace || matches!(led, Some(Tok::Arrow | Tok::For)) {
+        return None;
+    }
+    let mut given = std::collections::HashSet::new();
+    for (i, t) in tokens.iter().enumerate().skip(open + 1) {
+        match &t.tok {
+            Tok::LBrace | Tok::LBracket | Tok::LParen => depth += 1,
+            Tok::RBrace | Tok::RBracket | Tok::RParen if depth == 0 => break,
+            Tok::RBrace | Tok::RBracket | Tok::RParen => depth -= 1,
+            Tok::Ident(n) if depth == 0 && starts(&tokens[i - 1].tok) && i != before => {
+                given.insert(n.to_string());
+            }
+            _ => {}
+        }
+    }
+    let mut without: Vec<String> = source.split('\n').map(str::to_string).collect();
+    let comma = usize::from(
+        tokens[before + 1..]
+            .first()
+            .is_some_and(|t| t.tok == Tok::Comma),
+    );
+    for t in tokens[before..]
+        .iter()
+        .take(1 + comma)
+        .filter(|_| matches!(tokens[before].tok, Tok::Ident(_)))
+    {
+        let of = &mut without[t.line - 1];
+        *of = (of.chars().enumerate())
+            .map(|(i, c)| {
+                if (t.col..t.end.1).contains(&(i + 1)) {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect();
+    }
+    Some(OpenRecord {
+        name: name.to_string(),
+        given,
+        without: without.join("\n"),
+    })
+}
+
+/// The fields that `record` can still give.
+pub fn record_completions(analysis: &Analysis, record: &OpenRecord) -> Vec<Completion> {
+    let written = |f: &RecordField| {
+        let decl = analysis.spellings.decls.get(&f.of);
+        decl.map_or(&f.of, |d| &d.0) == &record.name
+    };
+    (analysis.record_fields.iter())
+        .filter(|f| written(f) && !record.given.contains(&f.completion.label))
+        .map(|f| f.completion.clone())
+        .collect()
 }
 
 /// Whether the 1-based `(line, col)` cursor of `source` stands in string text on
@@ -3856,7 +3955,7 @@ pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -
             let fs = fields
                 .iter()
                 .map(|f| {
-                    field_text(f, |n| all.iter().find(|d| d.name == n), &|t| {
+                    member_text(t, f, |n| all.iter().find(|d| d.name == n), &|t| {
                         say.ty(t).to_string()
                     })
                 })
@@ -3881,7 +3980,7 @@ fn member_doc_lines(t: &TypeDecl, all: &[TypeDecl]) -> Vec<(String, String)> {
     let find = |n: &str| all.iter().find(|d| d.name == n);
     let members: Vec<(&str, String)> = match &t.base {
         Type::Record(fields) => (fields.iter())
-            .map(|f| (f.name.as_str(), field_text(f, find, &written)))
+            .map(|f| (f.name.as_str(), member_text(t, f, find, &written)))
             .collect(),
         _ => Vec::new(),
     };

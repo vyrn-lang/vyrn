@@ -991,6 +991,7 @@ mod tests {
                 written: None,
                 sum: None,
                 limit: None,
+                field_defaults: crate::ast::FieldDefaults::default(),
                 released: false,
                 library: None,
                 name: "Tree".to_string(),

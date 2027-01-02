@@ -14,7 +14,7 @@ Each file is a module, and `export` makes a declaration visible to others.
 | `import { hexEncode } from "std/encoding"` | a name of the standard library |
 | `import { scale as scaled } from "./lib/mathutil"` | a name of a file, next to this one. `.vyrn` is added. |
 | `import * as math from "std/math"` | all exports, as `math.name` |
-| `import { parse } from "markdown"` | a package named under `dependencies` in `vyrn.json` |
+| `import { parse } from "markdown"` | a package named under `dependencies` in `vyrn.von` |
 | `import { pages } from "github:owner/repo@v1/file"` | a file of a repository. `gist:` and `https://` work too. |
 | `import type { User } from "./user.schema.json"` | types from a JSON Schema |
 | `import { squareOf } from squares()` | what a [generator](/language/generators.html) wrote |
@@ -82,7 +82,7 @@ export fn isTracing() -> Bool {
 }
 ```
 
-`--set ./app.tracing=On` or an entry in `vyrn.json` changes it.
+`--set ./app.tracing=On` or an entry in `vyrn.von` changes it.
 
 - Its type is `Bool`, an integer, or a union of types without fields. The default is a literal or a member.
 - Only its own module reads it.

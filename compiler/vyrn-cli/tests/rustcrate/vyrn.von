@@ -1,0 +1,11 @@
+import type { Project } from "std/project"
+
+Project {
+    artifacts: [
+        "shop-rules": Artifact { entry: "shop.vyrn", target: "library", by: "std/foreign/rust" },
+        "plain": Artifact { entry: "plain.vyrn", target: "library", by: "std/foreign/rust" },
+        "files": Artifact { entry: "files.vyrn", target: "library", by: "std/foreign/rust" },
+        "waits": Artifact { entry: "waits.vyrn", target: "library", by: "std/foreign/rust" },
+        "shapes": Artifact { entry: "shapes.vyrn", target: "library", by: "std/foreign/rust" },
+    ],
+}

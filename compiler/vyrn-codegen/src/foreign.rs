@@ -8,7 +8,7 @@
 //!
 //! The emitter writes the rows into the custom section [`SECTION`], because it
 //! alone knows the names its imports end with. `vyrn` hands them to the module
-//! that `vyrn.json` names for the library (`std/foreign`), and adds its answers
+//! that `vyrn.von` names for the library (`std/foreign`), and adds its answers
 //! as the section [`BUILT`].
 
 use std::fmt::Write;
@@ -34,7 +34,7 @@ pub const BUILT: &str = "vyrn:built";
 /// A function of another language that a module calls.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
-    /// Its key under `libraries` in `vyrn.json`.
+    /// Its key under `libraries` in `vyrn.von`.
     pub library: String,
     /// The import's name.
     pub import: String,

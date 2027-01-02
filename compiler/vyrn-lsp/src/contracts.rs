@@ -10,7 +10,7 @@ use vyrn_frontend::contracts::{ContractView, Role};
 
 /// A project's resolved contract knowledge, cached per app directory.
 pub struct ContractIndex {
-    /// Signature of `vyrn.json` and the fallback roots; a change re-derives the roles.
+    /// Signature of `vyrn.von` and the fallback roots; a change re-derives the roles.
     pub sig: u64,
     /// Whether [`Self::roles`] is derived at [`Self::sig`]. An empty role list is
     /// cached too, so a project without roles does not re-parse on each keystroke.
@@ -38,11 +38,11 @@ pub fn file_sig(path: &std::path::Path) -> u64 {
     h.finish()
 }
 
-/// The signature the role table was derived at: `vyrn.json` plus every root.
+/// The signature the role table was derived at: `vyrn.von` plus every root.
 pub fn roles_sig(app_dir: &std::path::Path, roots: &[(String, String)]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    file_sig(&app_dir.join("vyrn.json")).hash(&mut h);
+    file_sig(&app_dir.join("vyrn.von")).hash(&mut h);
     for (p, _) in roots {
         p.hash(&mut h);
         file_sig(std::path::Path::new(p)).hash(&mut h);

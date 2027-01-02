@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use vyrn_frontend::document::Value;
 use vyrn_frontend::fmt::Style;
 use vyrn_frontend::lexer::{lex, Tok};
 
@@ -85,19 +86,35 @@ fn corpus_is_canonical() {
 /// Under rules far from the default too, where most lines break.
 #[test]
 fn corpus_fmt_is_idempotent() {
+    let map = |of: &[(&str, Value)]| {
+        Value::Map(of.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
+    };
+    let most = map(&[
+        ("parameters", Value::Int(1)),
+        ("elements", Value::Int(3)),
+        ("arguments", Value::Int(2)),
+    ]);
     let styles = [
-        r#"{}"#,
-        r#"{"lineWidth": 60}"#,
-        r#"{"lineBreaks": "fit", "lineWidth": 40, "indent": "tab"}"#,
-        r#"{"braceOnOwnLine": true, "lineWidth": 50, "mostPerLine": {"parameters": 1, "elements": 3, "arguments": 2}}"#,
+        map(&[]),
+        map(&[("lineWidth", Value::Int(60))]),
+        map(&[
+            ("lineBreaks", Value::Text("fit".into())),
+            ("lineWidth", Value::Int(40)),
+            ("tabs", Value::Bool(true)),
+        ]),
+        map(&[
+            ("braceOnOwnLine", Value::Bool(true)),
+            ("lineWidth", Value::Int(50)),
+            ("mostPerLine", most),
+        ]),
     ];
-    for rules in styles {
-        let style = Style::of_manifest(&format!("{{\"format\": {rules}}}")).expect("the rules");
+    for rules in &styles {
+        let style = Style::of(Some(rules));
         for f in corpus() {
             let src = read_lf(&f);
             let once = vyrn_frontend::fmt(&src, &style).expect("fmt");
             let twice = vyrn_frontend::fmt(&once, &style).expect("fmt again");
-            assert_eq!(once, twice, "{}, by {rules}", f.display());
+            assert_eq!(once, twice, "{}, by {rules:?}", f.display());
         }
     }
 }

@@ -45,6 +45,7 @@ fn options(
         ..Default::default()
     };
     let dir = path.parent().expect("a file has a directory");
+    vyrn_lower::read_documents();
     if let Ok(Some(m)) = vyrn_frontend::manifest::find(dir) {
         m.load_options(&mut opts);
     }

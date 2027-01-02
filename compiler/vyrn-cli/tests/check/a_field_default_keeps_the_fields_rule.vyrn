@@ -1,0 +1,6 @@
+// A default keeps the rule of its field, also where no literal takes it.
+type Box = { w: Int64 where value >= 1 = 0 }
+
+fn main() -> Int64 {
+    return Box { w: 1 }.w
+}

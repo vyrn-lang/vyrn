@@ -160,10 +160,15 @@ With a theorem that `mapped` keeps the length, `hasLong` builds no array.
 
 ## Proved modules {#proved}
 
-`proved` in `vyrn.json` lists modules in which no check may stay:
+`proved` in `vyrn.von` lists modules in which no check may stay:
 
-```json
-{ "main": "main.vyrn", "proved": ["core/**", "scan.vyrn"] }
+```von
+import type { Project } from "std/project"
+
+Project {
+    main: "main.vyrn",
+    proved: ["core/**", "scan.vyrn"],
+}
 ```
 
 - A check without a proof is refused, with the reason and a fix if there is one.

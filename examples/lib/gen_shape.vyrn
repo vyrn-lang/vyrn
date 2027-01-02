@@ -1,15 +1,19 @@
 /// A generator annotation: `@shapeOf` on a type declaration writes
 /// `shapeOf<Name>(v)`, which describes the declaration's shape.
 
-/// The words for one node: its kind, with a record's fields and an array's
-/// element spelled out one level deep.
+/// The words for one node: its kind, with a record's fields, the default of each
+/// as JSON, and an array's element spelled out one level deep.
 gen fn describe(nodes: Array<TypeArgNode>, i: Int64) -> String {
     let n = nodes[i].shape
     match n.kind {
         "record" => {
             let mut fields: Array<String> = []
             for m in n.members {
-                fields.push(m.name + ": " + nodes[m.args[0]].shape.kind)
+                let default = match m.default {
+                    Some(json) => " = " + json,
+                    None => "",
+                }
+                fields.push(m.name + ": " + nodes[m.args[0]].shape.kind + default)
             }
             return "record { " + String.join(fields, ", ") + " }"
         }

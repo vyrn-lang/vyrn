@@ -1,0 +1,19 @@
+/// The type of the documents in `von-rules.txt`.
+export type Doc = {
+    export n: Int64 = 0,
+    export type: Int64 = 0,
+    export f: Float64 = 0.0,
+    export s: String = "",
+    export m: Map<String, Int64> = [:],
+    export xs: Array<Int64> = [],
+    export inner: Inner = Inner {},
+    export either: Either = Left,
+}
+
+export type Inner = { export on: Bool = false }
+
+export type Left = {}
+
+export type Right = { export value: Int64 }
+
+export type Either = Left | Right

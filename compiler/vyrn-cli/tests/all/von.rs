@@ -123,11 +123,26 @@ fn a_malformed_document_fails_the_build_in_the_von_file() {
 
 /// The migration path from JSON.
 #[test]
-fn from_json_prints_a_manifest_as_von() {
+fn from_json_prints_a_document_as_von() {
+    let dir = scratch("from-json");
+    let json = dir.join("shelf.json");
+    let text = r#"{
+  "name": "shelf",
+  "server": "server.vyrn",
+  "client": "client/boot.vyrn",
+  "public": "public",
+  "stylesheets": ["public/*.css"],
+  "artifacts": {
+    "server": { "entry": "server.vyrn", "target": "native" },
+    "client": { "entry": "client/boot.vyrn", "target": "browser" }
+  },
+  "audience": { "server": ["server"], "client": ["client"], "universal": ["app", "shared"] }
+}"#;
+    std::fs::write(&json, text).unwrap();
     let out = vyrn()
         .arg("fmt")
         .arg("--from-json")
-        .arg(repo_file("examples/shelf/vyrn.json"))
+        .arg(&json)
         .arg("--as")
         .arg("Manifest")
         .arg("--from")
@@ -156,8 +171,7 @@ fn from_json_prints_a_manifest_as_von() {
          ],\n}\n"
     );
     // The printed document is a canonical `.von` file.
-    let dir = scratch("from-json");
-    let file = dir.join("vyrn.von");
+    let file = dir.join("shelf.von");
     std::fs::write(&file, text.as_bytes()).unwrap();
     let out = vyrn()
         .arg("fmt")
@@ -478,4 +492,86 @@ fn a_markdown_page_loads_with_a_typed_header() {
         let text = run(&good.replacen(from, to, 1));
         assert!(text.contains(at) && text.contains(why), "`{to}`:\n{text}");
     }
+}
+
+/// The compiler reads a document with its own grammar and checker, and a program reads one with
+/// `std/von`. One table holds both to the same documents.
+#[test]
+fn the_compiler_and_std_accept_the_same_documents() {
+    use vyrn_frontend::loader::{DiskResolver, LoadOptions};
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let dir = scratch("von-rules");
+    std::fs::copy(tests.join("von-rules.vyrn"), dir.join("doc.vyrn")).unwrap();
+    let table = std::fs::read_to_string(tests.join("von-rules.txt")).unwrap();
+    let rows: Vec<(&str, String)> = (table.lines())
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.split_once(' ').expect("an answer and a document"))
+        .map(|(yes, fields)| {
+            let head = "import type { Doc, Inner, Either, Left, Right } from \"./doc\"";
+            let fields = fields.replace('⏎', "\n");
+            (yes, format!("{head}\n\nDoc {{ {fields} }}\n"))
+        })
+        .collect();
+    let mut of_compiler = String::new();
+    let mut of_std = String::new();
+    let mut compiler = String::new();
+    vyrn_lower::read_documents();
+    let opts = LoadOptions {
+        std_root: vyrn_frontend::manifest::std_root(),
+        ..Default::default()
+    };
+    for (i, (yes, text)) in rows.iter().enumerate() {
+        std::fs::write(dir.join(format!("{i}.von")), text).unwrap();
+        let path = dir
+            .join(format!("{i}.von"))
+            .to_string_lossy()
+            .replace('\\', "/");
+        let read = vyrn_frontend::document::read(text, &path, &opts, &DiskResolver);
+        let line = |yes: bool| format!("{} {text}", if yes { "yes" } else { "no" });
+        of_compiler += &line(["yes", "gap"].contains(yes));
+        of_std += &line(["yes", "std"].contains(yes));
+        compiler += &line(read.is_ok());
+    }
+    assert_eq!(compiler, of_compiler, "the compiler");
+    let program = format!(
+        r#"import {{ read }} from "./read"
+import {{ answers }} from read(".", {})
+import {{ print }} from "std/io"
+
+fn main() -> Int64 {{
+    print(answers())
+    return 0
+}}
+"#,
+        rows.len()
+    );
+    std::fs::write(
+        dir.join("read.vyrn"),
+        r#"import { parseVon } from "std/von"
+import { readFile } from "std/files"
+
+export gen fn read(dir: String, count: Int64) -> Code {
+    let mut out = ""
+    for i in 0..count {
+        let text = readFile("\{dir}/\{i}.von") ?? ""
+        let yes = match parseVon(text) {
+            Ok(doc) => "yes",
+            Err(why) => "no",
+        }
+        out = out + "\{yes} \{text}"
+    }
+    return vyrn"export fn answers() -> String { return \{out} }"
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("main.vyrn"), program).unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(dir.join("main.vyrn"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", combined(&out));
+    let std = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert_eq!(std.trim_end(), of_std.trim_end(), "std/von");
 }

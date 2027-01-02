@@ -1222,7 +1222,7 @@ more at a multiple of 64. Vulkan allows a driver to ask for up to 256 (`minStora
 and an array that starts elsewhere is copied. The test of the size runs on every new block, which adds
 up to 0.33% to the fuel of a benchmark program.
 
-`std/c/gpu.c` runs them, the C library `gpu` of std's `vyrn.json`. A native build
+`std/c/gpu.c` runs them, the C library `gpu` of std's `vyrn.von`. A native build
 compiles it as it does any library. `vyrn` holds it (`clib::BUILT_IN`, `build.rs`), so
 `vyrn run` needs no C compiler for it. It opens the machine's Vulkan loader at run time, so neither
 needs a Vulkan SDK or a GPU. A device it cannot use, a module it may not run
@@ -1406,7 +1406,7 @@ Owned` beside it, whose `release` is one more call to the library. An argument g
 `consume` leaves address 0 behind, for which `release` does nothing.
 
 The compiler knows no other language. `vyrn_cli::foreign::with_built` hands the rows
-of a library and its keys in `vyrn.json` to the module that `by` names, as the value
+of a library and its fields in `vyrn.von` to the module that declares its type, as the value
 `ForeignLibrary` of `std/foreign`. That module runs as a generator does, sandboxed and
 cached. It answers the code between the two languages and the commands that build it,
 which become the section `vyrn:built`. std has two. The flags of `std/foreign/c`

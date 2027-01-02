@@ -23,6 +23,7 @@
 //! growth detaches `memory.buffer`, so the page re-reads both pointers after
 //! every call.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -31,6 +32,7 @@ use vyrn_frontend::ast::Program;
 use vyrn_frontend::bodies::{self, Doors};
 use vyrn_frontend::classify::{code_runs, Class};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
+use vyrn_frontend::document::{self, Value};
 use vyrn_frontend::glyphs;
 use vyrn_frontend::hash::sha256_hex;
 use vyrn_frontend::imports::{self, Export};
@@ -39,7 +41,7 @@ use vyrn_frontend::loader::{
     import_specifier, is_remote, normalize, LoadOptions, MapResolver, ModuleResolver,
 };
 use vyrn_frontend::manifest::{
-    dependencies_of, language_entry, language_of, languages_of, Language, Lock,
+    document_of, language_entry, language_of, languages_of, libraries_of, Language, Lock,
 };
 use vyrn_frontend::rules::{IntoHole, Rule};
 use vyrn_frontend::runs::Act;
@@ -48,14 +50,29 @@ use vyrn_frontend::symbolmap::same_file;
 use vyrn_frontend::symbols::{After, RunNote, ShownGoal};
 use vyrn_frontend::{analyze_judged, fmt, parser, prelude, prelude_document, rename};
 use vyrn_frontend::{
-    analyze_linked, inlay_hints, member_completions, member_context, resolve, scope_completions,
-    semantic_tokens, string_context, string_literal_completions, type_hint_label, Analysis,
-    Completion, Resolution, SemKind, SemToken, Symbol, SymbolKind,
+    analyze_linked, inlay_hints, member_completions, member_context, open_record,
+    record_completions, resolve, scope_completions, semantic_tokens, string_context,
+    string_literal_completions, type_hint_label, Analysis, Completion, Resolution, SemKind,
+    SemToken, Symbol, SymbolKind,
 };
 
 thread_local! {
     static INPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// What each project file said, by its path and its text.
+    static PROJECT_FILES: RefCell<HashMap<(String, String), Value>> = RefCell::new(HashMap::new());
+}
+
+/// The value of the project file `text` at `path`, read once.
+fn project_file(path: &str, text: &str, files: &dyn ModuleResolver) -> Result<Value, String> {
+    let key = (path.to_string(), text.to_string());
+    if let Some(v) = PROJECT_FILES.with(|all| all.borrow().get(&key).cloned()) {
+        return Ok(v);
+    }
+    vyrn_lower::read_documents();
+    let v = document_of(text, path, &options(Default::default()), files)?;
+    PROJECT_FILES.with(|all| all.borrow_mut().insert(key, v.clone()));
+    Ok(v)
 }
 
 /// Reserves `len` bytes of input and returns where to write them.
@@ -131,7 +148,7 @@ struct Files {
     texts: MapResolver,
     absent: HashSet<String>,
     packages: Option<HashMap<String, Result<String, String>>>,
-    /// The directory of the root's `vyrn.json`, if it has one.
+    /// The directory of the root's `vyrn.von`, if it has one.
     project_dir: Option<String>,
 }
 
@@ -140,7 +157,7 @@ impl Files {
     /// the pin, then the vendored copy, then the network, which is the page.
     fn read_remote(&self, spec: &str) -> Result<String, String> {
         let dir = (self.project_dir.as_deref())
-            .ok_or_else(|| "remote import outside a vyrn.json project".to_string())?;
+            .ok_or_else(|| "remote import outside a vyrn.von project".to_string())?;
         let holds = |path: &str| self.absent.contains(path) || self.texts.0.contains_key(path);
         let path = in_dir(dir, "vyrn.lock");
         let text = match holds(&path) {
@@ -256,7 +273,7 @@ impl Project {
         }
     }
 
-    /// The `vyrn.json` nearest the root: its directory and its text.
+    /// The `vyrn.von` nearest the root: its directory and its text.
     fn manifest(&self) -> Option<(String, &str)> {
         nearest_manifest(
             self.root(),
@@ -272,15 +289,27 @@ impl Project {
         expansions: std::sync::Arc<vyrn_frontend::project::Expansions>,
     ) -> LoadOptions {
         let mut opts = options(expansions);
-        if let Some((dir, json)) = self.manifest() {
-            opts.aliases = (dependencies_of(json).unwrap_or_default().into_iter()).collect();
+        if let Some((dir, text)) = self.manifest() {
+            let read = project_file(&in_dir(&dir, "vyrn.von"), text, &self.resolver());
+            let of = read.map_or_else(|_| Vec::new(), |v| v.pairs("dependencies"));
+            opts.aliases = of.into_iter().collect();
             opts.alias_base = Some(dir);
         }
         opts
     }
+
+    /// `src`, the text of the tab being read, as the module the checker reads: a `.von` document
+    /// is one that returns its value.
+    fn module<'a>(&self, src: &'a str) -> Result<Cow<'a, str>, Diagnostic> {
+        if !self.root().ends_with(".von") {
+            return Ok(Cow::Borrowed(src));
+        }
+        let (opts, files) = (options(Default::default()), self.resolver());
+        document::module_text(src, self.root(), &opts, &files).map(Cow::Owned)
+    }
 }
 
-/// The nearest `vyrn.json` above `path`, its directory and what `text` gives
+/// The nearest `vyrn.von` above `path`, its directory and what `text` gives
 /// for it. One that is `absent` has none, and the call needs it.
 fn nearest_manifest<'a>(
     path: &str,
@@ -290,13 +319,13 @@ fn nearest_manifest<'a>(
     let mut dir = path;
     loop {
         dir = dir.rfind('/').map_or("", |i| &dir[..i]);
-        let manifest = in_dir(dir, "vyrn.json");
+        let manifest = in_dir(dir, "vyrn.von");
         if absent(&manifest) {
             NEEDS.with(|n| n.borrow_mut().insert(manifest));
             return None;
         }
-        if let Some(json) = text(&manifest) {
-            return Some((dir.to_string(), json));
+        if let Some(text) = text(&manifest) {
+            return Some((dir.to_string(), text));
         }
         if dir.is_empty() {
             return None;
@@ -356,8 +385,10 @@ fn files_json(project: &Project) -> String {
         .map(|(path, text)| (path.as_str(), text.as_str()))
         .collect();
     let absent: HashSet<&str> = project.absent.iter().map(String::as_str).collect();
+    let files = project.resolver();
+    let mut read = HashMap::new();
     let rows = project.files.iter().map(|(path, _)| {
-        let own = own_language(&texts, &absent, path);
+        let own = own_language(&texts, &absent, path, &files, &mut read);
         let id = match &own {
             Some((_, l)) if l.module.is_none() => None,
             Some((_, l)) if !is_default(path, l) => Some(CUSTOM.to_string()),
@@ -391,22 +422,29 @@ const SYNTAX: &str = "syntax";
 /// The editor's id for a file a project's own language module reads.
 const CUSTOM: &str = "vyrn-dsl";
 
-/// The `languages` entry of the nearest `vyrn.json` above `path` that names
-/// it, with that manifest's directory. A manifest that cannot be read has none.
+/// The `languages` entry of the nearest `vyrn.von` above `path` that names
+/// it, with that manifest's directory. A manifest that cannot be read has none. `read` holds the
+/// languages of each directory.
 fn own_language(
     texts: &HashMap<&str, &str>,
     absent: &HashSet<&str>,
     path: &str,
+    files: &Files,
+    read: &mut HashMap<String, Vec<Language>>,
 ) -> Option<(String, Language)> {
-    let (dir, json) = nearest_manifest(path, |m| absent.contains(m), |m| texts.get(m).copied())?;
+    let (dir, text) = nearest_manifest(path, |m| absent.contains(m), |m| texts.get(m).copied())?;
     let exists = |f: &str| {
         let f = normalize(f);
         let f = f.trim_start_matches('/');
         texts.contains_key(f) || absent.contains(f)
     };
-    let languages = languages_of(json, &dir, &exists).ok()?;
+    let languages = read.entry(dir.clone()).or_insert_with(|| {
+        let of = project_file(&in_dir(&dir, "vyrn.von"), text, files);
+        of.and_then(|v| languages_of(&v, &dir, &exists))
+            .unwrap_or_default()
+    });
     let rel = path[dir.len()..].trim_start_matches('/');
-    let entry = language_entry(&languages, rel)?.clone();
+    let entry = language_entry(languages, rel)?.clone();
     Some((dir, entry))
 }
 
@@ -801,7 +839,9 @@ fn page_run(req: &[u8]) -> Result<u32, String> {
 
 /// The C libraries of std whose functions the page gives.
 fn given_by_page() -> Vec<String> {
-    let std = vyrn_frontend::manifest::libraries_of(include_str!("../../../std/c/vyrn.json"));
+    let text = include_str!("../../../std/c/vyrn.von");
+    let of = project_file("std/c/vyrn.von", text, &Project::default().resolver());
+    let std = of.and_then(|v| libraries_of(&v));
     let given = std.unwrap_or_default().into_iter().filter(|l| l.page);
     given.map(|l| l.name).collect()
 }
@@ -870,9 +910,13 @@ fn load(
     Result<(Program, std::sync::Arc<vyrn_lower::World>), Vec<Diagnostic>>,
     Vec<Diagnostic>,
 ) {
+    let src = match project.module(src) {
+        Ok(src) => src,
+        Err(d) => return (Err(vec![d]), Vec::new()),
+    };
     let files = std::sync::Arc::new(project.resolver());
     let engine = engine(files.clone());
-    vyrn_lower::load_warned(src, project.root(), opts, &*files, Some(&*engine))
+    vyrn_lower::load_warned(&src, project.root(), opts, &*files, Some(&*engine))
 }
 
 fn check_json(src: &str, project: &Project) -> String {
@@ -1187,12 +1231,14 @@ pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
 pub extern "C" fn play_format(src_len: usize, project_len: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
         // A manifest that cannot be read has its own diagnostic.
-        let (dir, style) = match project
-            .manifest()
-            .map(|(d, json)| (d, fmt::Style::of_manifest(json)))
-        {
-            Some((dir, Ok(style))) => (dir, style),
-            Some((_, Err(_))) => return b"{}".to_vec(),
+        let (dir, style) = match project.manifest() {
+            Some((dir, text)) => {
+                let path = in_dir(&dir, "vyrn.von");
+                match project_file(&path, text, &project.resolver()) {
+                    Ok(v) => (dir, fmt::Style::of(v.get("format"))),
+                    Err(_) => return b"{}".to_vec(),
+                }
+            }
             None => Default::default(),
         };
         let skipped = style.skips(Path::new(project.root()), Path::new(&dir));
@@ -1540,6 +1586,7 @@ pub extern "C" fn play_why(src_len: usize, project_len: usize) -> usize {
 
 /// The analysis of `src` with what `judge` says of it: its theorems, and what each line costs.
 fn judged(src: &str, project: &Project, judge: &vyrn_frontend::symbols::Judge) -> Analysis {
+    let src = &*project.module(src).unwrap_or(Cow::Borrowed(src));
     let files = std::sync::Arc::new(project.resolver());
     let engine = engine(files.clone());
     let opts = project.options(Default::default());
@@ -1747,6 +1794,7 @@ fn signature_json(src: &str, project: &Project, line: usize, col: usize) -> Stri
 /// The analysis `vyrn-lsp` answers an editor from, linked against the
 /// embedded `std/` and the project's tabs.
 fn analysis(src: &str, project: &Project) -> Analysis {
+    let src = &*project.module(src).unwrap_or(Cow::Borrowed(src));
     let files = std::sync::Arc::new(project.resolver());
     let engine = engine(files.clone());
     analyze_linked(
@@ -1787,6 +1835,8 @@ fn complete_json(src: &str, project: &Project, line: usize, col: usize) -> Strin
         ) {
             out.push(completion_json(&c));
         }
+    } else if let Some(fields) = field_completions(src, project, line, col) {
+        out.extend(fields.iter().map(completion_json));
     } else {
         for c in scope_completions(&analysis(src, project), line) {
             out.push(completion_json(&c));
@@ -1799,6 +1849,18 @@ fn complete_json(src: &str, project: &Project, line: usize, col: usize) -> Strin
         }
     }
     format!("{{\"items\":[{}]}}", out.join(","))
+}
+
+/// The fields that the record literal around the cursor can still give, where one starts there.
+fn field_completions(
+    src: &str,
+    project: &Project,
+    line: usize,
+    col: usize,
+) -> Option<Vec<Completion>> {
+    let record = open_record(src, line, col)?;
+    let fields = record_completions(&analysis(&record.without, project), &record);
+    (!fields.is_empty()).then_some(fields)
 }
 
 /// The directory part of a `from "std/...` specifier the cursor is typing,
@@ -2429,19 +2491,44 @@ mod tests {
         );
     }
 
+    /// A `.von` tab is checked as the value it holds, and its keys come from the type.
+    #[test]
+    fn a_project_file_is_checked_and_completed() {
+        let text = "import type { Project } from \"std/project\"\nProject {\n    mian: \"a\",\n}\n";
+        let p = project(&[("vyrn.von", text)], "vyrn.von");
+        let said = check_json(text, &p);
+        assert!(
+            said.contains("record `Project` has no field `mian`"),
+            "{said}"
+        );
+        let text = text.replace("mian: \"a\",", "ma");
+        let offered = complete_json(&text, &p, 3, 7);
+        assert!(
+            offered.contains("\"main\"") && !offered.contains("keyword"),
+            "{offered}"
+        );
+    }
+
     /// The nearest manifest's last matching entry decides, as the compiler
     /// reads it, and an unreadable manifest decides nothing.
     #[test]
     fn a_projects_languages_entry_decides_its_files() {
-        let calc = r#"{"languages":[{"files":"*.calc","module":null},{"files":"**/*.calc","module":"./calc","icon":"icons/c.svg"},{"files":"*.syntax","module":null}]}"#;
+        let calc = r#"import type { Project } from "std/project"
+Project {
+    languages: [Language { files: "*.calc", module: "" }, Language { files: "**/*.calc", module: "./calc", icon: "icons/c.svg" }, Language { files: "*.syntax", module: "" }],
+}
+"#;
         let files = [
-            ("p/vyrn.json", calc),
+            ("p/vyrn.von", calc),
             ("p/calc.vyrn", ""),
             ("p/icons/c.svg", "<svg/>"),
             ("p/a.calc", ""),
             ("p/deep/b.calc", ""),
             ("p/g.syntax", ""),
-            ("p/q/vyrn.json", "{}"),
+            (
+                "p/q/vyrn.von",
+                "import type { Project } from \"std/project\"\nProject {}\n",
+            ),
             ("p/q/c.calc", ""),
             ("c.calc", ""),
         ];
@@ -2453,7 +2540,7 @@ mod tests {
         for path in ["p/g.syntax", "p/q/c.calc", "c.calc"] {
             assert_eq!(file_row(&files, path), plain, "{path}");
         }
-        let broken = [("vyrn.json", "{"), ("m.vyrn", "")];
+        let broken = [("vyrn.von", "Project {"), ("m.vyrn", "")];
         assert!(file_row(&broken, "m.vyrn").contains("\"kind\":\"vyrn\""));
     }
 
@@ -2468,13 +2555,15 @@ mod tests {
             "https://x.y/x.svg",
             "data:,x",
         ] {
-            let entry = format!(r#"{{"files":"*.calc","module":null,"icon":"{icon}"}}"#);
-            let manifest = format!(r#"{{"languages":[{entry}]}}"#);
-            let files = [("p/vyrn.json", &*manifest), ("p/a.calc", "")];
+            let entry = format!(r#"Language {{ files: "*.calc", module: "", icon: "{icon}" }}"#);
+            let manifest = format!("import type {{ Project }} from \"std/project\"\nProject {{ languages: [{entry}] }}\n");
+            let files = [("p/vyrn.von", &*manifest), ("p/a.calc", "")];
             let row = file_row(&files, "p/a.calc");
             assert!(row.contains("\"icon\":null"), "{icon}: {row}");
             let project = project(&files, "p/a.calc");
-            let said = languages_of(&manifest, "p", &|f| {
+            let read =
+                project_file("p/vyrn.von", &manifest, &project.resolver()).expect("it checks");
+            let said = languages_of(&read, "p", &|f| {
                 let f = normalize(f);
                 project.files.iter().any(|(p, _)| *p == f)
             });
@@ -2657,13 +2746,13 @@ mod tests {
 
     #[test]
     fn a_file_whose_manifest_is_absent_needs_it() {
-        let project = r#"{"path":"","files":{"a/x.vyrn":""},"absent":["a/vyrn.json"]}"#;
+        let project = r#"{"path":"","files":{"a/x.vyrn":""},"absent":["a/vyrn.von"]}"#;
         let at = input_ptr(project.len());
         // SAFETY: `input_ptr` reserved `project.len()` bytes at `at`.
         unsafe { std::ptr::copy_nonoverlapping(project.as_ptr(), at, project.len()) };
         play_files(project.len());
         let said = RESULT.with(|r| String::from_utf8_lossy(&r.borrow()).into_owned());
-        assert_eq!(said, r#"{"needs":["a/vyrn.json"],"packages":[]}"#);
+        assert_eq!(said, r#"{"needs":["a/vyrn.von"],"packages":[]}"#);
     }
 
     #[test]
@@ -2673,14 +2762,18 @@ mod tests {
             "import { two } from \"./two\"\n\nexport fn one() -> Int64 {\n    return two()\n}\n";
         let two = "export fn two() -> Int64 {\n    return 2\n}\n";
         let base = "github:o/r@v1";
-        let manifest = format!(r#"{{"dependencies":{{"pad":"{base}/pad"}}}}"#);
+        let manifest = format!(
+            r#"import type {{ Project }} from "std/project"
+Project {{ dependencies: ["pad": "{base}/pad"] }}
+"#
+        );
         let row = |name: &str, sha: &str| format!("{base}/{name}.vyrn\thttps://h/{name}\t{sha}\n");
         let lock = row("pad", "s1") + &row("two", "s2");
         let ask = |lock: &str, more: &str, packages: &str| {
             let manifest = json_str(&manifest);
             let lock = json_str(lock);
             let project = format!(
-                r#"{{"path":"a/main.vyrn","files":{{"a/vyrn.json":{manifest},"a/vyrn.lock":{lock}{more}}}{packages}}}"#
+                r#"{{"path":"a/main.vyrn","files":{{"a/vyrn.von":{manifest},"a/vyrn.lock":{lock}{more}}}{packages}}}"#
             );
             answered(check_vyrn, src, &project)
         };

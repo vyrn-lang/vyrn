@@ -41,14 +41,20 @@ extern "sqlite3" fn sqlite3_open(path: String, db: modify Option<sqlite3>) -> In
 extern "sqlite3" fn sqlite3_close(db: sqlite3) -> Int32
 ```
 
-```json
-{ "main": "main.vyrn", "libraries": { "sqlite3": { "by": "std/foreign/c", "headers": ["sqlite3.h"], "link": ["sqlite3"] } } }
+```von
+import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+
+Project {
+    main: "main.vyrn",
+    libraries: ["sqlite3": CLibrary { headers: ["sqlite3.h"], link: ["sqlite3"] }],
+}
 ```
 
-- The key `libraries` of `vyrn.json` describes each library. Only the main project's file counts.
-- `by` names the module that builds the library: `std/foreign/c`, `std/foreign/rust` or one of your own.
+- The key `libraries` of `vyrn.von` describes each library. Only the main project's file counts.
+- The type of the record says who builds the library: `CLibrary`, `RustLibrary` of `std/foreign/rust` or a type of your own.
 - A function or a type such as `sqlite3` cannot be exported. Its module exports functions that call it.
-- A web page can call the libraries that have `"page": true`. Of those, a Rust crate becomes part of the page's module, and JavaScript gives the functions of a C library. A `wasi` artifact can call none.
+- A web page can call the libraries that have `page: true`. Of those, a Rust crate becomes part of the page's module, and JavaScript gives the functions of a C library. A `wasi` artifact can call none.
 
 ## Types {#types}
 
@@ -136,9 +142,9 @@ A call of a library is refused in `std/parallel` and in a generator.
 
 ## Vyrn as a library {#exports}
 
-An artifact of `vyrn.json` with the target `library` is a package of another language.
+An artifact of `vyrn.von` with the target `library` is a package of another language.
 
-The artifact's key `by` names the module that writes the package, such as `std/foreign/rust`.
+The artifact's field `by` names the module that writes the package, such as `std/foreign/rust`.
 
 - The package has each function that the entry exports, without its `export to` ones.
 - A parameter is a number, a `Bool`, a `String`, an `Option` of these, a record of numbers, or an array of numbers or of such a record.

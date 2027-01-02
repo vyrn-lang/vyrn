@@ -14,6 +14,10 @@ import { runVyrn } from "../wasi-min.js";
 const exe = process.platform === "win32" ? "vyrn.exe" : "vyrn";
 const vyrn = fileURLToPath(new URL(`../../compiler/target/release/${exe}`, import.meta.url));
 
+const PROJECT = `import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+Project { libraries: ["sums": CLibrary { page: true }] }
+`;
 const PROGRAM = `import { print } from "std/io"
 
 extern "sums" type pair = { a: Int64, b: Float64 }
@@ -33,7 +37,7 @@ test("a page finds each function of its library", async () => {
   const dir = await mkdtemp(join(tmpdir(), "vyrn-library-"));
   try {
     const at = (name) => join(dir, name);
-    await writeFile(at("vyrn.json"), '{ "libraries": { "sums": { "by": "std/foreign/c", "page": true } } }');
+    await writeFile(at("vyrn.von"), PROJECT);
     await writeFile(at("main.vyrn"), PROGRAM);
     execFileSync(vyrn, ["build", "main.vyrn", "-o", "main.wasm", "--target", "wasm"], { cwd: dir });
     const sums = ({ memory }) => ({
@@ -117,8 +121,11 @@ test("a page's crate has the page's memory, and its panic ends the program", asy
     await writeFile(at("tools/Cargo.toml"), '[package]\nname = "tools"\nversion = "0.1.0"\nedition = "2024"\n');
     await writeFile(at("tools/src/lib.rs"), CRATE);
     await writeFile(
-      at("vyrn.json"),
-      '{ "libraries": { "tools": { "by": "std/foreign/rust", "crate": "tools@./tools", "page": true } } }',
+      at("vyrn.von"),
+      `import type { Project } from "std/project"
+import type { RustLibrary } from "std/foreign/rust"
+Project { libraries: ["tools": RustLibrary { crates: ["tools@./tools"], page: true }] }
+`,
     );
     await writeFile(at("main.vyrn"), USES);
     execFileSync(vyrn, ["build", "main.vyrn", "-o", "main.wasm", "--target", "wasm"], { cwd: dir });

@@ -320,6 +320,7 @@ pub fn cli_load(root: &str) -> vyrn_frontend::loader::LoadOptions {
         ..Default::default()
     };
     let dir = Path::new(root).parent().expect("a file has a directory");
+    vyrn_lower::read_documents();
     if let Some(m) = vyrn_frontend::manifest::find(dir).expect("the manifest parses") {
         m.load_options(&mut opts);
     }
@@ -589,7 +590,7 @@ pub fn read_args(args_fixture: &Path) -> Vec<String> {
 
 /// Returns a `wasmtime` to run a module under, the only tool the wasm column needs.
 /// The resolver chooses it: `$VYRN_WASMTIME`, then the pin in the root
-/// `vyrn.json`, then the `tools/` walk.
+/// `vyrn.von`, then the `tools/` walk.
 pub fn wasmtime() -> Option<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let found = vyrn_codegen::toolchain::find_wasmtime_from(&root);

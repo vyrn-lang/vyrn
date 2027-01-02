@@ -70,13 +70,15 @@ The router contains one function for each page, such as `hrefUsersId(7)` for `/u
 
 ## The dev server {#dev}
 
-`vyrn dev` serves the project and reloads the page after each save. While the code has an error, the page shows it, and the last working version stays available. The command needs these keys in `vyrn.json`:
+`vyrn dev` serves the project and reloads the page after each save. While the code has an error, the page shows it, and the last working version stays available. The command needs these keys in `vyrn.von`:
 
-```json
-{
-    "server": "server.vyrn",
-    "client": "client/boot.vyrn",
-    "public": "public"
+```von
+import type { Project } from "std/project"
+
+Project {
+    server: "server.vyrn",
+    client: "client/boot.vyrn",
+    public: "public",
 }
 ```
 

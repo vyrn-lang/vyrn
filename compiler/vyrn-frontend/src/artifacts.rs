@@ -2,7 +2,7 @@
 //!
 //! An artifact is an entry point and a target. The target declares
 //! capabilities, not a build: `wasi` and `browser` run identical wasm under
-//! hosts that answer the WASI imports differently, and no `vyrn.json` edit
+//! hosts that answer the WASI imports differently, and no `vyrn.von` edit
 //! gives a browser a filesystem.
 //!
 //! ```json
@@ -17,7 +17,7 @@
 //! [`crate::floor`] reads the map.
 
 use crate::audience::RealPath;
-use crate::schema::Json;
+use crate::document::Value;
 
 /// Where an artifact runs: the capability set it gets, in the manifest's
 /// vocabulary.
@@ -164,9 +164,9 @@ impl ArtifactMap {
 /// It takes the parsed document, as [`crate::audience::from_manifest`] does.
 /// Entry paths join `base`, the manifest's directory. `Err` is a contradictory
 /// declaration; whether an entry file exists is not checked here.
-pub fn from_manifest(doc: &Json, base: &str) -> Result<Option<ArtifactMap>, String> {
+pub fn from_manifest(doc: &Value, base: &str) -> Result<Option<ArtifactMap>, String> {
     let base = base.replace('\\', "/").trim_end_matches('/').to_string();
-    let at = format!("{base}/vyrn.json");
+    let at = format!("{base}/vyrn.von");
     let entry_path = |rel: &str| -> String {
         crate::loader::normalize(&if base.is_empty() {
             rel.to_string()
@@ -189,7 +189,7 @@ pub fn from_manifest(doc: &Json, base: &str) -> Result<Option<ArtifactMap>, Stri
         ("server", Target::Native),
         ("client", Target::Browser),
     ] {
-        if let Some(Json::Str(rel)) = doc.get(key) {
+        if let Some(rel) = doc.text(key) {
             out.push(Artifact {
                 name: key.to_string(),
                 entry: entry_path(rel),
@@ -199,40 +199,15 @@ pub fn from_manifest(doc: &Json, base: &str) -> Result<Option<ArtifactMap>, Stri
         }
     }
 
-    // Artifacts before `sugar` came from sugar keys, so the loop can tell a
-    // repeated key from a name written twice.
-    let sugar = out.len();
-    let declared = match doc.get("artifacts") {
-        None => {
-            return Ok(if out.is_empty() { None } else { Some(map(out)) });
-        }
-        Some(Json::Obj(entries)) => entries,
-        Some(_) => return Err(format!("`artifacts` in {at} is not an object")),
-    };
-
-    for (name, value) in declared {
-        let Json::Obj(fields) = value else {
-            return Err(format!("artifact `{name}` in {at} is not an object"));
-        };
-        let field = |k: &str| match fields.iter().find(|(f, _)| f == k).map(|(_, v)| v) {
-            Some(Json::Str(s)) => Some(s.clone()),
-            _ => None,
-        };
-        let Some(entry) = field("entry") else {
-            return Err(format!("artifact `{name}` in {at} has no `entry` string"));
-        };
-        let Some(target) = field("target") else {
-            return Err(format!(
-                "artifact `{name}` in {at} has no `target` (expected one of: {TARGETS})"
-            ));
-        };
-        let Some(target) = Target::parse(&target) else {
+    for (name, v) in doc.get("artifacts").map_or(&[][..], Value::entries) {
+        let (entry, target) = (v.text("entry"), v.text("target").unwrap_or_default());
+        let Some(target) = Target::parse(target) else {
             return Err(format!(
                 "unknown target `{target}` for artifact `{name}` in {at} \
                  (expected one of: {TARGETS})"
             ));
         };
-        let by = field("by");
+        let by = v.text("by").map(str::to_string);
         if by.is_some() != (target == Target::Library) {
             return Err(match by {
                 None => format!(
@@ -246,16 +221,11 @@ pub fn from_manifest(doc: &Json, base: &str) -> Result<Option<ArtifactMap>, Stri
         }
         let artifact = Artifact {
             name: name.clone(),
-            entry: entry_path(&entry),
+            entry: entry_path(entry.unwrap_or_default()),
             target,
             by,
         };
         if let Some(i) = out.iter().position(|a| a.name == artifact.name) {
-            // Two entries under one name in `artifacts` are refused, even when they
-            // agree: one name, one declaration.
-            if i >= sugar {
-                return Err(format!("artifact `{name}` is declared twice in {at}"));
-            }
             // Against a sugar key, an identical redeclaration is accepted: writing
             // artifacts out in full is how a project leaves the sugar.
             if out[i] == artifact {
@@ -269,7 +239,7 @@ pub fn from_manifest(doc: &Json, base: &str) -> Result<Option<ArtifactMap>, Stri
         }
         out.push(artifact);
     }
-    Ok(Some(map(out)))
+    Ok((!out.is_empty()).then(|| map(out)))
 }
 
 #[cfg(test)]
@@ -277,7 +247,7 @@ mod tests {
     use super::*;
 
     fn from_text(json: &str, base: &str) -> Result<Option<ArtifactMap>, String> {
-        from_manifest(&crate::schema::parse_json(json).unwrap(), base)
+        from_manifest(&Value::of_json(json), base)
     }
 
     fn ok(json: &str) -> Vec<Artifact> {
@@ -420,46 +390,6 @@ mod tests {
         assert!(e.contains("disagrees"), "{e}");
     }
 
-    /// The JSON reader refuses a repeated key first; this covers a document that
-    /// reader did not build.
-    #[test]
-    fn a_name_declared_twice_is_refused() {
-        let e = crate::schema::parse_json(
-            r#"{"artifacts":{"app":{"entry":"a.vyrn","target":"native"},
-                             "app":{"entry":"b.vyrn","target":"native"}}}"#,
-        )
-        .unwrap_err();
-        assert!(e.contains("`app` is defined twice"), "{e}");
-
-        let one = || {
-            Json::Obj(vec![
-                ("entry".into(), Json::Str("a.vyrn".into())),
-                ("target".into(), Json::Str("native".into())),
-            ])
-        };
-        let doc = Json::Obj(vec![(
-            "artifacts".into(),
-            Json::Obj(vec![("app".into(), one()), ("app".into(), one())]),
-        )]);
-        let e = from_manifest(&doc, "/p")
-            .err()
-            .expect("two declarations of one name is not one artifact");
-        assert!(e.contains("artifact `app` is declared twice"), "{e}");
-    }
-
-    #[test]
-    fn a_declaration_that_is_not_one_names_what_is_missing() {
-        for (json, want) in [
-            (r#"{"artifacts":[]}"#, "`artifacts` in /p/vyrn.json"),
-            (r#"{"artifacts":{"app":"x.vyrn"}}"#, "is not an object"),
-            (r#"{"artifacts":{"app":{"target":"native"}}}"#, "`entry`"),
-            (r#"{"artifacts":{"app":{"entry":"x.vyrn"}}}"#, "`target`"),
-        ] {
-            let e = from_text(json, "/p").unwrap_err();
-            assert!(e.contains(want), "missing {want:?} in: {e}");
-        }
-    }
-
     #[test]
     fn an_unknown_target_names_the_three_valid_ones() {
         let e = from_text(
@@ -469,7 +399,7 @@ mod tests {
         .unwrap_err();
         assert!(e.contains("unknown target `wasm`"), "{e}");
         assert!(e.contains("artifact `app`"), "{e}");
-        assert!(e.contains("/p/vyrn.json"), "{e}");
+        assert!(e.contains("/p/vyrn.von"), "{e}");
         assert!(e.contains("native, wasi, browser, library"), "{e}");
     }
 

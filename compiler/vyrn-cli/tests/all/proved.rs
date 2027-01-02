@@ -83,8 +83,10 @@ fn a_projects_proved_impls_meet_a_bound_without_loading_their_module() {
         std::fs::write(path, text).unwrap();
     };
     write(
-        "vyrn.json",
-        r#"{ "name": "keys", "main": "src/main.vyrn", "proved": ["src/keys/*.vyrn"] }"#,
+        "vyrn.von",
+        r#"import type { Project } from "std/project"
+Project { main: "src/main.vyrn", proved: ["src/keys/*.vyrn"] }
+"#,
     );
     write(
         "src/point.vyrn",

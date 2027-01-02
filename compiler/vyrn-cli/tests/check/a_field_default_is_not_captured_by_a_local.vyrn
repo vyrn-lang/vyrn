@@ -1,0 +1,11 @@
+// The member a default names stays the member where a local has its name.
+type Medium = {}
+type Wide = {}
+type Size = Medium | Wide
+type Box = { size: Size = Medium }
+
+fn main() -> Int64 {
+    let Medium = 3
+    let b = Box {}
+    return match b.size { Medium => 0, Wide => 1 } + Medium
+}

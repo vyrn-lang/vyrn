@@ -21,11 +21,16 @@
 /// }
 /// ```
 ///
-/// A project sets levels with a JSON object under the library's own top-level
-/// key, in any JSON file passed to the generator as a constant path:
+/// A project sets levels in the map `hints` of its `vyrn.von`, whose path it passes to the
+/// generator. The levels of all libraries stand in that map, so the code of a rule starts with
+/// a name of its library:
 ///
-/// ```json
-/// { "hints": { "a11y/img-alt": "error", "perf/img-size": "off" } }
+/// ```von
+/// import type { Project } from "std/project"
+///
+/// Project {
+///     hints: ["a11y/img-alt": "error", "perf/img-size": "off"],
+/// }
 /// ```
 ///
 /// [`policyOf`] refuses a config that does not parse or names an unknown level:
@@ -40,9 +45,7 @@
 /// ```
 
 import { report, Severity, Warning, Error } from "std/generator/diagnostics"
-import { Json, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
-import { parseJson } from "std/json/reader"
-import { fieldsOf, tagOf } from "std/json/decoder"
+import { emitVon, parseVon, Von, VMap, VRecord, VStr } from "std/von"
 import { assert, assertEq } from "std/assert"
 import { readFile } from "std/files"
 
@@ -65,47 +68,41 @@ export fn noPolicy() -> HintPolicy {
     return HintPolicy { codes: [], levels: [] }
 }
 
-/// Reads a policy from the top-level `key` of `configText`.
+/// Reads a policy from the map `hints` of the record that the VON document `config` holds.
 ///
-/// `Ok(noPolicy())` when the key is absent. `Err` when the document does not
-/// parse, the key is not an object of strings, or a level is not `off`,
-/// `warning` or `error`.
-export fn policyOf(configText: String, key: String) -> Result<HintPolicy, String> {
-    let doc = parseJson(configText)?
-    let mut found = false
-    let mut section: Json = JNull
-    let top = fieldsOf(doc)
-    for f in top {
-        if f.key == key {
-            found = true
-            section = f.value.copy()
+/// `Ok(noPolicy())` if the record has no such field. `Err` if the document does not parse, the
+/// field is not a map, or a level is not `off`, `warning` or `error`.
+export gen fn policyOf(config: String) -> Result<HintPolicy, String> {
+    let doc = parseVon(config)?
+    let mut policy = noPolicy()
+    let VRecord(name, fields) = doc.value else {
+        return Ok(policy)
+    }
+    for f in fields {
+        if f.name == "hints" {
+            let VMap(rules) = f.value else {
+                return Err("`hints` is not a map of rule levels")
+            }
+            for r in rules {
+                let mut word = ""
+                if let VStr(s) = r.value {
+                    word = s.copy()
+                }
+                if word != "off" && word != "warning" && word != "error" {
+                    return Err(
+                        "the level of `\{r.key}` is \{emitVon(r.value)}, and a level is `off`, `warning` or `error`",
+                    )
+                }
+                policy.codes.push(r.key.copy())
+                policy.levels.push(word.copy())
+            }
         }
     }
-    if found == false {
-        return Ok(noPolicy())
-    }
-    if isObject(section) == false {
-        return Err("`\{key}` is not an object of rule levels")
-    }
-    let mut codes: Array<String> = []
-    let mut levels: Array<String> = []
-    let rules = fieldsOf(section)
-    for r in rules {
-        let word = tagOf(r.value)
-        if word == "off" || word == "warning" || word == "error" {
-            codes.push(r.key.copy())
-            levels.push(word.copy())
-        } else {
-            return Err(
-                "`\{key}.\{r.key}` is \{emit(r.value)} \u{2014} a level is `off`, `warning` or `error`",
-            )
-        }
-    }
-    return Ok(HintPolicy { codes: codes, levels: levels })
+    return Ok(policy)
 }
 
-/// The policy of a generator's `config` input, a JSON file with a `"hints"` object, or the
-/// empty one where `config` is `""`. `Err` if the file cannot be read or [`policyOf`]
+/// The policy of a generator's `config` input, a `.von` file such as the project's `vyrn.von`, or
+/// the empty one if `config` is `""`. `Err` if the file cannot be read or [`policyOf`]
 /// refuses it: a generator reports it and checks nothing.
 export gen fn policyIn(config: String) -> Result<HintPolicy, String> {
     if config == "" {
@@ -115,7 +112,7 @@ export gen fn policyIn(config: String) -> Result<HintPolicy, String> {
     if text == "" {
         return Err("cannot read the hints config `\{config}`")
     }
-    return match policyOf(text, "hints") {
+    return match policyOf(text) {
         Ok(p) => Ok(p),
         Err(e) => Err("`\{config}` is not a usable hints config \u{2014} \{e}"),
     }
@@ -371,42 +368,36 @@ fn lineText(src: String, line: Int64) -> String {
     return ""
 }
 
-fn isObject(j: Json) -> Bool {
-    return match j {
-        JObj(fs) => true,
-        JArr(xs) => false,
-        JStr(s) => false,
-        JNum(s) => false,
-        JBool(b) => false,
-        JNull => false,
-    }
-}
-
-/// The policy in `text` under `"hints"`, or the empty one (the `Err` arms are
+/// The policy of a document with the levels `hints`, or the empty one (the `Err` arms are
 /// asserted on separately).
-fn policyOr(text: String) -> HintPolicy {
-    return match policyOf(text, "hints") {
+gen fn policyOr(hints: String) -> HintPolicy {
+    return match policyOf(project(hints)) {
         Ok(v) => v,
         Err(e) => noPolicy(),
     }
 }
 
+/// A project file with the levels `hints`.
+fn project(hints: String) -> String {
+    return "import type { Project } from \"std/project\"\n\nProject { hints: \{hints} }\n"
+}
+
 /// The refusal `text` earns, or `"PARSED"` if it earns none.
-fn refusal(text: String) -> String {
-    return match policyOf(text, "hints") {
+gen fn refusal(text: String) -> String {
+    return match policyOf(text) {
         Ok(v) => "PARSED",
         Err(e) => e,
     }
 }
 
-test "an absent key is the empty policy, not a fault" {
-    assertEq(refusal("{\"other\": {}}"), "PARSED")
-    assertEq(policyOr("{\"other\": {}}").codes.length, 0)
-    assertEq(policyOr("{}").codes.length, 0)
+test "a project without levels has the empty policy" {
+    let text = "import type { Project } from \"std/project\"\n\nProject { main: \"app.vyrn\" }\n"
+    assertEq(refusal(text), "PARSED")
+    assertEq(policyOr("[:]").codes.length, 0)
 }
 
 test "a configured level wins over the rule's default" {
-    let p = policyOr("{\"hints\": {\"a/b\": \"error\", \"c/d\": \"off\"}}")
+    let p = policyOr("[\"a/b\": \"error\", \"c/d\": \"off\"]")
     assertEq(levelOf(p, "a/b", Warning), "error")
     assertEq(levelOf(p, "c/d", Warning), "off")
     assertEq(levelOf(p, "e/f", Warning), "warning")
@@ -414,10 +405,10 @@ test "a configured level wins over the rule's default" {
 }
 
 test "a malformed config is refused, never a silent no-op" {
-    assert(refusal("{\"hints\": {,}}").contains("line 1"))
-    assert(refusal("{\"hints\": {\"a/b\": \"loud\"}}").contains("`hints.a/b` is \"loud\""))
-    assert(refusal("{\"hints\": {\"a/b\": 1}}").contains("a level is `off`"))
-    assert(refusal("{\"hints\": [1]}").contains("not an object of rule levels"))
+    assert(refusal(project("[,]")).contains("line 3"))
+    assert(refusal(project("[\"a/b\": \"loud\"]")).contains("level of `a/b` is \"loud\""))
+    assert(refusal(project("[\"a/b\": 1]")).contains("a level is `off`"))
+    assert(refusal(project("[1]")).contains("not a map of rule levels"))
 }
 
 /// The text of the one report `p` lets `code` at `line`, `col` earn in `src`,
@@ -434,7 +425,7 @@ gen fn reportText(p: HintPolicy, src: String, code: String, line: Int64, col: In
 }
 
 test "an off rule emits nothing" {
-    let p = policyOr("{\"hints\": {\"a/b\": \"off\"}}")
+    let p = policyOr("[\"a/b\": \"off\"]")
     assertEq(reportText(p, "x\n", "a/b", 1, 1), "")
     assert(reportText(p, "x\n", "a/z", 1, 1) != "")
 }
@@ -442,7 +433,7 @@ test "an off rule emits nothing" {
 test "a report carries its code, its anchor and its severity" {
     assertEq(reportText(noPolicy(), "x\n", "a/b", 3, 7), "warning f.vyx:3:7 a/b: say why\n")
     assertEq(
-        reportText(policyOr("{\"hints\": {\"a/b\": \"error\"}}"), "x\n", "a/b", 3, 7),
+        reportText(policyOr("[\"a/b\": \"error\"]"), "x\n", "a/b", 3, 7),
         "error f.vyx:3:7 a/b: say why\n",
     )
 }
@@ -451,7 +442,7 @@ test "a marker is unused unless a finding of its code that is on sits on its lin
     let src = "<!-- vyrn-ignore a/b -->\n<img>\n"
     let at: Array<Finding> = [Finding { code: "a/b", dflt: Warning, line: 2, col: 1, message: "m" }]
     assertEq(unusedWaivers(noPolicy(), src, at).length, 0)
-    let off = policyOr("{\"hints\": {\"a/b\": \"off\"}}")
+    let off = policyOr("[\"a/b\": \"off\"]")
     assertEq(unusedWaivers(off, src, at)[0].line, 1)
     let elsewhere: Array<Finding> = [Finding {
         code: "a/b",

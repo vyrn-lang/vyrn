@@ -1,0 +1,17 @@
+import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+
+Project {
+    main: "main.vyrn",
+    libraries: [
+        "shapes": CLibrary {
+            headers: ["shapes.h"],
+            include: ["c"],
+            sources: ["c/shapes.c"],
+            define: ["SHAPES_SCALE=2"],
+        },
+        "text": CLibrary {
+            headers: ["string.h"],
+        },
+    ],
+}

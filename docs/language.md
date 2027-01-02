@@ -60,7 +60,7 @@ A file holds these top-level forms, in any order:
 
 ### Build settings
 
-`export setting lowest: Level = Trace` declares a constant of its module whose value a build may change, by `--set std/log.lowest=Warn` or in `vyrn.json` (tooling.md).
+`export setting lowest: Level = Trace` declares a constant of its module whose value a build may change, by `--set std/log.lowest=Warn` or in `vyrn.von` (tooling.md).
 
 - The type is `Bool`, an integer type, or a union of types with no fields. The default is a literal or the name of a member.
 - Only its own module reads it, as module state. An import of it is refused: export a function that returns it. `setting` is a name everywhere else.
@@ -257,6 +257,7 @@ let ada = scores["ada"]    // Option<Int64>
 
 - A key is a `String`, an integer of any size, a `Bool`, or a type of your own that implements `Hashable`. A float is no key.
 - `m[k]` answers `Option<V>`, which reads the value in place, and so does `m[k] ?? []`: `(m[k] ?? []).length` copies nothing. `m[k].copy() ?? []` is a value of its own. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
+- A map literal that writes one constant key twice is refused, because the map would lose the first value.
 - `m.getOrInsert(k, d)` gives the entry of `k` to change where it lies, after one search, and adds the key with `d` if it is missing: `counts.getOrInsert(word, 0) += 1`, `groups.getOrInsert(key, []).push(v)`, `stations.getOrInsert(name, Station { sum: 0, count: 0 }).count += 1`, or as the argument of a `modify` parameter. The map copies a key it adds, so `k` is only read. `d` is an argument like any other: a call in it runs each time. The value written may not change the map, because the entry could be gone then. `m[k].push(v)` and `n[k] += 1` are refused, because the key may be missing, and so is a change of `m[k] ?? d`, which is a value.
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.
 - `type Key<m: Contains> = m.Key where m.has(value)` is a key `m` holds, with no run-time check, for a `Map` and for any type that implements `Contains`; `std/map/known-keys` declares it (`import { Key } from "std/map/known-keys"`), and a program may declare its own: a branch on `m.has(k)`, an insert `m[k] = v`, a map literal that writes `k` and a parameter of the type prove it, and `m.remove(k)` drops it. A remove keeps a key that is another literal, or a name whose one `let` binds another literal: `Map.remove` states `!self.has(k)` and the frame over every other key (`examples/mapkeys.vyrn`). `m.get(k)` takes a `Key<m>` and hands back a copy of its value, with no `None` to handle; `m[k]` reads it in place as an `Option` (`compiler/vyrn-cli/tests/check/a_map_get_takes_a_key_the_map_holds.vyrn`).
@@ -284,6 +285,7 @@ next.age = next.age + 1
 - A type argument counts even where no field mentions it: a `Handle<Order>` is no `Handle<Person>`, at the top of a value or inside one, as in `Array<Handle<Order>>`. Two arguments with the same fields are interchangeable, so the brand is the argument's shape. A record type with the same fields and no argument fits in either direction, which is how `Handle { .. }` builds a handle of any brand.
 - A record is built by position too: `User("Ada", 36)` is `User { name: "Ada", age: 36 }`, and `Nil` alone builds `type Nil = {}`. A field whose type is one literal, as `kind` is in `type Circle = { kind: "circle", r: Int64 }`, has one value, so either form leaves it out: `Circle(2)`, `Circle { r: 2 }`. `User(name: "Ada", age: 36)` is refused: names go in braces. A variable of the type's name hides it.
 - A field of a `mut` binding is assigned in place.
+- A field may have a default, `type Page = { title: String, width: Int64 where value >= 1 = 100 }`. A literal that leaves the field out holds the default: `Page { title: "Home" }`. The default is a constant: a literal, a member with no fields, or an array, a map, a record or an operator of constants. It is checked where it is declared, and reads no variable and calls no function. A default may hold a record of its own type only where that record gives the field (`FieldDefaultEndless`). Only a literal with names takes it: `Page("Home", 100)` gives every value, `Omit` and the other derived records have no defaults, and `fromJson` still asks for the field. A generator reads a default as JSON in `TypeMember.default` (`examples/field-defaults.vyrn`).
 - A record or a union may hold itself, `type Tree<T> = { v: T, kids: Array<Tree<T>> }`. One that holds itself at an argument that is more than its own parameter, as `Tree<(T, T)>` or `Row<N + 1>`, has no end and is refused where it is declared, because each type is written out before the program runs. `Swap<B, A>` inside `Swap<A, B>` ends.
 - `Omit<T, f, ..>`, `Pick<T, f, ..>`, `Merge<A, B>` (B wins a conflict) and `Partial<T>` (every field an `Option`) derive record types at compile time.
 - `==` and `!=` compare two records, two values of a union, two arrays or two maps by what they hold, through an `impl Eq` that is written or [implied](#implied-impls).
@@ -512,9 +514,9 @@ theorem oddSumSquare(n: Nat) where oddSum(n) == n * n {
 - A theorem that two values are equal lets a build run the cheaper one where the program has the other: with `theorem anyMapped<A, B>(xs: Array<A>, f: fn(A) -> B, p: fn(B) -> Bool) where anyOf(mapped(xs, f), p) == anyOf(xs, x -> p(f(x)))`, a program that writes the left side builds no array. It needs no mark, and a library's theorem works in each program that loads the library. The cheaper side has fewer loops or fewer arrays and no more of anything else that is counted. The code stays as written if it prints, writes, may fail or may not end, or if the program uses the array again. `vyrn why --cost` says at each place what a theorem saved or why it is not used (`examples/provedswaps.vyrn`).
 - `vyrn check` refuses a theorem its tactics do not prove, naming the first goal left open in Vyrn, each hypothesis by the name the theorem gave it: ``theorem `t` is not proved: no tactic closes the goal, at the goal `k: Nat, ih: oddSum(k) == k * k |- oddSum(k) + 2 * k + 1 == Succ(k) * Succ(k)` ``. Only the logic kernel's acceptance of the proof term counts.
 
-A project demands a proof of every check in a module by naming it in the `proved` key of `vyrn.json`: `{ "main": "main.vyrn", "proved": ["core/**", "scan.vyrn"] }`. Each entry is a glob relative to the manifest's directory: `*` and `?` match within one name, and `**` matches any number of directories.
+A project demands a proof of every check in a module by naming it in the `proved` key of `vyrn.von`: `Project { main: "main.vyrn", proved: ["core/**", "scan.vyrn"] }`. Each entry is a glob relative to the project's directory: `*` and `?` match within one name, and `**` matches any number of directories.
 
-- A check that a body of such a module keeps is refused with its reason and the fix, if one exists: ``` the index check stays at run time, and this module is in `proved` (vyrn.json): it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it ```.
+- A check that a body of such a module keeps is refused with its reason and the fix, if one exists: ``` the index check stays at run time, and this module is in `proved` (vyrn.von): it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it ```.
 - The proof reads the body, the clauses, the refinement types and the declared result clauses of the callees. A fact the compiler infers about a callee does not count, so a callee's result needs its clause written: `-> Int64 where value < hi`.
 - A parameter's clause is the module's boundary. A call from a module outside `proved` keeps its clause check at run time; a call inside one must prove it.
 
@@ -1340,7 +1342,7 @@ import type { User, Port } from "./user.schema.json"
 
 A remote specifier is `github:owner/repo@ref/path`, `gist:user/id[@rev]/file` or an `https://` URL. The first resolve pins it in `vyrn.lock` as specifier, immutable URL and SHA-256; every later load verifies the hash against the cache under `~/.vyrn/cache`. `--offline` never fetches. A remote module's relative imports stay inside its pinned base.
 
-`vyrn.json` names the project: `main` (the entry file), `dependencies` (alias to specifier), `toolchain` (tool to version, pinned in the lock like any dependency), and the artifact and audience keys [tooling.md](tooling.md) describes. A single file needs none of it.
+`vyrn.von` names the project: `main` (the entry file), `dependencies` (alias to specifier), `toolchain` (tool to version, pinned in the lock like any dependency), and the artifact and audience keys [tooling.md](tooling.md) describes. A single file needs none of it.
 
 ### Module state
 
@@ -1383,7 +1385,7 @@ import { squareOf } from squares()
 - Only a `gen fn`, a test, a bench or the `from` of an import calls a `gen fn`, because no run reaches one. A lambda inside one of them counts as inside it.
 - A generator is comptime-pure, and so is everything it calls: no `extern`, module state, `print`, `writeFile`, `readLine`, `args`, clock, entropy or wait. A call to one is refused, naming it. So a generator gives the same answer on every machine.
 - A generator may read with `std/files`'s `readFile`, `readFileBytes` and `listDir`, limited to the paths its caller passed. `fileInfo` and `exists` are refused: a modification time changes where the bytes a cached result depends on do not.
-- `appPath(p)` answers an input path, limited like a read, as the project root spells it: the directory of `vyrn.json`, or without one the entry file's directory. Two importers that spell one input differently get one answer. A path outside the project answers as spelled under `std/` or a dependency's name, and any other stops the generation.
+- `appPath(p)` answers an input path, limited like a read, as the project root spells it: the directory of `vyrn.von`, or without one the entry file's directory. Two importers that spell one input differently get one answer. A path outside the project answers as spelled under `std/` or a dependency's name, and any other stops the generation.
 - `moduleInterface(path)` reflects a module's exported functions and types as a `ModuleInterface` record. `moduleCode(path)` answers the same record inside a `ModuleCode`, with each type a generator writes paired with itself as `Code`. `contractOf(Name)` reflects a contract. All three work only during generation.
 - A `TypeInfo`'s `shape` is its declaration as an array of `TypeNode`s, node 0 the root: record fields, a union's records, arrays, `Option`, `Result`, `Map`, and each `where` as source. A declared name is a `named` leaf, found in `ModuleInterface.types`.
 - `lex(src)` runs the compiler's lexer over text. Text that does not lex is one token of kind `error`, whose text is the refusal at its line and column. `std/generator/text-scanner` is a comment- and string-aware cursor for other languages.
@@ -1503,7 +1505,7 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 
 ### C libraries
 
-`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.json` says what `name` is under its `libraries` key ([tooling.md](tooling.md), Packages): the module that builds it, `std/foreign/c` for C, and what that module reads, such as the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name. The project's entry may take its description `from` the directory of a dependency that has its own C.
+`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.von` says what `name` is under its `libraries` key ([tooling.md](tooling.md), Libraries of other languages): a record whose type says who builds it, `CLibrary` for C, and holds what that needs, such as the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name. The project's entry may take its description `from` the directory of a dependency that has its own C.
 
 ```vyrn
 extern "sqlite3" type sqlite3
@@ -1554,11 +1556,11 @@ C has no form for an `Option` of a number, a `Result`, another array as a result
 - `extern "work" fn compress(data: Array<UInt8>) -> Int64 effects waits` makes each call on another thread. The call waits, so it is written `await compress(data)`, other tasks run meanwhile, and `both` runs two such calls at once. It costs about 25 microseconds more than a direct call, so it is for a function that takes longer than that.
 - The function that waits keeps what it lends until the call ends: a `modify` argument is written nowhere else, and module state is passed as a `.copy()`. Nothing can stop a library, so a task cancelled during the call ends when the call does, and a program that ends waits for it in `vyrn run`.
 - Such a function takes no function parameter. Calls of one library may then run at the same time, and from different threads. C cannot say whether it allows that, so read its documentation before you write the clause.
-- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it. Both need clang for C. The library of `std/gpu` needs nothing, because `vyrn` holds it. A `browser` artifact and `vyrn build --target wasm` have a library with `"page": true` in `vyrn.json`, and refuse any other: the module holds a Rust crate, and the page gives the functions of a C library. A `wasi` artifact refuses a program that calls a library.
+- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it. Both need clang for C. The library of `std/gpu` needs nothing, because `vyrn` holds it. A `browser` artifact and `vyrn build --target wasm` have a library with `page: true` in `vyrn.von`, and refuse any other: the module holds a Rust crate, and the page gives the functions of a C library. A `wasi` artifact refuses a program that calls a library.
 
 ### Rust crates
 
-`"by": "std/foreign/rust"` builds a library from Rust crates with Cargo ([tooling.md](tooling.md), Packages). The declarations are those of C, and more has a form:
+A `RustLibrary` of `std/foreign/rust` builds a library from Rust crates with Cargo ([tooling.md](tooling.md), Packages). The declarations are those of C, and more has a form:
 
 ```vyrn
 export extern "regex" type Regex
@@ -1587,7 +1589,7 @@ extern "regex" impl Regex {
 
 - A name follows the style of each language: `isMatch` calls `is_match`, and the field `maxSpeed` is `max_speed`. A type keeps its name.
 - rustc compiles each call and refuses, at the declaration's line, a function that is not there, another number of arguments, another type, and a function that wants to keep what it is lent.
-- A result `String` or `Array<T>` of 4 KB or more stays where Rust put it, in a program that `vyrn build` makes. It is an array as any other, and Rust frees it after the program has released it, at the latest before the next call that returns one. A smaller one is copied, and so is every one in `vyrn run` and with `--clang`. `vyrn.json` can leave the allocator to a crate ([tooling.md](tooling.md), Packages), and then each is copied too.
+- A result `String` or `Array<T>` of 4 KB or more stays where Rust put it, in a program that `vyrn build` makes. It is an array as any other, and Rust frees it after the program has released it, at the latest before the next call that returns one. A smaller one is copied, and so is every one in `vyrn run` and with `--clang`. `vyrn.von` can leave the allocator to a crate ([tooling.md](tooling.md), Packages), and then each is copied too.
 - A record is the crate's struct if one has its name, and otherwise a struct that `std/foreign/rust` writes, which the project's own Rust files call `crate::Name`. Where Rust orders the fields in another way, the record is refused and the message says what to change: `#[repr(C)]`, or the fields in Rust's order.
 - A function parameter is a closure, which fits `impl Fn`, `impl FnMut` and `impl FnOnce`. It may return a `String`. rustc refuses a crate that keeps it or gives it to another thread. A `&dyn Fn` or a `Box<dyn Fn>` needs a line of the project's own Rust, under `sources`.
 - With `effects waits`, rustc refuses, at the declaration's line, a type of the crate that may not cross to another thread, such as one that holds an `Rc`.
@@ -1597,7 +1599,7 @@ extern "regex" impl Regex {
 
 ### A module as a library
 
-An artifact with `"target": "library"` is a package of another language, which the module `by` names writes: `std/foreign/rust` writes a Rust crate ([tooling.md](tooling.md), Packages). The package has each function that the entry marks `export`.
+An artifact with `target: "library"` is a package of another language, which the module `by` names writes: `std/foreign/rust` writes a Rust crate ([tooling.md](tooling.md), Packages). The package has each function that the entry marks `export`.
 
 - A parameter is a number, a `Bool`, a `String`, an `Option` of one of these, a record whose fields are exported and hold numbers, `Bool`s, fixed arrays of these or such records, or an `Array` of numbers or of such a record. A result is also an `Option` or a `Result` of all these, or nothing. Anything else is refused at the function, as are type parameters, `modify` and a function that waits.
 - Each rule of a parameter, of its fields and of its elements is checked at the call.
@@ -1698,7 +1700,7 @@ Each line is a program the compiler refuses, and the reason.
 - A use of a map key the flow does not show the map holds, as after `m.remove(k)`: `m.has(k)` has no run-time check. The refusal sits at the write that dropped the atom, where one did, and names the use.
 - A call whose argument the flow does not show sorted, by the order a fact clause names: a fact has no run-time check.
 - A write that may break a fact a `let` promises: the promise holds at every write, and nothing checks a fact at run time.
-- A check kept in a module the `proved` key of `vyrn.json` names: the project asked for none at run time there.
+- A check kept in a module the `proved` key of `vyrn.von` names: the project asked for none at run time there.
 - Assignment to a binding without `mut`.
 - `?` in a function whose result type does not implement `Fallible`, fails with a type the operand's failure is not assignable to, or must carry a `Unit` failure as a value.
 - A `Stream` or `MustUse` value that is not disposed on every path.
@@ -1717,4 +1719,4 @@ Each line is a program the compiler refuses, and the reason.
 - `x.f()` where only a plain function `f` exists: write `f(x)`.
 - `x.f()` where an `impl T` function and a visible protocol member both declare `f`: name one, `x::T.f()` or `x::P.f()`.
 - An extern signature with a type the host boundary or C cannot carry.
-- An exported C declaration, and one of a library the root project's `vyrn.json` does not name.
+- An exported C declaration, and one of a library the root project's `vyrn.von` does not name.

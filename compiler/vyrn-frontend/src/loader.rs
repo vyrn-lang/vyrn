@@ -704,7 +704,7 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
     }
     Err(format!(
         "cannot resolve import `{spec}`: use a relative path (`./name`), `std/name`, \
-         a remote specifier (github:/gist:/https:), or declare it in vyrn.json's \
+         a remote specifier (github:/gist:/https:), or declare it in vyrn.von's \
          `dependencies`"
     ))
 }
@@ -753,7 +753,7 @@ pub struct LoadOptions {
     /// The manifest's directory, slash-separated, empty for the current one;
     /// `None` without a manifest.
     pub alias_base: Option<String>,
-    /// The project's audience vocabulary, or `None` when `vyrn.json`
+    /// The project's audience vocabulary, or `None` when `vyrn.von`
     /// has no `audience` key. `None` makes every module universal.
     pub audience: Option<crate::audience::AudienceMap>,
     /// The artifacts the manifest declares, or `None`. The floor
@@ -822,7 +822,7 @@ pub struct Nest {
 /// `None` when the project declares no `audience` key.
 ///
 /// The message names both files, because the objection is about the edge. The
-/// note cites the `vyrn.json` key that decided it.
+/// note cites the `vyrn.von` key that decided it.
 fn audience_objection(
     importer: &str,
     imported: &str,
@@ -849,7 +849,7 @@ fn audience_objection(
         to = to.audience.phrase()
     );
     Some(d.with_note(format!(
-        "audience `{}` is declared by vyrn.json:{} \u{2014} {}; the importer's own audience comes from {}",
+        "audience `{}` is declared by vyrn.von:{} \u{2014} {}; the importer's own audience comes from {}",
         to.audience,
         to.audience.key(),
         audience::remedy(to.audience, importer, imported, map),
@@ -8503,8 +8503,9 @@ impl NsResolver<'_> {
                 let locals: QuickSet<String> = std::iter::once("value".to_string()).collect();
                 body_expr_mut(pred, &locals, self);
             }
-            for a in &mut t.annotations {
-                body_expr_mut(&mut a.expr, &QuickSet::default(), self);
+            let defaults = t.field_defaults.iter_mut().map(|(_, e)| e);
+            for e in (t.annotations.iter_mut().map(|a| &mut a.expr)).chain(defaults) {
+                body_expr_mut(e, &QuickSet::default(), self);
             }
         }
         for pr in &mut p.protocols {
@@ -9703,6 +9704,7 @@ fn link(
         Some(gen) => keep_reached(&mut program, gen, in_std(root_key, opts)),
         None => drop_unreached(&mut program, lazy, named, &generators, !std_given(opts)),
     }
+    crate::ctor::fill_fields(&mut program);
     program.number();
     Ok(program)
 }
@@ -12015,6 +12017,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
             .into_iter()
             .chain(&mut t.limit)
             .chain(anns)
+            .chain(t.field_defaults.iter_mut().map(|(_, e)| e))
         {
             body_expr_mut(e, &QuickSet::default(), rn);
         }

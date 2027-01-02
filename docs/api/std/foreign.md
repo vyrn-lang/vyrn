@@ -2,7 +2,7 @@
 
 How a program calls the libraries of another language.
 
-A program declares each function it calls, as in `extern "zlib" fn crc32(..)`, and `vyrn.json`
+A program declares each function it calls, as in `extern "zlib" fn crc32(..)`, and `vyrn.von`
 says which module writes the code between the two languages. That module, such as
 `std/foreign/c`, exports a `gen fn library`, which gets the declarations as a `ForeignLibrary`
 while the program compiles and answers the steps that build the library:
@@ -343,7 +343,7 @@ puts them there too.
 type Setting = { name: String, values: Array<String>, folder: String }
 ```
 
-A key of the library in `vyrn.json` with its strings. A relative path in it starts at `folder`.
+A key of the library in `vyrn.von` with its strings. A relative path in it starts at `folder`.
 
 ## ForeignLibrary
 
@@ -427,7 +427,7 @@ type ExportedLibrary = { name: String, file: String, state: Bool, records: Array
 ```
 
 A library that programs of another language use, and the entry of an artifact with the target
-`library` in `vyrn.json`. `file` is the entry as the project names it.
+`library` in `vyrn.von`. `file` is the entry as the project names it.
 
 The module that `by` of the artifact names exports
 `gen fn exports(lib: ExportedLibrary) -> Translation`, which answers the `package` of that

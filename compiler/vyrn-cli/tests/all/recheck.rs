@@ -25,7 +25,7 @@ use crate::common;
 /// the project's lock pins, from the cache, as the editor reads it.
 struct Overlaid {
     texts: HashMap<String, String>,
-    /// The directory of the project's `vyrn.json`.
+    /// The directory of the project's `vyrn.von`.
     project: Option<String>,
 }
 
@@ -114,6 +114,7 @@ fn linker(path: &str, e: &Edit, session: &Arc<Session>) -> (LoadOptions, Overlai
         project: None,
     };
     let dir = Path::new(path).parent().expect("a file has a directory");
+    vyrn_lower::read_documents();
     if let Some(m) = vyrn_frontend::manifest::find(dir).expect("the manifest parses") {
         opts.aliases = m.dependencies.into_iter().collect();
         opts.alias_base = Some(m.dir.clone());

@@ -588,7 +588,7 @@ fn rpcApplyConfig(cfg: RpcConfig, doc: Json) -> RpcConfig {
 
 /// The path rule for `dir`: `/_` and `{module}/{name}`, overridden by an
 /// `rpc.json` in `dir`, which may also pin procedures by `{module}/{name}`. Both
-/// the flat form and a `{"rpc": {...}}` wrapper are read. It is not `vyrn.json`:
+/// the flat form and a `{"rpc": {...}}` wrapper are read. It is not `vyrn.von`:
 /// a generator may read only the paths it was given.
 gen fn rpcConfig(dir: String) -> RpcConfig {
     let cfg = RpcConfig { prefix: "/_", path: "{module}/{name}", pinKeys: [], pinPaths: [] }

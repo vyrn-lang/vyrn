@@ -11,12 +11,10 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { languageAssociations } = require(fileURLToPath(new URL("../extension.js", import.meta.url)));
 
-const manifest = (languages) => JSON.stringify({ name: "app", languages });
-
 test("a root glob is a file-name pattern, a nested one a path under **", () => {
   const got = languageAssociations([
-    { dir: "", text: manifest([{ files: "*.calc", module: "./calc" }, { files: "data/*.q", module: "./q" }]) },
-    { dir: path.join("examples", "dsl"), text: manifest([{ files: "*.orders", module: "./orders" }]) },
+    { dir: "", languages: [{ files: "*.calc", read: true }, { files: "data/*.q", read: true }] },
+    { dir: path.join("examples", "dsl"), languages: [{ files: "*.orders", read: true }] },
   ]);
   assert.deepEqual(got, {
     "*.calc": "vyrn-dsl",
@@ -25,11 +23,10 @@ test("a root glob is a file-name pattern, a nested one a path under **", () => {
   });
 });
 
-test("an entry with no module, a manifest with no languages and bad JSON add nothing", () => {
+test("an entry no module reads and a project with no languages add nothing", () => {
   const got = languageAssociations([
-    { dir: "", text: manifest([{ files: "*.txt", module: null }]) },
-    { dir: "a", text: JSON.stringify({ name: "a" }) },
-    { dir: "b", text: "{" },
+    { dir: "", languages: [{ files: "*.txt", read: false }] },
+    { dir: "a", languages: [] },
   ]);
   assert.deepEqual(got, {});
 });

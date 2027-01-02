@@ -18,6 +18,7 @@ pub mod core;
 pub mod ctor;
 pub mod declared;
 pub mod diagnostics;
+pub mod document;
 pub mod effects;
 pub mod exports;
 pub mod finite;
@@ -77,11 +78,12 @@ pub mod vector;
 pub use symbols::{
     analyze, analyze_judged, analyze_linked, at_module_scope, class_completions, class_site,
     class_token_hover, classify_at, completions, doc_links, import_spec_at, inlay_hints,
-    member_completions, member_context, module_doc, prelude_document, references, references_to,
-    resolve, scope_completions, semantic_tokens, string_context, string_literal_completions,
-    target_at, Analysis, CheckProof, Completion, CostItem, CostLine, DocExport, FnCost, Ground,
-    InlayHint, Judge, LocalBinding, LocalKind, MemoryNote, ModuleDoc, PreludeDocument, RefRange,
-    Resolution, SemKind, SemMods, SemToken, Site, Symbol, SymbolKind, Target, TokenInfo,
+    member_completions, member_context, module_doc, open_record, prelude_document,
+    record_completions, references, references_to, resolve, scope_completions, semantic_tokens,
+    string_context, string_literal_completions, target_at, Analysis, CheckProof, Completion,
+    CostItem, CostLine, DocExport, FnCost, Ground, InlayHint, Judge, LocalBinding, LocalKind,
+    MemoryNote, ModuleDoc, PreludeDocument, RefRange, Resolution, SemKind, SemMods, SemToken, Site,
+    Symbol, SymbolKind, Target, TokenInfo,
 };
 // Hover's type spelling, shared with the LSP's inlay hints.
 pub use symbols::{type_hint_label, type_to_string};

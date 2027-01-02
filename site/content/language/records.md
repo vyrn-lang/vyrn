@@ -29,6 +29,27 @@ fn main() -> Int64 {
 - A field of a `let mut` record can be assigned.
 - A field can have the name of a keyword, such as `type`. A pattern gives it another name, `{ type: kind }`, and a `where` of the whole record cannot read it.
 
+## Defaults {#defaults}
+
+A field can have a default. It stands for the field if a record leaves it out:
+
+```vyrn
+import { print } from "std/io"
+
+type Page = { title: String, width: Int64 where value >= 1 = 100 }
+
+fn main() -> Int64 {
+    let home = Page { title: "Home" }
+    print("\{home.title}: \{home.width}")
+    return 0
+}
+```
+
+- A default is a constant: a literal, or an array, a map or a record of constants. It reads no variable and calls no function.
+- It is checked where the type is declared, its rule included.
+- A record built by position gives every field, and `fromJson` asks for every field.
+- `Pick`, `Omit`, `Merge` and `Partial` leave defaults out.
+
 ## Which record fits where {#shape}
 
 Records are compared by their fields, not by their name:

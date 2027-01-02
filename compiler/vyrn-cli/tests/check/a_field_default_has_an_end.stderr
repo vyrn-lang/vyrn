@@ -1,0 +1,1 @@
+a_field_default_has_an_end.vyrn:2:37: the default of `leaves` holds a record `Tree` that takes the same default, so it has no end: give `leaves` in that record

@@ -67,8 +67,10 @@ fn the_pin_resolves_offline_and_the_order_is_env_then_pin_then_walk() {
 
     let project = tmp("project");
     std::fs::write(
-        project.join("vyrn.json"),
-        r#"{"toolchain":{"wasmtime":"9.9.9"}}"#,
+        project.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { toolchain: ["wasmtime": "9.9.9"] }
+"#,
     )
     .unwrap();
     let bytes = fake_release("9.9.9");
@@ -97,8 +99,10 @@ fn the_pin_resolves_offline_and_the_order_is_env_then_pin_then_walk() {
 
     let unresolvable = tmp("unresolvable");
     std::fs::write(
-        unresolvable.join("vyrn.json"),
-        r#"{"toolchain":{"wasmtime":"46.0.1"}}"#,
+        unresolvable.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { toolchain: ["wasmtime": "46.0.1"] }
+"#,
     )
     .unwrap();
     std::fs::write(
@@ -126,7 +130,13 @@ fn the_pin_resolves_offline_and_the_order_is_env_then_pin_then_walk() {
     assert!(e.contains("$VYRN_WASMTIME"), "{e}");
 
     let unpinned = tmp("unpinned");
-    std::fs::write(unpinned.join("vyrn.json"), r#"{"main":"src/main.vyrn"}"#).unwrap();
+    std::fs::write(
+        unpinned.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "src/main.vyrn" }
+"#,
+    )
+    .unwrap();
     let found = wasmtime_from(&unpinned).expect("no pin is not an error");
     // Without a pin the resolver falls through to the `tools/` walk. What the walk
     // finds depends on the machine: a scratch under `compiler/target` sees this

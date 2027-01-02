@@ -2,7 +2,7 @@
 //!
 //! An artifact is an entry point and a target ([`crate::artifacts`]), and a
 //! target is a capability set, a fact about where the code runs: no
-//! `vyrn.json` edit gives a browser page a filesystem. That separates the
+//! `vyrn.von` edit gives a browser page a filesystem. That separates the
 //! floor from the audience fence, which is a declared boundary.
 //!
 //! ```text
@@ -145,7 +145,7 @@ impl Capability {
 }
 
 /// Returns the capabilities a target has: Rust constants, because nothing in
-/// `vyrn.json` may alter the floor. What it can do is give a page a library
+/// `vyrn.von` may alter the floor. What it can do is give a page a library
 /// ([`ArtifactMap::page`]), whose calls then need no capability.
 ///
 /// `wasi` and `browser` run identical bytes under two hosts. A WASI host
@@ -296,6 +296,9 @@ pub fn carried(
     for t in &mut program.type_decls {
         if let Some(p) = &mut t.predicate {
             crate::project::walk_bare(p, &mut |e| visit(e, &mut out));
+        }
+        for (_, e) in t.field_defaults.iter_mut() {
+            crate::project::walk_bare(e, &mut |e| visit(e, &mut out));
         }
     }
     out
@@ -464,9 +467,7 @@ fn refusal(
         c.cap.absence()
     );
     if c.cap == Capability::Foreign && artifact.target == Target::Browser {
-        note.push_str(
-            "\n   = if it works in a page, give the library `\"page\": true` in vyrn.json",
-        );
+        note.push_str("\n   = if it works in a page, give the library `page: true` in vyrn.von");
     }
     // The fence quotes the same [`crossing`], so every remedy names a module the
     // project contains.

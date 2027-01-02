@@ -48,7 +48,7 @@ Plain CSS files work together with a theme. List their class names under `safeli
 
 The icon is an inline SVG with the size and colour of the surrounding text. A name that the collection does not contain is a compile error with the closest existing name.
 
-`bytesize` is a dependency in `vyrn.json`. This command adds another collection:
+`bytesize` is a dependency in `vyrn.von`. This command adds another collection:
 
 ```sh
 vyrn add github:iconify/icon-sets@<commit>/json/lucide.json --name icons

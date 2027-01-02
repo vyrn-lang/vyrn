@@ -1,0 +1,9 @@
+// A literal takes the default of each field it leaves out, a nested one too.
+type Level = "low" | "high"
+type Inner = { depth: Int64 where value >= 1 = 2, tags: Array<String> = [] }
+type Outer = { name: String, level: Level = "low", inner: Inner = Inner { tags: ["a"] }, note: Option<String> = None }
+
+fn main() -> Int64 {
+    let o = Outer { name: "x" }
+    return o.inner.depth + o.inner.depth + o.name.byteLength
+}

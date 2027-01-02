@@ -2,7 +2,7 @@
 //!
 //! `server/store.vyrn` is server-only, `app/routes/index.vyx` universal and
 //! `client/boot.vyrn` client-only. A project declares its vocabulary once in
-//! `vyrn.json`:
+//! `vyrn.von`:
 //!
 //! ```json
 //! { "audience": { "server": ["server"], "client": ["client"],
@@ -15,7 +15,7 @@
 //! `src/pastes/server/api/pastes.vyrn` agree; [`crate::contracts::role_for`]
 //! scores role scopes the same way, so the two path axes compose.
 
-use crate::schema::Json;
+use crate::document::Value;
 
 /// Who runs a module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +39,7 @@ impl Audience {
         }
     }
 
-    /// The `vyrn.json` key that declares this audience's segments.
+    /// The `vyrn.von` key that declares this audience's segments.
     pub fn key(self) -> &'static str {
         match self {
             Audience::Server => "audience.server",
@@ -132,7 +132,7 @@ impl AudienceMap {
 pub enum Reason {
     /// The nearest audience segment on its path.
     Segment(String),
-    /// The `vyrn.json` key naming it as an entry point (`server`, `client`,
+    /// The `vyrn.von` key naming it as an entry point (`server`, `client`,
     /// `main`).
     Entry(String),
     /// Nothing did: universal is the default.
@@ -156,14 +156,14 @@ impl Verdict {
     }
 
     /// Returns the "why" of every diagnostic and of `vyrn why`, such as
-    /// `path segment `server` (vyrn.json audience.server)`.
+    /// `path segment `server` (vyrn.von audience.server)`.
     pub fn because(&self) -> String {
         match &self.reason {
             Reason::Segment(s) => {
-                format!("path segment `{s}` (vyrn.json {})", self.audience.key())
+                format!("path segment `{s}` (vyrn.von {})", self.audience.key())
             }
             Reason::Entry(k) => {
-                format!("being this project's `{k}` entry point (vyrn.json:{k})")
+                format!("being this project's `{k}` entry point (vyrn.von:{k})")
             }
             Reason::Default => {
                 "no audience segment on its path (universal is the default)".to_string()
@@ -172,29 +172,16 @@ impl Verdict {
     }
 }
 
-/// Returns the `"audience"` map of a `vyrn.json` document, or `None` when it
-/// has no such key.
+/// Returns the `"audience"` map of a `vyrn.von` document, or `None` when it
+/// names no folder.
 ///
-/// `None` keeps a project that has not opted in unchecked. It takes the parsed
-/// document, so a manifest that fails to parse cannot read as "no audience";
-/// refusing it is the file reader's job.
-pub fn from_manifest(doc: &Json, base: &str) -> Option<AudienceMap> {
-    let Some(Json::Obj(entries)) = doc.get("audience") else {
+/// `None` keeps a project that has not opted in unchecked.
+pub fn from_manifest(doc: &Value, base: &str) -> Option<AudienceMap> {
+    let of = doc.get("audience")?;
+    let [server, client, universal] = ["server", "client", "universal"].map(|k| of.texts(k));
+    if [&server, &client, &universal].iter().all(|l| l.is_empty()) {
         return None;
-    };
-    let list = |key: &str| -> Vec<String> {
-        match entries.iter().find(|(k, _)| k == key).map(|(_, v)| v) {
-            Some(Json::Arr(items)) => items
-                .iter()
-                .filter_map(|i| match i {
-                    Json::Str(s) => Some(s.clone()),
-                    _ => None,
-                })
-                .collect(),
-            Some(Json::Str(s)) => vec![s.clone()],
-            _ => Vec::new(),
-        }
-    };
+    }
     let base = base.replace('\\', "/").trim_end_matches('/').to_string();
     // Entry points come from the manifest's top-level keys. `main` runs on the
     // machine it was built for, so it is server-side: it may reach server
@@ -205,9 +192,9 @@ pub fn from_manifest(doc: &Json, base: &str) -> Option<AudienceMap> {
         ("client", Audience::Client),
         ("main", Audience::Server),
     ] {
-        if let Some(Json::Str(rel)) = doc.get(key) {
+        if let Some(rel) = doc.text(key) {
             let path = if base.is_empty() {
-                rel.clone()
+                rel.to_string()
             } else {
                 format!("{base}/{rel}")
             };
@@ -215,9 +202,9 @@ pub fn from_manifest(doc: &Json, base: &str) -> Option<AudienceMap> {
         }
     }
     Some(AudienceMap {
-        server: list("server"),
-        client: list("client"),
-        universal: list("universal"),
+        server,
+        client,
+        universal,
         entries,
         base,
         realpath: None,
@@ -360,7 +347,7 @@ pub fn generator_input(importer: &str, arg: &str) -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
     /// The module that wrote the import, as the caller spelled it, or the
-    /// `vyrn.json` that holds the map.
+    /// `vyrn.von` that holds the map.
     pub importer: String,
     pub kind: ClaimKind,
     /// The first argument as the import spells it.
@@ -906,7 +893,7 @@ mod tests {
 
     /// Parses `json` and reads its audience map.
     fn from_text(json: &str, base: &str) -> Option<AudienceMap> {
-        from_manifest(&crate::schema::parse_json(json).unwrap(), base)
+        from_manifest(&Value::of_json(json), base)
     }
 
     #[test]

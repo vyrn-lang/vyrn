@@ -1,0 +1,99 @@
+/// The project files under a directory, read while the site compiles: `vyrn.von` is a document,
+/// and only a generator reads one.
+
+import { parseVon, Von, VRecord, VArray, VMap, VStr } from "std/von"
+import { vonFault } from "std/content"
+import { join } from "std/generator/code"
+import { quotedList } from "./gensrc"
+import { listDir, readFile } from "std/files"
+
+/// A program a project builds.
+export type Artifact = { export name: String, export entry: String, export target: String }
+
+/// What a project file says of its programs. `oneSided` holds the folders that its `audience`
+/// keeps to one side of the program.
+export type ProjectFile = {
+    export slug: String,
+    export artifacts: Array<Artifact>,
+    export oneSided: Array<String>,
+}
+
+/// `projectFiles()`: each folder of `dir` that holds a project file.
+export gen fn projects(dir: String) -> Code {
+    let mut rows: Array<Code> = []
+    for entry in listDir(dir) ?? [] {
+        let path = "\{dir}/\{entry.name}/vyrn.von"
+        if let Ok(text) = readFile(path) {
+            match parseVon(text) {
+                Ok(doc) => rows.push(projectRow(entry.name, doc.value)),
+                Err(why) => {
+                    return vonFault(path, why)
+                }
+            }
+        }
+    }
+    return vyrn"""
+        import { Artifact, ProjectFile } from "./projects"
+
+        export fn projectFiles() -> Array<ProjectFile> {
+            return [\{join(rows, vyrn", ")}]
+        }
+        """
+}
+
+gen fn projectRow(slug: String, project: Von) -> Code {
+    let mut built: Array<Code> = []
+    let mut entries: Array<String> = []
+    let keys = [("main", "native"), ("server", "native"), ("client", "browser")]
+    for (key, target) in keys {
+        let entry = textOf(valueOf(project, key))
+        if entry.byteLength > 0 && !entries.includes(entry) {
+            entries.push(entry.copy())
+            built.push(vyrn"Artifact { name: \{key}, entry: \{entry}, target: \{target} }")
+        }
+    }
+    if let VMap(artifacts) = valueOf(project, "artifacts") {
+        for a in artifacts {
+            let entry = textOf(valueOf(a.value, "entry"))
+            let target = textOf(valueOf(a.value, "target"))
+            if !entries.includes(entry) {
+                entries.push(entry.copy())
+                built.push(vyrn"Artifact { name: \{a.key}, entry: \{entry}, target: \{target} }")
+            }
+        }
+    }
+    let mut oneSided: Array<String> = []
+    for side in ["server", "client"] {
+        if let VArray(folders) = valueOf(valueOf(project, "audience"), side) {
+            for folder in folders {
+                oneSided.push(textOf(folder))
+            }
+        }
+    }
+    return vyrn"""
+        ProjectFile {
+            slug: \{slug},
+            artifacts: [\{join(built, vyrn", ")}],
+            oneSided: \{quotedList(oneSided)},
+        }
+        """
+}
+
+/// The value of the field `name` of the record `v`, and an empty text if it has none.
+fn valueOf(v: Von, name: String) -> Von {
+    if let VRecord(_, fields) = v {
+        for f in fields {
+            if f.name == name {
+                return f.value.copy()
+            }
+        }
+    }
+    return VStr("")
+}
+
+fn textOf(v: Von) -> String {
+    if let VStr(text) = v {
+        return text.copy()
+    }
+    return ""
+}

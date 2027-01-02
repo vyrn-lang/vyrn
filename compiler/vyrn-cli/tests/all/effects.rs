@@ -61,13 +61,14 @@ fn load(path: &Path, project: Option<&Path>) -> Result<Program, String> {
     })
 }
 
-/// `None` for a directory with no `vyrn.json`.
+/// `None` for a directory with no `vyrn.von`.
 fn manifest(dir: &Path) -> Option<vyrn_frontend::manifest::Manifest> {
+    vyrn_lower::read_documents();
     vyrn_frontend::manifest::find(dir).ok().flatten()
 }
 
 /// Every root to judge: `examples/*.vyrn`, then each entry point of each
-/// `examples/*/vyrn.json` project.
+/// `examples/*/vyrn.von` project.
 fn corpus() -> Vec<(PathBuf, Option<PathBuf>)> {
     let ex = repo_root().join("examples");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&ex)
@@ -80,7 +81,7 @@ fn corpus() -> Vec<(PathBuf, Option<PathBuf>)> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&ex)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.join("vyrn.json").is_file())
+        .filter(|p| p.join("vyrn.von").is_file())
         .collect();
     dirs.sort();
     for dir in dirs {
@@ -205,7 +206,7 @@ fn run_corpus() {
         let p = PathBuf::from(file);
         if p.is_file() && !roots.iter().any(|(r, _)| r == &p) {
             let dir = p.parent().map(Path::to_path_buf);
-            roots = vec![(p, dir.filter(|d| d.join("vyrn.json").is_file()))];
+            roots = vec![(p, dir.filter(|d| d.join("vyrn.von").is_file()))];
         } else {
             roots.retain(|(r, _)| slash(r).contains(file));
         }

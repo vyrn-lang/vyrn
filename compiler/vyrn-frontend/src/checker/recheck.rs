@@ -668,6 +668,7 @@ fn type_head(h: &mut impl std::fmt::Write, t: &TypeDecl) {
         members,
         annotations,
         private_fields,
+        field_defaults,
         measure,
         proved,
         written,
@@ -687,6 +688,9 @@ fn type_head(h: &mut impl std::fmt::Write, t: &TypeDecl) {
     clause_text(h, limit.as_ref());
     if !annotations.is_empty() {
         let _ = h.write_str(&unplaced(annotations));
+    }
+    if !field_defaults.is_empty() {
+        let _ = h.write_str(&unplaced(&&**field_defaults));
     }
 }
 

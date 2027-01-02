@@ -1,0 +1,7 @@
+// A default reads no name: a literal elsewhere might mean another by it.
+let base = 7
+type Box = { w: Int64 = base }
+
+fn main() -> Int64 {
+    return Box { w: 1 }.w
+}

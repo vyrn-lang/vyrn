@@ -1,6 +1,6 @@
 //! The typed-by-construction judgment (`vyrn_lower::typed`) over the
 //! corpus: every example and every entry point of an example project with a
-//! `vyrn.json`. For every store into a validated place it asks what produced
+//! `vyrn.von`. For every store into a validated place it asks what produced
 //! the value. The type's constructor, a name already of the type, a proven
 //! literal and a constant into a sized integer are the rule; any other producer
 //! is a finding. Which crossings are validated is `vyrn_frontend::validate`'s
@@ -30,6 +30,7 @@ fn slash(p: &Path) -> String {
 }
 
 fn manifest(dir: &Path) -> Option<vyrn_frontend::manifest::Manifest> {
+    vyrn_lower::read_documents();
     vyrn_frontend::manifest::find(dir).ok().flatten()
 }
 
@@ -64,7 +65,7 @@ fn corpus() -> Vec<(PathBuf, Option<PathBuf>)> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&ex)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.join("vyrn.json").is_file())
+        .filter(|p| p.join("vyrn.von").is_file())
         .collect();
     dirs.sort();
     for dir in dirs {
@@ -292,7 +293,7 @@ fn run_corpus() {
         let p = PathBuf::from(file);
         if p.is_file() && !roots.iter().any(|(r, _)| r == &p) {
             let dir = p.parent().map(Path::to_path_buf);
-            roots = vec![(p, dir.filter(|d| d.join("vyrn.json").is_file()))];
+            roots = vec![(p, dir.filter(|d| d.join("vyrn.von").is_file()))];
         } else {
             roots.retain(|(r, _)| slash(r).contains(file));
         }

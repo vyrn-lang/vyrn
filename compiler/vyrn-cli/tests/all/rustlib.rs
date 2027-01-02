@@ -84,10 +84,10 @@ fn clang() -> Option<()> {
 fn placed(tag: &str, program: &str) -> Scratch {
     let dir = scratch(tag);
     let from = project().to_string_lossy().replace('\\', "/");
-    let manifest = std::fs::read_to_string(project().join("vyrn.json")).expect("read vyrn.json");
+    let manifest = std::fs::read_to_string(project().join("vyrn.von")).expect("read vyrn.von");
     // `rust/extra.rs` uses records that `kinds.vyrn` declares.
     let manifest = (manifest.replace("@./", &format!("@{from}/"))).replace("\"rust/extra.rs\"", "");
-    std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+    std::fs::write(dir.join("vyrn.von"), manifest).expect("write vyrn.von");
     std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
     dir
 }
@@ -149,8 +149,11 @@ fn a_crate_may_bring_the_allocator() {
     let Some(()) = clang() else { return };
     let dir = scratch("rustlib-allocator");
     let manifest = |more: &str| {
-        let of = "\"by\": \"std/foreign/rust\", \"crate\": \"own@./own\"";
-        format!("{{\"libraries\": {{\"own\": {{{of}{more}}}}}}}")
+        format!(
+            "import type {{ Project }} from \"std/project\"\n\
+             import type {{ RustLibrary }} from \"std/foreign/rust\"\n\
+             Project {{ libraries: [\"own\": RustLibrary {{ crates: [\"own@./own\"]{more} }}] }}\n"
+        )
     };
     std::fs::create_dir_all(dir.join("own/src")).expect("make the crate");
     for (file, text) in [
@@ -172,8 +175,8 @@ fn a_crate_may_bring_the_allocator() {
     ] {
         std::fs::write(dir.join(file), text).expect("write a file");
     }
-    for (more, builds) in [("", false), (", \"allocator\": \"crate\"", true)] {
-        std::fs::write(dir.join("vyrn.json"), manifest(more)).expect("write vyrn.json");
+    for (more, builds) in [("", false), (", allocator: \"crate\"", true)] {
+        std::fs::write(dir.join("vyrn.von"), manifest(more)).expect("write vyrn.von");
         let built = (vyrn().args(["build", "main.vyrn", "-o", "main.exe"]))
             .current_dir(&dir)
             .output()

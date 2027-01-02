@@ -62,7 +62,7 @@ A generator gives the same result on every machine. So it and all functions that
 | the parser of a grammar | `syntaxParser(path)` |
 
 - `fileInfo` and `exists` are refused.
-- A type is described by `TypeInfo`, whose `shape` is an array of `TypeNode`s with the root first.
+- A type is described by `TypeInfo`, whose `shape` is an array of `TypeNode`s with the root first. A field's `default` is its default as JSON, if it has one.
 
 ## Code quotes {#quotes}
 

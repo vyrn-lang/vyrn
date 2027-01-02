@@ -911,9 +911,12 @@ fn a_page_with_no_gpu_runs_a_gpu_program_on_the_cpu() {
         );
         let file = dir.join(name);
         std::fs::write(&file, src).unwrap();
-        let map =
-            format!("{{\"artifacts\":{{\"p\":{{\"entry\":\"{name}\",\"target\":\"browser\"}}}}}}");
-        std::fs::write(dir.join("vyrn.json"), map).unwrap();
+        let map = format!(
+            r#"import type {{ Project }} from "std/project"
+Project {{ artifacts: ["p": Artifact {{ entry: "{name}", target: "browser" }}] }}
+"#
+        );
+        std::fs::write(dir.join("vyrn.von"), map).unwrap();
         let out = vyrn().arg("check").arg(&file).output().expect("vyrn check");
         (out.status.success(), norm(&out.stderr))
     };

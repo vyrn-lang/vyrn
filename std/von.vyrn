@@ -22,7 +22,7 @@ import { panic, assertEq } from "std/assert"
 export type VonField = { export name: String, export value: Von, export line: Int64 }
 
 /// One `"key": value` entry of a map literal.
-export type VonEntry = { key: String, value: Von, line: Int64 }
+export type VonEntry = { export key: String, export value: Von, export line: Int64 }
 
 export type VRecord = { export name: String, export fields: Array<VonField> }
 

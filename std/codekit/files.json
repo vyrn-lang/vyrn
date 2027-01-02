@@ -253,7 +253,7 @@
     "vite.config.js": "vite",
     "vite.config.ts": "vite",
     "vitest.config.ts": "vitest",
-    "vyrn.json": "vyrn",
+    "vyrn.von": "vyrn",
     "vyrn.lock": "lock",
     "webpack.config.js": "webpack",
     "yarn.lock": "lock"

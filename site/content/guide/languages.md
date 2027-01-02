@@ -94,10 +94,14 @@ The sentence comes from a JSON file, `ledger.errors/en.json`, next to the gramma
 
 ## Check your files {#files}
 
-`languages` in `vyrn.json` connects a file ending with the module that reads it:
+`languages` in `vyrn.von` connects a file ending with the module that reads it:
 
-```json
-"languages": [{ "files": "*.ledger", "module": "./ledger" }]
+```von
+import type { Project } from "std/project"
+
+Project {
+    languages: [Language { files: "*.ledger", module: "./ledger" }],
+}
 ```
 
 The [editor](/tooling/editors.html) then colours each `.ledger` file with the grammar and marks mistakes in it, in the sentences of `ledger.errors/en.json`.

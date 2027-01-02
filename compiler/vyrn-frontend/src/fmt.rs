@@ -612,7 +612,7 @@ mod tests {
 
     /// Formats `src` by the rules `json`, twice, which has to give the same text.
     fn by(json: &str, src: &str) -> String {
-        let style = Style::of_manifest(&format!("{{\"format\": {json}}}")).expect("the rules");
+        let style = Style::of(Some(&crate::document::Value::of_json(json)));
         let out = fmt(src, &style).expect("should format");
         assert_eq!(fmt(&out, &style).expect("formats again"), out, "{json}");
         out
@@ -786,7 +786,7 @@ mod tests {
     fn a_project_sets_the_indent_the_comma_and_the_short_bodies() {
         assert_eq!(
             by(
-                r#"{"lineWidth": 30, "indent": "tab", "trailingComma": false}"#,
+                r#"{"lineWidth": 30, "tabs": true, "trailingComma": false}"#,
                 CALL
             ),
             "fn m() {\n\tlet total = add(\n\t\tfirst,\n\t\tsecond\n\t)\n}\n"
@@ -808,20 +808,6 @@ mod tests {
             ),
             "fn m(\n    a: Int64,\n    b: Int64,\n) {}\n"
         );
-    }
-
-    #[test]
-    fn a_wrong_rule_is_refused_by_name() {
-        for (json, says) in [
-            (r#"{"indnt": 2}"#, "`format.indnt`"),
-            (r#"{"lineWidth": "x"}"#, "`format.lineWidth`"),
-            (r#"{"mostPerLine": {"foo": 2}}"#, "`format.mostPerLine.foo`"),
-        ] {
-            let Err(e) = Style::of_manifest(&format!("{{\"format\": {json}}}")) else {
-                panic!("{json} was taken");
-            };
-            assert!(e.contains(says), "{e}");
-        }
     }
 
     #[test]

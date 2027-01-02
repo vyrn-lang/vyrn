@@ -22,11 +22,15 @@ export fn total(lines: Array<Line>, percent: Int64 where 0 <= value <= 100) -> I
 
 ## Build the crate {#build}
 
-`vyrn.json` names the module as a library for Rust:
+`vyrn.von` names the module as a library for Rust:
 
-```json
-"artifacts": {
-    "pricing": { "entry": "pricing.vyrn", "target": "library", "by": "std/foreign/rust" }
+```von
+import type { Project } from "std/project"
+
+Project {
+    artifacts: [
+        "pricing": Artifact { entry: "pricing.vyrn", target: "library", by: "std/foreign/rust" },
+    ],
 }
 ```
 

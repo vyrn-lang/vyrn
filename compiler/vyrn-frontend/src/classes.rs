@@ -83,10 +83,6 @@ pub fn app_sheet_paths(root: &Path) -> Vec<(PathBuf, Source)> {
     let Ok(Some(manifest)) = crate::manifest::find(root) else {
         return Vec::new();
     };
-    let public = match manifest.doc.get("public") {
-        Some(crate::schema::Json::Str(p)) => p.clone(),
-        _ => "public".to_string(),
-    };
     let mut out: Vec<(PathBuf, Source)> = Vec::new();
     let mut layouts = Vec::new();
     crate::manifest::glob_files(root, &["**", "layout.vyx"], MAX_STYLESHEETS, &mut layouts);
@@ -95,7 +91,9 @@ pub fn app_sheet_paths(root: &Path) -> Vec<(PathBuf, Source)> {
             continue;
         };
         for url in linked_urls(&text) {
-            let file = root.join(&public).join(url.trim_start_matches('/'));
+            let file = root
+                .join(&manifest.public)
+                .join(url.trim_start_matches('/'));
             if file.is_file() && !out.iter().any(|(f, _)| *f == file) {
                 out.push((file, Source::Linked));
             }

@@ -1,4 +1,4 @@
-foreign_pointer_is_no_value.vyrn:4:32: record `z_stream` has no field `address`
+foreign_pointer_is_no_value.vyrn:4:52: record `z_stream` has no field `address`
 foreign_pointer_is_no_value.vyrn:5:42: type z_stream has no field `address`
 foreign_pointer_is_no_value.vyrn:6:52: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found z_stream and z_stream
 foreign_pointer_is_no_value.vyrn:7:45: `toString` needs a number, Bool, or String, found z_stream: say how it renders with `impl Show for z_stream`

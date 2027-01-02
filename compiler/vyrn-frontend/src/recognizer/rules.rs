@@ -3120,7 +3120,22 @@ impl Recognizer<'_> {
                             || me.refuse((me.line_of(l_w), me.col_of(l_w)), |me| rule!(WhereAnonymous))?
                         ) || (me.committed(p0) && me.refuse((me.line_of(l_w), me.col_of(l_w)), |me| rule!(WhereAnonymous))?)) }) }))
                         || { me.back(p0); false }
-                    }); true }))
+                    }); true })
+                        && ({ let _ = (
+                        ({
+                            let p0 = me.save();
+                            (me.flags.named
+                                && (me.eat(&Tok::Eq) || (me.committed(p0) && me.expected("Eq")?))
+                                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+                            || { me.back(p0); false }
+                        })
+                        || ({
+                            let p0 = me.save();
+                            (matches!(me.peek(), Tok::Eq)
+                                && (me.refuse((me.here().0, me.here().1), |me| rule!(DefaultAnonymous))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(DefaultAnonymous))?)))
+                            || { me.back(p0); false }
+                        })
+                    ); true }))
                     || { me.back(p0); false }
                 })
             ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))

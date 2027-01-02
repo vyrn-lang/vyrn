@@ -4,7 +4,7 @@
 # Exits 1 when HEAD's total for any root exceeds BASE's by more than THRESHOLD percent.
 # The roots are the tree that holds this script. Each binary reads the `std/` beside
 # its own `target/`: `std/runtime` changes with the emitter that calls it. It also reads
-# its own tree's `vyrn.json` and `vyrn.lock`, because a binary refuses a manifest that
+# its own tree's `vyrn.von` and `vyrn.lock`, because a binary refuses a manifest that
 # names a tool it does not know: each runs in a copy of the roots that holds them.
 # Usage: scripts/check-allocs.sh BASE_VYRN HEAD_VYRN [THRESHOLD]
 # THRESHOLD defaults to $CHECK_ALLOCS_THRESHOLD or 0.1.
@@ -41,7 +41,9 @@ def copy_for(binary):
         if f and not f.startswith("compiler/") and os.path.isfile(os.path.join(tree, f)):
             os.makedirs(os.path.join(work, os.path.dirname(f)), exist_ok=True)
             shutil.copyfile(os.path.join(tree, f), os.path.join(work, f))
-    for f in ("vyrn.json", "vyrn.lock"):
+    # The project file of a tree before this one is `vyrn.json`.
+    name = "vyrn.von" if os.path.isfile(os.path.join(own, "vyrn.von")) else "vyrn.json"
+    for f in (name, "vyrn.lock"):
         if not os.path.isfile(os.path.join(own, f)):
             sys.exit(f"{binary} sits in no tree with {f}: give it a binary built in its tree")
         shutil.copyfile(os.path.join(own, f), os.path.join(work, f))

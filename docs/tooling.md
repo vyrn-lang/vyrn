@@ -7,7 +7,7 @@ and exits 2; `vyrn --version` (or `-V`) prints `vyrn <version>`.
 ## The file argument
 
 Most commands take an optional `file.vyrn`. Without one, `vyrn` uses the
-`"main"` of the nearest `vyrn.json` above the working directory, or exits 2.
+`main` of the nearest `vyrn.von` above the working directory, or exits 2.
 
 Two flags apply to every command that loads a program:
 
@@ -282,7 +282,7 @@ Runs a program under a debugger that an editor drives, over the
 on standard input and output. The VS Code extension starts it; another editor
 names `vyrn debug` as the adapter's command. The launch request takes:
 
-- `program`: the root file. If absent, the `main` of the project's `vyrn.json`.
+- `program`: the root file. If absent, the `main` of the project's `vyrn.von`.
 - `args`: the program's arguments. A file that declares `handle` serves, and
   takes `--port` here.
 - `cwd`: the directory to run in.
@@ -319,7 +319,7 @@ passes predicts that `build` terminates. `run` refuses what `check` refuses,
 with the same sentence.
 
 A file in another language is checked by the module that reads it: the one its
-`languages` entry in `vyrn.json` names, or `std/generator/grammar` for a `.syntax` file.
+`languages` entry in `vyrn.von` names, or `std/generator/grammar` for a `.syntax` file.
 `vyrn check orders.calc` prints what the editor shows on `orders.calc`. Any other
 command that takes a program refuses such a file.
 
@@ -418,7 +418,7 @@ pass-through `-march`:
 | `native` | the build machine |
 
 The first of these wins: `--native-target`, `VYRN_NATIVE_TARGET`, the
-manifest's `"nativeTarget"`, the default. The setting is inert off x86-64.
+project file's `build.processor`, the default. The setting is inert off x86-64.
 `VYRN_DEBUG_SYMBOLS=1` adds `-g`.
 
 `--wasm-opt`, before or after the command, rewrites the module with
@@ -449,7 +449,7 @@ that declares a test; with a directory, every one under that. Each file runs in 
 process of its own, `--jobs` at a time, by default as many as the machine has cores. The
 largest start first, and each file's output prints whole, under a line naming it, in the
 order of the paths. The last line is `N modules, F failed`. It skips a directory that
-holds its own `vyrn.json` or `Cargo.toml`, a hidden directory, and `target`, `vendor` and
+holds its own `vyrn.von` or `Cargo.toml`, a hidden directory, and `target`, `vendor` and
 `node_modules`. It exits 1 if any module fails to check or any test fails.
 
 Files share no module state, but they share the machine. Two files that open the same port
@@ -574,14 +574,14 @@ line stays atomic.
 
 ### `vyrn dev [--port N] [--workers N]`
 
-The full-stack loop. It needs a `vyrn.json` with `"server"` (the module with
-`handle`) and `"client"` (the module built to wasm). It builds the server,
+The full-stack loop. It needs a `vyrn.von` with `server` (the module with
+`handle`) and `client` (the module built to wasm). It builds the server,
 writes the client to `.vyrn-dev/client.wasm`, then serves the server's `handle`
-with the `"public"` directory (default `public`) and the browser runtimes from
+with the `public` directory (default `public`) and the browser runtimes from
 `web/` in front. A first build that fails ends the command.
 
 It then watches the files the last build read: every module and generator
-input the loads read or listed, the two roots, `vyrn.json` and `vyrn.lock`. A
+input the loads read or listed, the two roots, `vyrn.von` and `vyrn.lock`. A
 file outside that set starts no build, so a `public/` asset is served fresh
 but reloads no page. Every 50 ms it compares each file's modification time and
 length with what it saw before the read; after a change, it builds once no
@@ -605,7 +605,7 @@ inject nothing.
 
 ### `vyrn fmt [file ...] [--check]`
 
-Formats `.vyrn` and `.von` files by the rules of the nearest `vyrn.json`. With
+Formats `.vyrn` and `.von` files by the rules of the nearest `vyrn.von`. With
 no files it formats the project's `main` and its local imports; if that load
 fails, it formats `main` alone and exits 1. `--check` writes nothing, lists the
 files that would change and exits 1 if any would.
@@ -630,33 +630,25 @@ It drops semicolons, except one whose removal would join two statements: one
 before a token that continues an expression, as in `let x = 1; -2`, or after a
 bare `return`. It never rewrites a literal.
 
-`"format"` in `vyrn.json` changes the rules, and the language server and the
+`format` in `vyrn.von` changes the rules, and the language server and the
 playground read it too:
 
-```json
-{
-    "format": {
-        "lineWidth": 120,
-        "lineBreaks": "fit",
-        "mostPerLine": { "parameters": 3 },
-        "skip": ["generated/**"]
-    }
+```von
+import type { Project } from "std/project"
+
+Project {
+    format: Format {
+        lineWidth: 120,
+        lineBreaks: "fit",
+        mostPerLine: ["parameters": 3],
+        skip: ["generated/**"],
+    },
 }
 ```
 
-| Rule | Default | Sets |
-|------|---------|------|
-| `lineWidth` | `100` | the column a line breaks at |
-| `indent` | `4` | the spaces of a level, or `"tab"` |
-| `lineBreaks` | `"keep"` | `"keep"` leaves the source's line breaks. `"fit"` joins what fits on a line; a body stays open |
-| `trailingComma` | `true` | a comma after the last item of a list on several lines |
-| `shortBodies` | `true` | a body of one statement may share the line of its braces |
-| `braceOnOwnLine` | `false` | the `{` after a header of several lines has a line of its own, unless the last line starts with `)` |
-| `blankLines` | `true` | a blank line around a declaration of several lines |
-| `mostPerLine` | none | the most items on a line in each of `parameters`, `arguments`, `fields`, `elements`, `names` and `patterns` |
-| `skip` | none | globs of files to leave alone |
+The type `Format` of [`std/project`](../std/project.vyrn) lists the rules with their defaults.
 
-A key or a value that is none of these is an error that names it. To keep the
+To keep the
 text of one statement or declaration, write `// fmt: skip` on the line above:
 
 ```vyrn
@@ -705,7 +697,7 @@ compile, except `--contract`.
   generator input is read through its generator's view
   (`audience::InputView`), and a member its form writes reads "the file's
   form writes it". The app root is the editor's: the directory of the nearest
-  `vyrn.json`, at any depth, else the file's directory. Exits 1 if the file
+  `vyrn.von`, at any depth, else the file's directory. Exits 1 if the file
   has no role.
 - `vyrn why --cost <file>`: per function of the file, the lines that allocate,
   copy, grow a container, enter an allocating function of another file or keep
@@ -847,7 +839,7 @@ declaration its symbol map names, or `null` for a page or a hand-written route.
 
 ### `vyrn new <name>`
 
-Scaffolds `vyrn.json`, `src/main.vyrn` and `.gitignore` under `<name>/`.
+Scaffolds `vyrn.von`, `src/main.vyrn` and `.gitignore` under `<name>/`.
 
 ### `vyrn help [command]`
 
@@ -857,86 +849,130 @@ With a command's name it prints that command's part alone, as
 
 ## Packages
 
-### `vyrn.json`
+### `vyrn.von`
 
-The manifest is optional; a single file always runs without one. `vyrn` finds
-it by walking up from the file (or the working directory). A manifest that is
-not valid JSON, or a key with the wrong shape, is an error, never an empty
-policy.
+The project file is optional; a single file always runs without one. `vyrn` finds
+it by walking up from the file (or the working directory). It is a VON document that
+holds one value, a `Project` of `std/project`:
 
-| Key | Holds |
-|-----|-------|
-| `main` | the entry file for commands given no file |
-| `server`, `client`, `public` | `vyrn dev`'s server module, client module and static directory |
-| `dependencies` | alias to import specifier; `import { x } from "alias"` |
-| `toolchain` | tool name to version: `wasmtime`, `cargo-nextest`, `wabt`, `simde`, `binaryen`, `lean` |
-| `format` | the rules of `vyrn fmt` (see `vyrn fmt`) |
-| `settings` | build settings and their values, for every command: `{ "std/log.lowest": "Debug" }` |
-| `build` | `{ "settings": { .. } }`, which `vyrn build` reads over `settings` |
-| `nativeTarget` | the default for `--native-target` |
-| `audience` | which directory segments are server, client or universal code |
-| `artifacts` | named entry plus target (`native`, `wasi`, `browser`, or `library` with the key `by`, below); `main`, `server` and `client` are sugar for entries |
-| `roles` | directory to module contract, for example `"routes": "std/web/pages:Page"` |
-| `hints` | per-rule severity for the hint libraries (`std/generator/hint-levels`, `std/generator/vyrn-hints`, `std/vyx/hints`) |
-| `stylesheets` | globs naming the app's own CSS that no layout links, whose classes the editor offers and whose rules it shows |
-| `inputs` | globs naming the generator inputs the editor sends the language server, beside the `.vyx` files the VS Code extension sends |
-| `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/generator/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, the path of an svg relative to the manifest, which the playground shows on the files it reads (see The playground). A relative module or an icon that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
-| `proved` | globs naming the modules where every check must be proved (language.md, Proofs); `vyrn check`, `build`, `run`, `why` and the editor read it, and no flag replaces it |
-| `libraries` | the libraries of other languages that an `extern "name"` declaration may name (below) |
+```von
+import type { Project } from "std/project"
 
-A library is an object under its name. `by` names the module that builds it, and every other
-key is a string or an array of strings that this module reads:
-
-```json
-"libraries": {
-  "sqlite3": { "by": "std/foreign/c", "headers": ["sqlite3.h", "bind.h"], "include": ["c"], "sources": ["c/bind.c"], "link": ["sqlite3"] }
+Project {
+    main: "app/main.vyrn",
+    dependencies: [
+        "bytesize": "github:iconify/icon-sets@6611454/json/bytesize.json",
+    ],
+    // the lowest level that a release keeps
+    build: Build { settings: ["std/log.lowest": "Warn"] },
+    format: Format { lineWidth: 120 },
 }
 ```
 
-These are the keys of `std/foreign/c`, which builds C. `headers` are included in order and declare what the program calls. `sources`
+[`std/project`](../std/project.vyrn) declares every key with its type, its default and what it
+does, and the editor shows the same text on a key. The ordinary checker reads the file as a
+function that returns the value (`vyrn_frontend::document`), so a wrong key or value is an error
+at its line, and the compiler holds no list of keys. The value is then kept in the generator cache
+under the hash of the text. A type that the value names and no import does comes from the first
+module of the imports that exports it: `Build` and `Format` above come from `std/project`.
+
+A document holds values as they are written: numbers in decimal, texts, lists, maps and records.
+Anything that is computed is refused. The older file `vyrn.json` is refused with a hint.
+
+Some keys follow rules that their types do not say:
+
+- `main` and `server` are also artifacts for `native`, and `client` is one for `browser`.
+  With no artifacts there is no capability floor.
+- With no `audience` every module is universal.
+- `settings` counts for every command. `build.settings` counts for `vyrn build`, over `settings`.
+- `languages` is read in order: the last entry whose glob names a file decides which module reads
+  it. The toolchain's defaults, `**/*.syntax` to `std/generator/grammar`, are entries before the
+  project's, so a project's entry overrides one. An entry with the module `""` leaves the files it
+  matches plain text. A module or an icon that does not exist is refused at its entry. `vyrn check`
+  and the editor warn of an entry that reads no file because later entries take every file it
+  matches, naming both by index and glob.
+- `hints` sets the rules of `std/generator/hint-levels`, `std/generator/vyrn-hints` and
+  `std/vyx/hints`.
+- `vyrn check`, `build`, `run`, `why` and the editor read `proved`, and no flag replaces it
+  (language.md, Proofs).
+
+### Libraries of other languages
+
+`libraries` gives each library a name for `extern "name"` declarations. The type of its record says
+who builds it: a `CLibrary` is built by `std/foreign/c`, the module that declares the type.
+
+```von
+import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+
+Project {
+    libraries: [
+        "sqlite3": CLibrary {
+            headers: ["sqlite3.h", "bind.h"],
+            include: ["c"],
+            sources: ["c/bind.c"],
+            link: ["sqlite3"],
+            on: ["windows": CLibrary { link: ["winsqlite3"] }],
+        },
+    ],
+}
+```
+
+`headers` are included in order and declare what the program calls. `sources`
 are C files compiled into the program. `include` and `search` are directories
 for headers and libraries, `link` holds names as `-l` takes them, and `define`
-holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
+holds macros, `NAME` or `NAME=VALUE`. `on` holds what differs by system: a field that is given
+there replaces the library's own. A relative path starts at the project file.
 Only the root project's `libraries` counts.
 
 A Rust library names its crates:
 
-```json
-"libraries": {
-  "regex": { "by": "std/foreign/rust", "crate": "regex@1.13", "sources": ["rust/spans.rs"] }
+```von
+import type { Project } from "std/project"
+import type { RustLibrary } from "std/foreign/rust"
+
+Project {
+    libraries: [
+        "regex": RustLibrary { crates: ["regex@1.13"], sources: ["rust/spans.rs"] },
+    ],
 }
 ```
 
-`crate` holds each crate with its version as Cargo takes it, or with a folder, as in
+`crates` holds each crate with its version as Cargo takes it, or with a folder, as in
 `mine@./rust`. `sources` are Rust files of the project, each a module whose public functions the
-program can call too. `use` brings in more paths, such as `regex::bytes::Regex`: the public items
+program can call too. `uses` brings in more paths, such as `regex::bytes::Regex`: the public items
 at the top of a crate are there without one. `features` turns on features of the first crate, or
-of another one as in `tokio/net`, and `link` is as for C. `"allocator": "crate"` leaves the allocator to a crate that brings one. It needs Cargo and clang on `PATH`.
+of another one as in `tokio/net`, and `link` is as for C. `allocator: "crate"` leaves the allocator
+to a crate that brings one. It needs Cargo and clang on `PATH`.
 
-The first build writes `<library>.cargo.lock` beside `vyrn.json`, which pins every crate by version
+The first build writes `<library>.cargo.lock` beside `vyrn.von`, which pins every crate by version
 and hash. Commit it. To take newer versions, delete it.
 
-`by` may name a module of the project, such as `"./zig"`, so a project can add a language.
-Such a module exports `gen fn library(lib: ForeignLibrary) -> Translation`, and `std/foreign`
-says what it gets and what it answers: the commands that build the library. They run on your
-machine, so name only a module you trust.
+A project can add a language. Its module declares a record with `impl Library`, the protocol of
+`std/project`, and exports `gen fn library(lib: ForeignLibrary) -> Translation`. `std/foreign`
+says what the function gets, which is the fields that are given, and what it answers: the commands
+that build the library. They run on your machine, so name only a module you trust.
 
-A dependency that has such a library describes it in the `vyrn.json` of its
-directory. The root project allows it by name with `from`, the path of that
+A dependency that has such a library describes it in the `vyrn.von` of its
+directory. The root project allows it by name with a `Package`: the path of that
 directory or its place in a GitHub repository:
 
-```json
-"libraries": {
-    "sqlite3": { "from": "libs/sqlite" },
-    "box3d": { "from": "github:someone/vyrn-box3d@v1.2/lib" }
+```von
+import type { Project } from "std/project"
+
+Project {
+    libraries: [
+        "sqlite3": Package { from: "libs/sqlite" },
+        "box3d": Package { from: "github:someone/vyrn-box3d@v1.2/lib" },
+    ],
 }
 ```
 
-A key beside `from` replaces the dependency's own. The entry `from` names has no
-`from` itself.
+`changes` replaces fields of the dependency's own record, as in
+`changes: Some(CLibrary { link: ["sqlite3"] })`. The library that `from` names is no `Package` itself.
 
 `github:owner/repo@ref/directory` names a directory, and without one the whole repository.
-The first command that reads the manifest fetches its files with `git` and pins their commit and
+The first command that reads the project file fetches its files with `git` and pins their commit and
 hash in `vyrn.lock`, so a tag that moves changes nothing until `vyrn update <library>`. The
 sources, the headers and what they include must all be in that directory. Files of a git
 submodule are not fetched. The pin covers the library's files only: a module of the package is an
@@ -946,9 +982,13 @@ Building a library runs the commands its module answers, so name only a package 
 An artifact with the target `library` is a package of another language that holds the entry's
 exported functions:
 
-```json
-"artifacts": {
-  "pricing": { "entry": "pricing.vyrn", "target": "library", "by": "std/foreign/rust" }
+```von
+import type { Project } from "std/project"
+
+Project {
+    artifacts: [
+        "pricing": Artifact { entry: "pricing.vyrn", target: "library", by: "std/foreign/rust" },
+    ],
 }
 ```
 
@@ -963,17 +1003,6 @@ not apply. A module of the project can write another language: it exports
 WebAssembly module, which needs Rust's target `wasm32-wasip1`. The functions of a C library come
 from JavaScript: `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or
 takes the functions from its option `libraries`. None of them may have `effects waits`.
-
-`on` holds what differs by host: an object of these keys under `linux`,
-`macos` or `windows`. A key there replaces the library's own on that host.
-
-```json
-"sqlite3": { "by": "std/foreign/c", "headers": ["bind.h"], "link": ["sqlite3"], "on": { "windows": { "link": ["winsqlite3"] } } }
-```
-
-An unknown tool name under `toolchain` is refused and the error lists the known
-tools. With no `audience` key every module is universal. With no artifacts
-there is no capability floor.
 
 ### Imports and remote modules
 
@@ -1103,7 +1132,7 @@ the types the checker gave each receiver, so a like-named function or field of
 another type is not listed. A file that holds the name and does not load may lack
 references: the search shows a warning that names it, and the rename refuses. Hover reads an imported declaration from its declaring module's own source, so it does not depend on what the link keeps. The hover of a function that waits says so (language.md, Waiting). A generator input, such as a `.vyx` file, is analysed through the
 module that claims it (`audience::Claim`): of the `MAX_OWNER_CANDIDATES`
-`.vyrn` files nearest it, up to the nearest `vyrn.json`, the first in path
+`.vyrn` files nearest it, up to the nearest `vyrn.von`, the first in path
 order whose generator import names the file or a directory above it, and whose
 generated code maps to it (`OriginMaps`). An input without an owner gets
 one warning that names the search. Completion and go-to-definition in the
@@ -1119,13 +1148,13 @@ states (`loader::grammar_of`); `vyrnHover*` gives its hover, `vyrnComplete*` and
 over that grammar, mapped onto the legend. A change to any open document reads
 every other open language document again, so a grammar edit reaches them. The server registers the
 globs of the entries with a module with the client, the defaults at start and a project's beside
-its `inputs`, and publishes the manifest's warnings on its `vyrn.json`; a file an entry leaves to
-no module is served nothing. `std/generator/grammar.editor` serves `.syntax` files. Every `vyrn.json` under a
+its `inputs`, and publishes the manifest's warnings on its `vyrn.von`; a file an entry leaves to
+no module is served nothing. `std/generator/grammar.editor` serves `.syntax` files. Every `vyrn.von` under a
 workspace folder is a module root, found at start by the walk owner discovery
 makes, and its globs are registered relative to its directory. An event that
-creates, changes or deletes a `vyrn.json` withdraws that module's globs and
+creates, changes or deletes a `vyrn.von` withdraws that module's globs and
 registers the manifest then governing its directory. The extension starts the
-server in a workspace that holds a `vyrn.json`, so a `.calc` file opened first is
+server in a workspace that holds a `vyrn.von`, so a `.calc` file opened first is
 served. In a static `class` or a string literal of a `:class`, completion offers the classes `vyrn_frontend::classes` reads, each with its source: the component's own style block (local), the stylesheets the app's layouts link with `stylesheet("...")`, mapped to the files under the manifest's `public` directory, and the files the `stylesheets` globs name (global); the theme's alphabet follows. Hover shows each rule that defines the class with its file and line, local first, and definition jumps to the first. There a name on an
 import line the module dropped as a repeat maps to the import that kept it, and
 a component tag to the declaration of the view its file provides, so its hover
@@ -1314,12 +1343,12 @@ rewrites them.
 
 A file the server claims through a `languages` entry opens as the language
 `vyrn-dsl`, whose icon its tab shows; a generator input keeps its own language,
-and `.syntax` files have an icon of their own. An entry's `"icon"` does not show in
+and `.syntax` files have an icon of their own. An entry's `icon` does not show in
 VS Code, which reads the icon of a language from the extension's `package.json` at
 install and has no call to set one.
 The command "Vyrn: associate project languages" writes a `files.associations`
 entry naming `vyrn-dsl` for each `languages` glob with a module, from every
-`vyrn.json` of each workspace folder, into that folder's `.vscode/settings.json`,
+`vyrn.von` of each workspace folder, into that folder's `.vscode/settings.json`,
 so the explorer shows the icon before a file is opened. VS Code matches a glob
 without a `/` against the file name anywhere, so a root manifest's `*.calc`
 associates every `.calc` file of the folder. The extension writes nothing until
@@ -1403,7 +1432,7 @@ press acts on: `main` and each test run, a function or a type lists its referenc
 a theorem's verdict shows its first goal. It also says
 [where a function runs](#where-a-function-runs), from the other tabs too. `play_files` says what each tab of the project is:
 its kind, the name of its language and its icon. The last `languages` entry of
-the nearest `vyrn.json` that names the tab decides, as for the compiler, else
+the nearest `vyrn.von` that names the tab decides, as for the compiler, else
 the extensions `editor/vscode/package.json` registers. A `vyrn` tab is checked
 and run as Vyrn, a `syntax` tab is checked by `vyrn_syntax::load` and coloured by
 `vyrn_syntax::colour` reading it with `syntax.syntax`, and a tab of any other
@@ -1463,7 +1492,7 @@ same kind of API is a row there:
 `{name}` stands for a value with every sign encoded, `{+name}` for one that keeps its
 slashes. The browser asks the host itself, so a host must allow requests from other sites.
 
-The playground reads the `dependencies` of the nearest `vyrn.json`. A remote module needs
+The playground reads the `dependencies` of the nearest `vyrn.von`. A remote module needs
 a pin in the `vyrn.lock` beside it, as in the editor: the vendored copy serves first, then
 the pinned URL, if a host of `hosts.json` has it. A text whose sha256 is not the pinned one
 is refused, and only a build writes a pin.

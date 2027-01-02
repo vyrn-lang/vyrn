@@ -1,0 +1,12 @@
+import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+import type { RustLibrary } from "std/foreign/rust"
+
+Project {
+    main: "main.vyrn",
+    libraries: [
+        "sqlite3": CLibrary { headers: ["sqlite3.h"], link: ["sqlite3"] },
+        "shapes": CLibrary { headers: ["shapes.h"] },
+        "regex": RustLibrary { crates: ["regex@1.13"] },
+    ],
+}

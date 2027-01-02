@@ -1,0 +1,8 @@
+// The inner `Tree` gives the field, so the default has an end.
+type Tree = { leaves: Array<Tree> = [Tree { leaves: [] }, Tree { leaves: [] }] }
+
+test "an inner record keeps what it gives" {
+    let t = Tree {}
+    assert(t.leaves.length == 2)
+    assert(t.leaves[0].leaves.length == 0)
+}

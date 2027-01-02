@@ -223,7 +223,7 @@ no framework, nothing new in the shim.
   the extern slot *instead of* vyrn-rpc.js's transport. Deliberately not
   TanStack Query — no retries, no focus revalidation, no GC.
 
-**`vyrn dev`** ties it together for local development: it reads `vyrn.json`'s
+**`vyrn dev`** ties it together for local development: it reads `vyrn.von`'s
 `server` / `client` (+ optional `public`), builds the client to wasm (a *plain*
 wasm build), and serves the server root's `handle` with static assets in front.
 Precedence is locked: a GET naming an existing static asset — the built

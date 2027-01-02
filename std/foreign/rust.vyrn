@@ -1,4 +1,4 @@
-/// Builds the Rust crates that `vyrn.json` names and calls their functions, and makes a crate of a
+/// Builds the Rust crates that `vyrn.von` names and calls their functions, and makes a crate of a
 /// Vyrn module.
 ///
 /// It writes one Rust function per call and a package that holds them, and Cargo fetches the crate
@@ -7,6 +7,7 @@
 /// A name follows the style of each language: `isMatch` calls `is_match`, and the field `maxSpeed`
 /// of a record is `max_speed`. A type keeps its name.
 
+import { Library, Host } from "std/project"
 import { readFile } from "std/files"
 import {
     Advice,
@@ -109,7 +110,7 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
     let mut first = ""
     for s in lib.settings {
         match s.name {
-            "crate" => {
+            "crates" => {
                 for c in s.values {
                     let words = c.split("@")
                     let name = words[0].copy()
@@ -138,20 +139,20 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
                     p.uses = "\{p.uses}use crate::\{name}::*;\n"
                 }
             }
-            "use" => {
+            "uses" => {
                 for u in s.values { p.named = "\{p.named}#[allow(unused_imports)] use \{u};\n" }
             }
             "features" => { p.features = s.values.copy() }
             "allocator" => {
                 if s.values != ["crate"] {
-                    return refusedLibrary("`allocator` is `crate` or is left out")
+                    return refusedLibrary("`allocator` is `\"crate\"` or is left out")
                 }
                 p.allocates = true
             }
             "link" => { p.link = s.values.map(l -> "-l\{l}") }
             _ => {
                 return refusedLibrary(
-                    "`\{s.name}` is no key of a Rust library (crate, sources, use, features, link, allocator)",
+                    "`\{s.name}` is no key of a Rust library (crates, sources, uses, features, link, allocator)",
                 )
             }
         }
@@ -1065,3 +1066,26 @@ fn pascal(name: String) -> String {
 fn lines(all: Array<String>) -> String {
     return String.join(all, "\n") + "\n"
 }
+/// Crates of Rust, as the project file names them.
+export type RustLibrary = {
+    /// Each crate with its version, as `regex@1.13`, or with its folder, as `mine@./rust`.
+    export crates: Array<String> = [],
+    /// Rust files of the project, whose public functions the program can call too.
+    export sources: Array<String> = [],
+    /// More paths to use, such as `regex::bytes::Regex`.
+    export uses: Array<String> = [],
+    /// Features of the first crate, or of another one as in `tokio/net`.
+    export features: Array<String> = [],
+    /// Libraries of the system, as `-l` takes them.
+    export link: Array<String> = [],
+    /// `"crate"` if a crate brings the allocator, such as one over mimalloc. Every result is copied
+    /// then.
+    export allocator: "" | "crate" = "",
+    /// Whether a web page can have the crates. They become part of its WebAssembly module, which
+    /// needs Rust's target `wasm32-wasip1`.
+    export page: Bool = false,
+    /// What differs on a system. An array that is given there replaces the one above.
+    export on: Map<Host, RustLibrary> = [:],
+}
+
+impl Library for RustLibrary {}

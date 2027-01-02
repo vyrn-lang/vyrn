@@ -1,0 +1,8 @@
+// The record of a parameter has no name, so no literal could take its default.
+fn wide(b: { w: Int64 = 1 }) -> Int64 {
+    return b.w
+}
+
+fn main() -> Int64 {
+    return 0
+}

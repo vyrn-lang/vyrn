@@ -4258,7 +4258,7 @@ impl<'a> Checker<'a> {
             }
             let binds = fields.iter().map(|f| (f.name.clone(), f.ty.clone()));
             self.check_predicate(t, "cross-field", binds)?;
-            return Ok(());
+            return self.check_field_defaults(t, fields);
         }
         // A refinement type is one type with one rule and one constructor; a
         // type parameter would make one for each instance.
@@ -4430,6 +4430,63 @@ impl<'a> Checker<'a> {
             (false, true) => refuse(rule!(AnnotationUnlisted, name, decl = DeclName(on.name()))),
             (false, false) => refuse(rule!(AnnotationUnread, name)),
         }
+    }
+
+    /// Checks that the default of each of `t`'s `fields` is a constant of the
+    /// field's type, which keeps the field's rule. A constant reads no
+    /// name, so it means the same in every literal that takes it.
+    fn check_field_defaults(&self, t: &TypeDecl, fields: &[Field]) -> Result<(), Diagnostic> {
+        for (field, value) in t.field_defaults.iter() {
+            let Some(f) = fields.iter().find(|f| f.name == *field) else {
+                continue;
+            };
+            let ((line, col), end) = (value.start(), value.end());
+            if !self.is_constant(value) {
+                return Err(
+                    cerr!(line, FieldDefaultConstant, field).at(col, end.1.saturating_sub(1))
+                );
+            }
+            let of = |n: &str| (self.types.get(n)).map(|(_, d)| &*d.field_defaults);
+            let mut within = vec![(t.name.clone(), field.clone())];
+            if !crate::ctor::complete(&mut value.clone(), &of, &mut within) {
+                return Err(cerr!(line, FieldDefaultEndless, field, name = &t.name)
+                    .at(col, end.1.saturating_sub(1)));
+            }
+            let vty = self.expr(value, &Scope::closed(), Some(&f.ty), None)?;
+            if !self.coercible(&vty, &f.ty) {
+                return Err(cerr!(line, FieldDefaultType, field, ty = &f.ty, vty)
+                    .at(col, end.1.saturating_sub(1)));
+            }
+            self.prove_coercion(value, &f.ty, line)?;
+        }
+        Ok(())
+    }
+
+    /// Whether `e` is made of literals, operators and the types and members it builds.
+    fn is_constant(&self, e: &Expr) -> bool {
+        let all = |xs: &[Expr]| xs.iter().all(|x| self.is_constant(x));
+        match e {
+            Expr::Int(..) | Expr::Byte(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Str(..) => {
+                true
+            }
+            Expr::Var { name, .. } => self.builds(name),
+            Expr::Call { name, args, .. } => self.builds(name) && all(args),
+            Expr::StructLit { fields, .. } => fields.iter().all(|(_, x)| self.is_constant(x)),
+            Expr::ArrayLit { elems, .. } => all(elems),
+            Expr::MapLit { entries, .. } => {
+                (entries.iter()).all(|(k, v)| self.is_constant(k) && self.is_constant(v))
+            }
+            Expr::Unary { expr, .. } => self.is_constant(expr),
+            Expr::Binary { lhs, rhs, .. } => self.is_constant(lhs) && self.is_constant(rhs),
+            _ => false,
+        }
+    }
+
+    /// Whether `name` builds a value: a declared type, or a case of a sum of the prelude.
+    fn builds(&self, name: &str) -> bool {
+        let sums = [crate::sums::option(), crate::sums::result()];
+        self.types.contains_key(name)
+            || (sums.iter()).any(|s| s.success() == name || s.failure() == name)
     }
 
     /// Checks a type's `where` predicate: Bool in a scope holding only
@@ -12299,10 +12356,15 @@ pub fn pred_summary(expr: &Expr) -> String {
         Expr::Match { .. } => "match { .. }".to_string(),
         Expr::IfExpr { .. } => "if .. { .. } else { .. }".to_string(),
         Expr::Try { expr, .. } => format!("{}?", pred_summary(expr)),
+        Expr::StructLit { name, fields, .. } if fields.is_empty() => {
+            crate::core::check::written(name).to_string()
+        }
         Expr::StructLit { name, .. } => format!("{name} {{ .. }}"),
         Expr::Field { expr, field, .. } => format!("{}.{field}", pred_summary(expr)),
         Expr::TryConstruct { name, .. } => format!("{name}?(..)"),
+        Expr::ArrayLit { elems, .. } if elems.is_empty() => "[]".to_string(),
         Expr::ArrayLit { .. } => "[..]".to_string(),
+        Expr::MapLit { entries, .. } if entries.is_empty() => "[:]".to_string(),
         Expr::MapLit { .. } => "[..:..]".to_string(),
         Expr::Consume { place, .. } => format!("consume {}", pred_summary(place)),
         Expr::Lambda { params, .. } => format!(

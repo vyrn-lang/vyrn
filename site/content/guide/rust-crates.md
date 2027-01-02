@@ -1,17 +1,22 @@
 ---
 title: "Rust crates"
-description: "Call a Rust crate from Vyrn: name it in vyrn.json, declare its functions, and rustc checks them."
+description: "Call a Rust crate from Vyrn: name it in vyrn.von, declare its functions, and rustc checks them."
 group: "Other systems"
 order: 8
 ---
 
 ## Name the crate {#name}
 
-`vyrn.json` gives the library a name and says which crate it is:
+`vyrn.von` gives the library a name and says which crate it is:
 
-```json
-"libraries": {
-    "regex": { "by": "std/foreign/rust", "crate": "regex@1.13" }
+```von
+import type { Project } from "std/project"
+import type { RustLibrary } from "std/foreign/rust"
+
+Project {
+    libraries: [
+        "regex": RustLibrary { crates: ["regex@1.13"] },
+    ],
 }
 ```
 
@@ -131,8 +136,15 @@ The record `Span` is declared in Vyrn alone, and the Rust file uses it as `crate
 
 Say that a page may have the crate, and install Rust's target for WebAssembly once:
 
-```json
-"regex": { "by": "std/foreign/rust", "crate": "regex@1.13", "page": true }
+```von
+import type { Project } from "std/project"
+import type { RustLibrary } from "std/foreign/rust"
+
+Project {
+    libraries: [
+        "regex": RustLibrary { crates: ["regex@1.13"], page: true },
+    ],
+}
 ```
 
 ```text
@@ -149,10 +161,10 @@ A page has no files, threads or sockets for the crate: reading a file gives an `
 
 ## Good to know {#limits}
 
-- Some crates bring their own allocator, for example mimalloc. Then write `"allocator": "crate"` beside `crate` in `vyrn.json`. Every result is copied in such a program.
+- Some crates bring their own allocator, for example mimalloc. Then write `allocator: "crate"` beside `crates` in `vyrn.von`. Every result is copied in such a program.
 - If a Rust function panics, the program ends and prints the message.
 - A call to Rust blocks all tasks until it returns, unless its declaration says `effects waits`.
 - A call that runs on another thread cannot be stopped. A cancelled task ends when the call returns.
 - A program with a crate needs Cargo to build, and to run with `vyrn run`. On Windows it needs `clang` too.
 
-See [Projects and dependencies](/tooling/projects.html#c) for the keys of `vyrn.json`. To use Vyrn code in a Rust program, see [Vyrn in a Rust program](/guide/vyrn-in-rust.html).
+See [Projects and dependencies](/tooling/projects.html#c) for the keys of `vyrn.von`. To use Vyrn code in a Rust program, see [Vyrn in a Rust program](/guide/vyrn-in-rust.html).

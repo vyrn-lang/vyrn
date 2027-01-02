@@ -529,11 +529,10 @@ fn every_limit_has_one_source() {
 }
 
 /// `find_manifest` walks up from the working directory on every command, so a
-/// `vyrn.json` anywhere above the cwd, corrupt or someone else's, reaches the
-/// JSON parser through a file the user never named.
+/// `vyrn.von` anywhere above the cwd, corrupt or someone else's, reaches the
+/// parser through a file the user never named.
 #[test]
 fn a_deeply_nested_manifest_above_the_cwd_is_a_diagnostic_not_an_abort() {
-    use vyrn_frontend::schema::MAX_JSON_DEPTH;
     let root = std::env::temp_dir().join(format!("vyrn-limits-manifest-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let sub = root.join("sub");
@@ -544,52 +543,22 @@ fn a_deeply_nested_manifest_above_the_cwd_is_a_diagnostic_not_an_abort() {
     )
     .unwrap();
 
-    let manifest = |depth: usize| {
-        format!(
-            "{{\"main\":\"main.vyrn\",\"x\":{}{}}}",
-            "[".repeat(depth),
-            "]".repeat(depth)
-        )
-    };
-    let check_in_sub = || {
-        Command::new(env!("CARGO_BIN_EXE_vyrn"))
-            .arg("check")
-            .arg("main.vyrn")
-            .current_dir(&sub)
-            .output()
-            .unwrap()
-    };
-
-    // At the limit the manifest is read. The manifest object is the first level,
-    // so the arrays inside it go one less deep.
-    std::fs::write(root.join("vyrn.json"), manifest(MAX_JSON_DEPTH - 1)).unwrap();
-    let at = check_in_sub();
-    assert_eq!(at.status.code(), Some(0), "at the limit:\n{}", text(&at));
-
-    // One level past it, and deep enough to overflow an unbounded parser.
-    for depth in [MAX_JSON_DEPTH, 200_000] {
-        std::fs::write(root.join("vyrn.json"), manifest(depth)).unwrap();
-        let out = check_in_sub();
-        let got = text(&out);
-        assert_ne!(
-            out.status.code(),
-            Some(127),
-            "depth {depth}: a stack overflow is not a diagnostic:\n{got}"
-        );
-        assert_eq!(
-            out.status.code(),
-            Some(2),
-            "depth {depth}: an unreadable manifest is a refusal:\n{got}"
-        );
-        assert!(
-            got.contains("vyrn.json"),
-            "depth {depth}: the diagnostic must name the file it could not read:\n{got}"
-        );
-        assert!(
-            got.contains(&MAX_JSON_DEPTH.to_string()),
-            "depth {depth}: and the limit it hit:\n{got}"
-        );
-    }
+    let deep = 200_000;
+    let text_of = format!(
+        "import type {{ Project }} from \"std/project\"\nProject {{ proved: {}{} }}\n",
+        "[".repeat(deep),
+        "]".repeat(deep)
+    );
+    std::fs::write(root.join("vyrn.von"), text_of).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+        .arg("check")
+        .arg("main.vyrn")
+        .current_dir(&sub)
+        .output()
+        .unwrap();
+    let got = text(&out);
+    assert_eq!(out.status.code(), Some(2), "a refusal:\n{got}");
+    assert!(got.contains("vyrn.von:2:"), "its place:\n{got}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
