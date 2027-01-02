@@ -1511,9 +1511,14 @@ impl<T: Target> Gen<'_, '_, T> {
     }
 
     fn call(&mut self, symbol: u32, params: usize, results: &[ValType]) -> Result<(), String> {
-        self.spill_temps_below(params);
         let first = self.around.partition_point(|a| a.0 < self.at);
         let past = self.around.partition_point(|a| a.0 <= self.at);
+        // A local that is read for the last time before this call may still wait on the stack,
+        // in the slot that one of these is saved to.
+        for k in first..past {
+            self.vacate(Home::Slot(self.around[k].2));
+        }
+        self.spill_temps_below(params);
         for k in first..past {
             let (_, l, slot) = self.around[k];
             let to = self.local_slot(slot);
