@@ -6629,12 +6629,20 @@ impl<'a> Builder<'a> {
             || !self.closed && self.program.globals.iter().any(|g| g.name == name)
     }
 
+    /// Whether this is the body of a `where` predicate, or of the constructor that checks it.
+    fn ruled(&self) -> bool {
+        self.closed || (self.body.name).starts_with(vyrn_frontend::ctor::PREFIX)
+    }
+
     /// The refusal of `e` where it names nothing: a variable no binding or
     /// module state answers, or `T?(..)` of an undeclared type.
     fn unknown_of(&self, e: &Expr) -> Option<Said> {
         match e {
             Expr::Var { name, line, id: _ } if !self.answers(name) => {
-                let refusal = rule!(UnknownVariable, name = DeclName(name));
+                let refusal = match self.ruled() && name == "value" {
+                    true => rule!(RecordRuleValue),
+                    false => rule!(UnknownVariable, name = DeclName(name)),
+                };
                 Some(Said::of(*line, e, refusal))
             }
             Expr::TryConstruct { name, line, .. } if !self.proto.types().contains_key(name) => {

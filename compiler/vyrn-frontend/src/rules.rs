@@ -584,6 +584,10 @@ rules! {
         or scalar refinement types, or unions of them";
     UnionBases { a, ab, b, bb }
         "a union's members share one base, but `{a}` is over `{ab}` and `{b}` over `{bb}`";
+    RecordRuleValue {}
+        "a record's rule has no `value`: it reads each field by its name"
+        fix "write the name alone, as in `where low <= high`. A field named by a keyword \
+        cannot stand in a rule, so give such a field another name";
     RecordWhere {} "a record type cannot have a `where` clause";
     NotRecord { name } "`{name}` does not resolve to a record";
     FailureUnread { ty, failure }

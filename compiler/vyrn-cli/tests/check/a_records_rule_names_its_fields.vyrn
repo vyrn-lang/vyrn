@@ -1,0 +1,9 @@
+// The rule of a record reads the fields by their names, and has no `value`.
+type Span = { lo: Array<Int64>, hi: Array<Int64> } where value.lo.length == value.hi.length
+
+type Kept = { value: { n: Int64 }, most: Int64 } where value.n <= most
+
+fn main() -> Int64 {
+    let s = Span { lo: [1], hi: [2] }
+    return s.lo.length
+}

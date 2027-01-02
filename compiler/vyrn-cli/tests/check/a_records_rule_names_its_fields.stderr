@@ -1,0 +1,2 @@
+a_records_rule_names_its_fields.vyrn:2:58: a record's rule has no `value`: it reads each field by its name
+  fix: write the name alone, as in `where low <= high`. A field named by a keyword cannot stand in a rule, so give such a field another name
