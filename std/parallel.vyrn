@@ -68,15 +68,15 @@ intrinsic fn hostLine() -> Int32
 
 /// Sends the image from `at` to `to` from `channel`. Returns 1, 0 if the other end is gone, or what
 /// `hostReceive` does for a trap.
-intrinsic fn hostSend(channel: Int32, at: Addr, to: Addr) -> Int32
+intrinsic fn hostSend(channel: Int32, at: Addr, to: Addr) -> Int32 effects foreign
 
 /// The oldest value sent to `channel`, as a job that is done: 0 if none has come, which `patient`
 /// waits out, and -1 if none will. If the thread at the other end trapped, it is once the
 /// job that holds its words, as `-1 - id`.
-intrinsic fn hostReceive(channel: Int32, patient: Int32) -> Int32
+intrinsic fn hostReceive(channel: Int32, patient: Int32) -> Int32 effects foreign
 
 /// Ends `channel` on this side. Returns 0.
-intrinsic fn hostHangUp(channel: Int32) -> Int32
+intrinsic fn hostHangUp(channel: Int32) -> Int32 effects foreign
 
 /// A new block with room for the value `like` may hold.
 intrinsic fn blockFor<T>(like: Option<T>) -> Addr effects alloc

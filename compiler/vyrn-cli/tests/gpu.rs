@@ -626,7 +626,8 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
 }
 
 /// A draw the GPU cannot take stops the program with the reason: one past the largest count, one into
-/// a picture of another renderer, and one the GPU has no room for.
+/// a picture of another renderer, one of an array longer than the GPU reads, and one the GPU has no
+/// room for. Who reads the picture of a frame the GPU did not take gets none, and does not wait.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
@@ -652,6 +653,7 @@ fn a_draw_that_fails_stops_the_program_with_its_reason() {
             "a draw of 5000000000, and 4294967295 is the most",
         ),
         ("picture", &full[..0], "a picture of another renderer"),
+        ("array", &full[..0], "a draw failed: an array takes "),
         (
             "",
             &full[..],
@@ -666,6 +668,15 @@ fn a_draw_that_fails_stops_the_program_with_its_reason() {
         let said = norm(&out.stderr);
         assert!(!out.status.success() && said.contains(why), "{how}: {said}");
     }
+    let out = (Command::new(&exe).arg("read"))
+        .env("VYRN_GPU", &gpu::devices()[0].0)
+        .envs(full[..2].iter().copied())
+        .env("SUBMITS", "3")
+        .output()
+        .expect("the program runs");
+    let said = norm(&out.stdout);
+    let why = "the GPU has no memory left (vkQueueSubmit)\n";
+    assert!(out.status.success() && said.ends_with(why), "{said}");
 }
 
 /// The first device of a group takes all lanes, and gives every total, where the second has no

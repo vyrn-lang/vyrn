@@ -207,7 +207,7 @@ struct Waits {
     /// The id the next operation takes.
     next: i64,
     /// Each pending timer's deadline and id.
-    due: Vec<(u64, i64)>,
+    due: std::collections::BTreeSet<(u64, i64)>,
     /// Each pending request's id, which counts up.
     fetches: BTreeSet<i64>,
     /// The requests in flight; a replay sends none.
@@ -262,7 +262,7 @@ impl Waits {
             start: std::time::Instant::now(),
             now: 0,
             next: 1,
-            due: Vec::new(),
+            due: Default::default(),
             fetches: BTreeSet::new(),
             net: Net::new(run.test_roots.clone()),
             replay: run.replay.clone().map(|mut r| {
@@ -293,7 +293,7 @@ impl Waits {
         let id = self.next;
         self.next += 1;
         let at = self.now.saturating_add(ms.max(0) as u64);
-        self.due.push((at, id));
+        self.due.insert((at, id));
         id
     }
 
@@ -335,8 +335,9 @@ impl Waits {
         let left = self.limit.map(|l| l.left()).transpose()?;
         let limit = limit.into_iter().chain(left).min();
         if let Some(w) = self.replay.as_mut().and_then(|r| r.pop()) {
-            if let Some(i) = self.due.iter().position(|d| d.1 == w.id) {
-                self.now = self.due.remove(i).0;
+            if let Some(t) = self.due.iter().copied().find(|d| d.1 == w.id) {
+                self.due.remove(&t);
+                self.now = t.0;
             } else if !self.fetches.remove(&w.id) {
                 return Err(format!("a replayed wake names no pending wait: {}", w.id));
             }
@@ -347,7 +348,7 @@ impl Waits {
         if let Some(id) = (self.replay.as_ref()).and_then(|_| self.fetches.pop_first()) {
             return Ok(Next::Wake(self.deliver(id, 1, None)));
         }
-        let timer = (0..self.due.len()).min_by_key(|&i| self.due[i]);
+        let timer = self.due.first().copied();
         if !self.fetches.is_empty() {
             // A socket's peer keeps no virtual clock, so a timer takes its time beside one.
             let real = self.wall || self.net.sockets_wait();
@@ -355,7 +356,7 @@ impl Waits {
             let from = if self.wall { self.real() } else { self.now };
             let left = timer
                 .filter(|_| real)
-                .map(|i| std::time::Duration::from_millis(self.due[i].0.saturating_sub(from)));
+                .map(|(at, _)| std::time::Duration::from_millis(at.saturating_sub(from)));
             let short = limit.filter(|l| left.is_none_or(|t| *l < t));
             let overdue = left.is_some_and(|l| l.is_zero());
             let turn = overdue && self.late == LATE;
@@ -378,11 +379,11 @@ impl Waits {
                 return Ok(Next::Paused);
             }
         }
-        let Some(i) = timer else {
+        let Some((at, id)) = timer else {
             return Ok(Next::Nothing);
         };
         let left = match self.wall {
-            true => self.due[i].0.saturating_sub(self.real()),
+            true => at.saturating_sub(self.real()),
             false => 0,
         };
         let left = std::time::Duration::from_millis(left);
@@ -391,7 +392,7 @@ impl Waits {
             return Ok(Next::Paused);
         }
         std::thread::sleep(left);
-        let (at, id) = self.due.remove(i);
+        self.due.pop_first();
         self.now = at;
         Ok(Next::Wake(self.deliver(id, 0, None)))
     }

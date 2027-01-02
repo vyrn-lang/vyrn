@@ -6,8 +6,8 @@
 
 import { assert, assertEq } from "std/assert"
 import { Big, ByteWriter } from "std/binary"
-import { readUIntBig } from "std/bytes"
-import { Damaged, TooLarge, crc32, deflate, inflate } from "std/compression/deflate"
+import { Damaged, TooLarge, readUIntBig } from "std/bytes"
+import { adler32, crc32, deflate, unzlib } from "std/compression/deflate"
 import { Image, ImageError } from "std/graphics/image"
 
 fn signature() -> Array<UInt8> { return [137, 80, 78, 71, 13, 10, 26, 10] }
@@ -258,11 +258,9 @@ fn unpacked(head: Head, packed: Array<UInt8>, side: Side) -> Result<Image, Image
             size += (head.row(wide) + 1) * steps(head.high, p.y, p.down)
         }
     }
-    // Two bytes of zlib's come before the data, and its checksum after.
-    if packed.length < 2 || packed[0] & 15 != 8 {
-        return Err(Damaged)
-    }
-    let mut raw = inflate(packed.slice(2, packed.length), size)?
+    // Data for more rows than the head states is damage: the picture itself is not too large.
+    let Ok(stated) = unzlib(packed, size) else { return Err(Damaged) }
+    let mut raw = stated
     if raw.length != size {
         return Err(Damaged)
     }
@@ -320,8 +318,6 @@ export fn png(pixels: Array<UInt32>, across: Int64 where value > 0) -> Array<UIn
     head.writeBytes([8, 6, 0, 0, 0])
     // Each part as its difference to the pixel on the left, which packs well.
     let mut raw: Array<UInt8> = []
-    let mut a = 1
-    let mut b = 0
     for y in 0..high {
         raw.push(1)
         let mut left: UInt32 = 0
@@ -335,14 +331,10 @@ export fn png(pixels: Array<UInt32>, across: Int64 where value > 0) -> Array<UIn
             left = v
         }
     }
-    for v in raw {
-        a = (a + Int64(v)) % 65521
-        b = (b + a) % 65521
-    }
     let mut packed = ByteWriter.of(Big)
     packed.writeBytes([0x78, 0x01])
     packed.writeBytes(deflate(raw))
-    packed.write(UInt32(b << 16 | a))
+    packed.write(adler32(raw))
     let mut out = ByteWriter.of(Big)
     out.writeBytes(signature())
     writeChunk(out, 0x4948_4452, head.bytes)
@@ -362,6 +354,41 @@ test "a picture comes back as it was written" {
     }
     assertEq((back.wide, back.high), (7, 5))
     assertEq(back.pixels, pixels)
+}
+
+test "a picture whose data has another checksum or header is refused" {
+    // The bytes of the pixels' zlib form: its header and its checksum.
+    for (at, v) in [(0, 9), (1, 2), (-4, 1)] {
+        let file = png([1, 2, 3, 4], 2)
+        let len = wordAt(file, 33)
+        let mut packed = file.slice(41, 41 + len)
+        let i = if at < 0 { len + at } else { at }
+        packed[i] = packed[i] ^ UInt8(v)
+        let mut bent = ByteWriter.of(Big)
+        bent.writeBytes(file.slice(0, 33))
+        writeChunk(bent, 0x4944_4154, packed)
+        writeChunk(bent, 0x4945_4e44, [])
+        assertEq(why(readPng(bent.bytes)), "the picture is damaged")
+        assertEq(why(readPng(file)), "")
+    }
+}
+
+test "a picture with data for more rows than it has is damaged" {
+    let mut file = png([1, 2, 3, 4], 2)
+    file[23] = 1
+    let mut bent = ByteWriter.of(Big)
+    bent.writeBytes(file.slice(0, 29))
+    bent.write(crc32(file.slice(12, 29)))
+    bent.writeBytes(file.slice(33, file.length))
+    assertEq(why(readPng(bent.bytes)), "the picture is damaged")
+}
+
+/// Why a picture was not read, or nothing.
+fn why(got: Result<Image, ImageError>) -> String {
+    return match got {
+        Ok(_) => "",
+        Err(e) => e.reason(),
+    }
 }
 
 test "a damaged or a large picture is refused" {

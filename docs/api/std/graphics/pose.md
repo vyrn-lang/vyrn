@@ -43,7 +43,8 @@ No turn.
 fn Turn.around(axis: Vec3, degrees: Float32) -> Turn
 ```
 
-The turn by `degrees` around `axis`, against the clock if `axis` points to the viewer.
+The turn by `degrees` around `axis`, against the clock if `axis` points to the viewer. No turn if
+`axis` has no direction.
 
 ## Turn.of
 
@@ -52,7 +53,7 @@ fn Turn.of(numbers: Vec4) -> Turn
 ```
 
 The turn of the four numbers of a file, `x`, `y`, `z` and `w`, whose length may be a little off 1.
-No turn if all are 0.
+No turn if they have no length to divide by: all are 0, or one is no number or beyond `Float32`.
 
 ## Turn.numbers
 
@@ -112,7 +113,8 @@ The turn the part `k` of the way to `other`, on the shorter way, at an even spee
 fn Pose.looking(eye: Vec3, at: Vec3, up: Vec3) -> Pose
 ```
 
-At `eye`, and turned so that `at` is ahead.
+At `eye`, and turned so that `at` is ahead. Straight up or down `up` does not say which way the
+top goes, so one is chosen. Not turned if `at` is `eye`.
 
 ## Pose.point
 

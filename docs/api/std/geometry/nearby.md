@@ -9,7 +9,8 @@ type Nearby<S, T, N: UInt32> = { shapes: Array<S>, order: Array<Int32>, boxes: A
 ```
 
 Shapes in an order that a search is quick in. Each answer names a shape by its index in the array
-given to `Nearby.of`. Places are shapes too, so `Nearby.of(places)` works too.
+given to `Nearby.of`. Places are shapes too, so `Nearby.of(places)` works too. No search finds a
+shape with a number that is a NaN, and it hides no other.
 
 Every node of the tree holds a run of `order`, whose first half is its first child's and whose
 second half is its second's. The children of node `i` are `2 * i + 1` and `2 * i + 2`, and `boxes`

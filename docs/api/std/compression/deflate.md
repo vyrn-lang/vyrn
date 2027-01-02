@@ -8,22 +8,6 @@ request with it.
 same without the header and the checksum, as formats that hold compressed
 data need them.
 
-## Damaged
-
-```vyrn
-type Damaged = {  }
-```
-
-The bytes are not compressed data, or were changed or cut.
-
-## TooLarge
-
-```vyrn
-type TooLarge = {  }
-```
-
-The data holds more bytes than the caller takes.
-
 ## InflateError
 
 ```vyrn
@@ -133,48 +117,6 @@ fn deflate(data: Array<UInt8>) -> Array<UInt8>
 
 Compresses `data` with no header.
 
-## BitReader
-
-```vyrn
-type BitReader = { at: Int64, held: Int64, count: Int64 }
-```
-
-Compressed bytes under way: the next one to take, and the bits taken and
-not read.
-
-## BitReader.from
-
-```vyrn
-fn BitReader.from(at: Int64) -> BitReader
-```
-
-Reads from the byte `at` on.
-
-## BitReader.need
-
-```vyrn
-fn BitReader.need(modify self: BitReader, data: Array<UInt8>, n: Int64) -> Bool
-```
-
-Takes bytes until `n` bits are held: whether there were enough.
-
-## BitReader.take
-
-```vyrn
-fn BitReader.take(modify self: BitReader, data: Array<UInt8>, n: Int64) -> Int64
-```
-
-The next `n` bits as a number, at most 55, the first one lowest, or -1
-at the end.
-
-## BitReader.align
-
-```vyrn
-fn BitReader.align(modify self: BitReader) -> Unit
-```
-
-Leaves out the rest of a byte that was read in part.
-
 ## inflate
 
 ```vyrn
@@ -183,7 +125,7 @@ fn inflate(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError
 
 Decompresses `data`, which has no header, to at most `most` bytes. A few
 compressed bytes can hold a thousand times as many, so choose `most` for
-data from outside.
+data from outside. Bytes after the end of the compressed data are `Damaged`.
 
 ## crc32
 
@@ -209,4 +151,5 @@ fn gunzip(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError>
 ```
 
 Decompresses a gzip file to at most `most` bytes, its parts joined if it
-has several. See `inflate` for `most`.
+has several. Zero bytes may follow the last one, as on a tape. See `inflate`
+for `most`.

@@ -7,6 +7,7 @@
 - [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
 - [std/binary](std/binary.md) — A reader and a writer for binary files and messages: each keeps its position, so a format is
 - [std/bytes](std/bytes.md) — Whole numbers in an array of bytes, at any offset and in either byte order.
+- [std/bytes/bits](std/bytes/bits.md)
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/codekit](std/codekit.md) — What the components in `std/codekit` share, and the folder itself: code, a diff, Markdown and
 - [std/collections/bit-set](std/collections/bit-set.md) — `BitSet`, a set of whole numbers from 0 up that takes one bit for each number.

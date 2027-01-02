@@ -284,7 +284,7 @@ Draws on a GPU, into a window or into a picture of its own.
 fn Renderer.of<F>(gpu: Gpu<F>, window: Window, samples: Samples = 4, sync: Sync = "on", bright: Bool = false) -> Result<Renderer, SceneRefused>
 ```
 
-A renderer that draws into `window`. `window.show` is false from here on. If the program lets go of
+A renderer that draws into `window`. `window.show` is false while it lives. If the program lets go of
 the window first, it closes for the user, and the renderer's frames are shown to no one.
 With `bright`, a part of a color above 1 is brighter than white, up to `headroom`, if the screen
 has HDR. Otherwise it is as bright as 1.

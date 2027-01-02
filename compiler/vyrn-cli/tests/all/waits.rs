@@ -511,6 +511,21 @@ fn a_bell_wakes_the_tasks_that_wait_at_it_on_every_host() {
     assert_eq!(on_every_host(&waits_dir(), "bell.vyrn"), want);
 }
 
+/// A task in the middle of a step cannot be resumed: one that is stopped there ends at its next
+/// wait and frees what it holds.
+#[test]
+fn a_task_that_runs_is_stopped_at_its_next_wait_on_every_host() {
+    let want = "exit Some(0)
+still here with 5 and 7
+None
+still here with 5 and 7
+None
+after the fork
+None
+";
+    assert_eq!(on_every_host(&waits_dir(), "stopped.vyrn"), want);
+}
+
 /// Cancellation is explicit: a cancelled `timeout` cancels its branch in `std/task`'s code, and
 /// a task cancelled under a plain await releases its handle, whose task runs on. Each frees
 /// every value on every host.

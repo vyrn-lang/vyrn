@@ -16,9 +16,9 @@
 /// Files of one or two channels are read, with samples of 4 to 32 bits.
 
 import { readUIntBig } from "std/bytes"
+import { BitReader, Highest, first } from "std/bytes/bits"
 import { max, min } from "std/math"
-import { NotSound, Sound, Source } from "std/sound"
-import { HighBits } from "std/sound/high-bits"
+import { NotSound, Sound, Source, wholeOf } from "std/sound"
 import { badRate, isRate, silence } from "std/sound/samples"
 import { Duration } from "std/time/duration"
 
@@ -38,6 +38,8 @@ export type FlacFile = {
     given: Int64,
     total: Int64,
     again: Bool,
+    /// The frames that damaged blocks may still cost.
+    patience: Int64,
     /// What each byte does to the sum at the end of a block.
     sums: Array<Int64>,
 }
@@ -66,6 +68,7 @@ impl FlacFile {
             given: 0,
             total: about & 0xfffffffff,
             again: again,
+            patience: patienceFor(file),
             sums: sumsOf(),
             data: file,
         }
@@ -109,19 +112,14 @@ impl FlacFile {
         return Ok(f)
     }
 
-    /// The whole of a short file, to play it as a clip.
-    fn sound(file: consume Array<UInt8>) -> Result<Sound, NotSound> {
-        let mut f = FlacFile.open(file)?
-        let mut sound = Sound { rate: f.hertz, left: [], right: [] }
-        while true {
-            let piece = f.next()
-            if piece.length == 0 { break }
-            for k in 0..piece.length / 2 {
-                sound.left.push(piece[k * 2])
-                if f.channels == 2 { sound.right.push(piece[k * 2 + 1]) }
-            }
-        }
-        return Ok(sound)
+    /// The whole of a short file, to play it as a clip. It takes at most `most` bytes of memory. A small
+    /// file can hold a long sound, so choose `most` for files from outside.
+    fn sound(
+        file: consume Array<UInt8>,
+        most: Int64 = 268435456,
+    ) -> Result<Sound, NotSound> {
+        let f = FlacFile.open(file)?
+        return wholeOf(f, f.channels == 1, most)
     }
 
     /// How long the file plays once.
@@ -141,18 +139,18 @@ impl FlacFile {
         if at + 6 > self.data.length || self.data[at] != 255 || self.data[at + 1] & 254 != 248 {
             return None
         }
-        let bytes = self.data.slice(at, min(at + 16, self.data.length))
-        let mut bits = HighBits { at: 15, end: bytes.length * 8, data: bytes.copy() }
-        let own = bits.take(1) == 1
-        let size = bits.take(4)
-        let rate = bits.take(4)
-        let sides = bits.take(4)
-        let depth = bits.take(3)
-        if size == 0 || rate == 15 || bits.take(1) == 1 { return None }
+        let end = min(at + 16, self.data.length)
+        let mut bits: BitReader<Highest> = BitReader { place: at * 8 + 15, end: end * 8 }
+        let own = bits.take(self.data, 1) == 1
+        let size = bits.take(self.data, 4)
+        let rate = bits.take(self.data, 4)
+        let sides = bits.take(self.data, 4)
+        let depth = bits.take(self.data, 3)
+        if size == 0 || rate == 15 || bits.take(self.data, 1) == 1 { return None }
         if (if sides > 7 { 2 } else { sides + 1 }) != self.channels || sides > 10 { return None }
         if depth != 0 && [0, 8, 12, 0, 16, 20, 24, 32][depth] != self.bits { return None }
         // A number of one to seven bytes, whose first says how many follow.
-        let mut number = bits.take(8)
+        let mut number = bits.take(self.data, 8)
         let mut follow = Int64((UInt64(number ^ 255) << 56).clz()) - 1
         if number < 128 {
             follow = 0
@@ -160,28 +158,27 @@ impl FlacFile {
             number = number & (63 >> follow)
         }
         if follow < 0 || follow > 6 { return None }
-        for _ in 0..follow { number = number << 6 | bits.take(8) & 63 }
+        for _ in 0..follow { number = number << 6 | bits.take(self.data, 8) & 63 }
         let frames = if size == 1 {
             192
         } else if size < 6 {
             144 << size
         } else if size < 8 {
-            bits.take(if size == 6 { 8 } else { 16 }) + 1
+            bits.take(self.data, if size == 6 { 8 } else { 16 }) + 1
         } else {
             1 << size
         }
-        if rate > 11 { bits.at += if rate == 12 { 8 } else { 16 } }
-        let end = bits.at / 8
-        if end >= bytes.length { return None }
+        if rate > 11 { bits.skip(if rate == 12 { 8 } else { 16 }) }
+        if bits.left() < 8 { return None }
         let mut s = 0
-        for k in 0..end + 1 {
-            s = s ^ Int64(bytes[k])
+        for k in at..bits.nextByte() + 1 {
+            s = s ^ Int64(self.data[k])
             for _ in 0..8 { s = (s << 1 ^ (if s > 127 { 0x107 } else { 0 })) }
         }
         if s != 0 { return None }
         let step = if self.step > 0 { self.step } else { frames }
         return Some(Head {
-            body: at * 8 + bits.at + 8,
+            body: bits.place + 8,
             frames: frames,
             place: if own { number } else { number * step },
             sides: sides,
@@ -190,7 +187,7 @@ impl FlacFile {
 
     /// Goes to the next head.
     fn find(modify self) -> Option<Head> {
-        while self.at < self.data.length {
+        while self.at < self.data.length && self.patience > 0 {
             if let Some(h) = self.headAt(self.at) { return Some(h) }
             self.at += 1
         }
@@ -200,15 +197,19 @@ impl FlacFile {
     /// The samples of the block with head `h`, or none if it is damaged.
     fn block(modify self, h: Head) -> Array<Float32> {
         let from = self.at
-        let mut bits = HighBits { end: self.data.length * 8, at: h.body, data: consume self.data }
+        let mut bits: BitReader<Highest> = BitReader { place: h.body, end: self.data.length * 8 }
         let wide = self.bits
-        let mut a = row(bits, h.frames, if h.sides == 9 { wide + 1 } else { wide })
+        let mut a = row(bits, self.data, h.frames, if h.sides == 9 { wide + 1 } else { wide })
         let mut b: Array<Int64> = []
         if h.sides > 0 {
-            b = row(bits, h.frames, if h.sides == 8 || h.sides == 10 { wide + 1 } else { wide })
+            b = row(
+                bits,
+                self.data,
+                h.frames,
+                if h.sides == 8 || h.sides == 10 { wide + 1 } else { wide },
+            )
         }
-        let end = (bits.at + 7) / 8 + 2
-        self.data = consume bits.data
+        let end = bits.nextByte() + 2
         let fits = a.length == h.frames && (h.sides == 0 || b.length == h.frames)
         if !fits || end > self.data.length || self.sum(from, end) != 0 { return [] }
         self.at = end
@@ -253,11 +254,13 @@ impl Source for FlacFile {
                     return out
                 }
                 self.at += 1
+                self.patience -= h.frames
                 continue
             }
             if !self.again || self.given == 0 { return [] }
             self.at = self.start
             self.given = 0
+            self.patience = patienceFor(self.data)
             self.place = match self.headAt(self.start) {
                 Some(h) => h.place,
                 None => 0,
@@ -266,6 +269,10 @@ impl Source for FlacFile {
         return []
     }
 }
+
+/// How many frames are decoded in vain before the rest of a file is given up. Any bytes can look like the
+/// head of a block of 65,536 frames, and only its sum at the end tells that it is none.
+fn patienceFor(file: Array<UInt8>) -> Int64 { return 4194304 + file.length * 8 }
 
 /// What each byte does to a sum with the polynomial 0x8005.
 fn sumsOf() -> Array<Int64> {
@@ -279,43 +286,48 @@ fn sumsOf() -> Array<Int64> {
 }
 
 /// `n` bits as a number with a sign.
-fn signed(bits: modify HighBits, n: Int64) -> Int64 {
-    let v = bits.take(n)
+fn signed(bits: modify BitReader<Highest>, data: Array<UInt8>, n: Int64) -> Int64 {
+    let v = bits.take(data, n)
     return if n > 0 && v >> (n - 1) == 1 { v - (1 << n) } else { v }
 }
 
 /// The `frames` samples of a channel, each of `wide` bits, or fewer if they are damaged.
-fn row(bits: modify HighBits, frames: Int64, wide: Int64) -> Array<Int64> {
+fn row(
+    bits: modify BitReader<Highest>,
+    data: Array<UInt8>,
+    frames: Int64,
+    wide: Int64,
+) -> Array<Int64> {
     let mut out: Array<Int64> = []
-    let kind = bits.take(7)
+    let kind = bits.take(data, 7)
     let mut unused = 0
-    if bits.take(1) == 1 {
+    if bits.take(data, 1) == 1 {
         unused = 1
-        while unused < wide && bits.take(1) == 0 { unused += 1 }
+        while unused < wide && bits.take(data, 1) == 0 { unused += 1 }
     }
     let n = wide - unused
     if n < 1 { return out }
     if kind == 0 {
-        out = Array.filled(frames, signed(bits, n))
+        out = Array.filled(frames, signed(bits, data, n))
     } else if kind == 1 {
-        if bits.at + frames * n > bits.end { return out }
-        for _ in 0..frames { out.push(signed(bits, n)) }
+        if frames * n > bits.left() { return out }
+        for _ in 0..frames { out.push(signed(bits, data, n)) }
     } else {
         let fixed = kind >= 8 && kind <= 12
         if !fixed && (kind < 32 || kind > 63) { return out }
         let order = if fixed { kind - 8 } else { kind - 31 }
         if order > frames { return out }
-        for _ in 0..order { out.push(signed(bits, n)) }
+        for _ in 0..order { out.push(signed(bits, data, n)) }
         // Each sample is foretold from the ones before it, and the file holds how far that is off.
         let mut by = [[], [1], [2, -1], [3, -3, 1], [4, -6, 4, -1]][if fixed { order } else { 0 }]
         let mut down = 0
         if !fixed {
-            let size = bits.take(4) + 1
-            down = signed(bits, 5)
+            let size = bits.take(data, 4) + 1
+            down = signed(bits, data, 5)
             if size == 16 || down < 0 { return [] }
-            for _ in 0..order { by.push(signed(bits, size)) }
+            for _ in 0..order { by.push(signed(bits, data, size)) }
         }
-        if !rest(bits, out, frames, by, down) { return [] }
+        if !rest(bits, data, out, frames, by, down) { return [] }
     }
     if unused > 0 {
         for k in 0..out.length { out[k] = out[k] << unused }
@@ -325,49 +337,47 @@ fn row(bits: modify HighBits, frames: Int64, wide: Int64) -> Array<Int64> {
 
 /// Adds the samples after the first ones to `out`, and says whether all were there.
 fn rest(
-    bits: modify HighBits,
+    bits: modify BitReader<Highest>,
+    data: Array<UInt8>,
     out: modify Array<Int64>,
     frames: Int64,
     by: Array<Int64>,
     down: Int64,
 ) -> Bool {
-    let way = bits.take(2)
-    let parts = bits.take(4)
+    let way = bits.take(data, 2)
+    let parts = bits.take(data, 4)
     if way > 1 || frames >> parts << parts != frames { return false }
     let size = if way == 0 { 4 } else { 5 }
     for part in 0..1 << parts {
         let end = (part + 1) * (frames >> parts)
         if end < out.length { return false }
-        let low = bits.take(size)
+        let low = bits.take(data, size)
         let plain = low == (1 << size) - 1
-        let raw = if plain { bits.take(5) } else { 0 }
+        let raw = if plain { bits.take(data, 5) } else { 0 }
         for k in out.length..end {
             let mut off = 0
             if plain {
-                off = signed(bits, raw)
+                off = signed(bits, data, raw)
             } else {
                 // The high part is as many zeros before a one.
                 let mut high = 0
-                while true {
-                    let some = bits.ahead(bits.at, 32)
-                    if some != 0 {
-                        let zeros = Int64(UInt64(some).clz()) - 32
-                        high += zeros
-                        bits.at += zeros + 1
-                        break
-                    }
-                    high += 32
-                    bits.at += 32
-                    if bits.at >= bits.end { return false }
+                let mut word = bits.word(data)
+                while first<Highest>(word, 57) == 0 {
+                    high += 57
+                    bits.skip(57)
+                    if bits.left() <= 0 { return false }
+                    word = bits.word(data)
                 }
-                let v = high << low | bits.take(low)
+                let zeros = Int64(word.clz())
+                bits.skip(zeros + 1)
+                let v = high + zeros << low | bits.take(data, low)
                 off = v >> 1 ^ -(v & 1)
             }
             let mut told = 0
             for j in 0..by.length { told += by[j] * out[k - 1 - j] }
             out.push((told >> down) + off)
         }
-        if bits.at > bits.end { return false }
+        if bits.left() < 0 { return false }
     }
     return out.length == frames
 }

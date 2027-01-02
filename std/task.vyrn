@@ -140,7 +140,9 @@ export fn cancel<T>(t: consume Task<T>) {
 }
 
 /// Cancels task `task`, whose number `runningTask` answered there, where it
-/// waits. One that ended is left as it is. Does not wait.
+/// waits. The running task and one that is starting it with `fork` do not wait:
+/// they go on to their next wait and end there. One that ended is left as it
+/// is. Does not wait.
 export fn stopTask(task: Int64) {
     stopNow(task)
 }
@@ -371,19 +373,19 @@ impl<T> Group<T> {
 /// cancelled. If one was, or the caller is cancelled while it waits here,
 /// cancels them all, and the caller is cancelled.
 fn settle(ids: Array<Int64>, limit: Int64) {
-    let mut waited = false
-    while unended(ids) >= limit && !anyCancelled(ids) {
-        waited = true
+    let over = unended(ids) - limit + 1
+    let waits = over > 0 && !anyCancelled(ids)
+    if waits {
         let op = newOp()
         for id in ids {
             watch(id, op)
         }
-        if await waitAware(op) {
+        if await waitAware(op, over) {
             stopAll(ids)
         }
     }
     if anyCancelled(ids) {
-        if !waited {
+        if !waits {
             await ownStep()
         }
         stopAll(ids)
@@ -444,8 +446,8 @@ fn anyCancelled(ids: Array<Int64>) -> Bool {
 /// the host's id for it (0 for `main` and a forked task, which no host names),
 /// the root's result once it returned, whether a handle owns it, the task
 /// whose values hold that handle (0 for code outside every task), its state, 2
-/// while it runs, 0 returned and 1 cancelled, and the operation its end
-/// delivers to its owner, 0 for none. An owned task stays until its owner
+/// while it runs, 0 returned and 1 cancelled, the operation its end
+/// delivers to its owner, 0 for none, and whether it ends at its next wait. An owned task stays until its owner
 /// takes or frees it; `release` makes a running one unowned. A fork records
 /// the forker as the holder, and a fork argument that holds a handle records
 /// the forked task (`taskHold`), so `taskTrapped` finds every handle a trapped
@@ -461,16 +463,17 @@ type Run = {
     state: Int32,
     watch: Int64,
     outer: Int64,
-    /// Whether it waits for what nothing can stop (`holdOn`), and whether it was cancelled there.
+    stopped: Bool,
+    /// Whether it waits for what nothing can stop (`holdOn`).
     holding: Bool,
-    stopping: Bool,
 }
 
 /// An operation a task waits on: its id, the task, what the wake delivered (a
-/// status, 2 until it came, 0 completed and 1 cancelled, and a payload), and
+/// status, 2 until it came, 0 completed and 1 cancelled, and a payload),
 /// whether a cancellation of the task completes the wait instead of ending the
-/// task there. A task waits on one operation at a time.
-type Wait = { id: Int64, task: Int64, code: Int32, payload: Int64, aware: Bool }
+/// task there, and how many of the tasks it watches have yet to end. A task waits
+/// on one operation at a time.
+type Wait = { id: Int64, task: Int64, code: Int32, payload: Int64, aware: Bool, left: Int64 }
 
 /// Positions by id. The cells are pairs of an id, 0 for none, and its position,
 /// a power of two of them; an id stands in the first free cell from its home
@@ -571,6 +574,10 @@ let mut readyAt: Int64 = 0
 /// The running task's id, 0 between steps.
 let mut running: Int64 = 0
 
+/// The tasks in the middle of a step that started the running one: no wait holds their frames, so
+/// none can be resumed.
+let mut starting: Array<Int64> = []
+
 let mut started: Int64 = 0
 
 /// The last of the run queue's own operation ids.
@@ -579,6 +586,9 @@ let mut ops: Int64 = 0
 /// How many cancellations run: while one does, every wait a poll reaches is
 /// cancelled.
 let mut cancelling: Int64 = 0
+
+/// How many tasks end at their next wait.
+let mut stopping: Int64 = 0
 
 /// The position of task `id` in `runs`, or the length when it has ended.
 fn taskAt(id: Int64) -> Int64 {
@@ -598,6 +608,9 @@ fn leave(i: Int64) {
     if runs[i].state == 2 {
         live = live - 1
     }
+    if runs[i].stopped {
+        stopping = stopping - 1
+    }
     unplace(runPlaces, runs[i].id)
     runs.swapRemove(i)
     if i < runs.length {
@@ -613,9 +626,9 @@ fn waitAt(id: Int64) -> Int64 {
 }
 
 /// The running task waits on operation `id`.
-fn hang(id: Int64, code: Int32, aware: Bool) {
+fn hang(id: Int64, code: Int32, aware: Bool, left: Int64 = 1) {
     place(waitPlaces, id, waits.length)
-    waits.push(Wait { id: id, task: running, code: code, payload: 0, aware: aware })
+    waits.push(Wait { id: id, task: running, code: code, payload: 0, aware: aware, left: left })
 }
 
 /// Task `id` ended with status `st`, 0 returned or 1 cancelled. An owned
@@ -629,7 +642,7 @@ fn taskEnd(id: Int64, st: Int32) {
         if runs[i].owned {
             runs[i].state = st
             live = live - 1
-            deliver(runs[i].watch, 0, 0)
+            ended(runs[i].watch, st)
             return
         }
         if runs[i].host != 0 {
@@ -655,9 +668,10 @@ fn taskBegin(root: Int32, host: Int64) -> Int64 {
         state: 2,
         watch: 0,
         outer: 0,
+        stopped: false,
         holding: false,
-        stopping: false,
     })
+    stepInto(was)
     running = started
     return was
 }
@@ -681,10 +695,11 @@ fn taskFork(root: Int32, block: Addr) -> Int64 {
         state: 2,
         watch: 0,
         outer: cancelling,
+        stopped: false,
         holding: false,
-        stopping: false,
     })
     cancelling = 0
+    stepInto(was)
     running = started
     return was
 }
@@ -699,11 +714,26 @@ fn taskHold(id: Int64) {
     }
 }
 
+/// The running task starts another, which runs until `stepBack`.
+fn stepInto(was: Int64) {
+    if was != 0 {
+        starting.push(was)
+    }
+}
+
+/// Task `was` runs again.
+fn stepBack(was: Int64) {
+    if was != 0 {
+        starting.pop()
+    }
+    running = was
+}
+
 /// The first step of the running forked task answered `st`, and `was` runs
 /// again. Returns the forked task's id.
 fn taskForked(was: Int64, st: Addr) -> Int64 {
     let id = running
-    running = was
+    stepBack(was)
     let i = taskAt(id)
     if i < runs.length {
         cancelling = runs[i].outer
@@ -750,23 +780,16 @@ fn forget(id: Int64) {
 /// releases may change module state, so the caller has waited (`ownStep`).
 fn stop(id: Int64) {
     let i = taskAt(id)
-    if i == runs.length || runs[i].state != 2 || held(i) {
+    if i == runs.length || !canStop(i) {
         return
     }
     let was = cancelBegin(id)
     cancelEnd(id, was, hostResume(runs[i].root, runs[i].frame))
 }
 
-/// Whether the task at `i` waits for what nothing can stop. Its cancellation then ends it at
-/// `letGo`.
-fn held(i: Int64) -> Bool {
-    if runs[i].holding { runs[i].stopping = true }
-    return runs[i].holding
-}
-
 /// From here to `letGo`, a cancellation of the running task waits. One that runs ends it here.
 export to "std/runtime/foreign-work" fn holdOn() {
-    if cancelling > 0 {
+    if ends() {
         await cancelled()
     }
     let i = taskAt(running)
@@ -778,7 +801,7 @@ export to "std/runtime/foreign-work" fn letGo() {
     let i = taskAt(running)
     if i < runs.length {
         runs[i].holding = false
-        if runs[i].stopping {
+        if runs[i].stopped {
             await cancelled()
         }
     }
@@ -787,17 +810,43 @@ export to "std/runtime/foreign-work" fn letGo() {
 /// `stop` for a caller that may not have waited.
 fn stopNow(id: Int64) {
     let i = taskAt(id)
-    if i == runs.length || runs[i].state != 2 || held(i) {
+    if i == runs.length || !canStop(i) {
         return
     }
     let was = cancelBegin(id)
     cancelEnd(id, was, hostStop(runs[i].root, runs[i].frame))
 }
 
+/// Whether the task at `i` of `runs` waits, so that a cancellation can resume it. One in the middle of
+/// a step ends at its next wait instead, and one between `holdOn` and `letGo` at `letGo`.
+fn canStop(i: Int64) -> Bool {
+    if runs[i].state != 2 {
+        return false
+    }
+    let id = runs[i].id
+    if !runs[i].holding && id != running && !starting.includes(id) {
+        return true
+    }
+    if !runs[i].stopped {
+        runs[i].stopped = true
+        stopping = stopping + 1
+    }
+    return false
+}
+
+/// Whether every wait the running task reaches is cancelled.
+fn ends() -> Bool {
+    if cancelling > 0 || stopping == 0 {
+        return cancelling > 0
+    }
+    let i = taskAt(running)
+    return i < runs.length && runs[i].stopped && !runs[i].holding
+}
+
 /// Waits until the host's next step or until no other task is ready. What runs
 /// after it is in no caller's step, so no caller reads module state then.
 fn ownStep() {
-    if cancelling == 0 {
+    if !ends() {
         let op = newOp()
         hang(op, 3, true)
         ready.push(running)
@@ -828,13 +877,14 @@ fn cancelled() {
 
 /// Waits on the run queue's operation `op`, and answers whether the running
 /// task was cancelled: a cancellation completes this wait, where it ends the
-/// task at any other.
-fn waitAware(op: Int64) -> Bool {
-    if cancelling == 0 {
-        hang(op, 2, true)
+/// task at any other. The wait ends with the last of `left` tasks that `op` watches, or with the
+/// first that was cancelled.
+fn waitAware(op: Int64, left: Int64 = 1) -> Bool {
+    if !ends() {
+        hang(op, 2, true, left)
         await taskWait(op)
     }
-    return cancelling > 0
+    return ends()
 }
 
 /// The running task's root returned `result`, one word, as `hostDone` passes
@@ -852,7 +902,7 @@ fn taskResult(result: Int64) {
 /// middle of reading what they write, so a timer wakes them.
 fn taskSettle(was: Int64, st: Addr) {
     let id = running
-    running = was
+    stepBack(was)
     if UAddr(st) < 2 {
         taskEnd(id, Int32(st))
     } else {
@@ -880,9 +930,14 @@ fn taskFinish() {
     }
 }
 
-/// The running task waits on the host's operation `id`.
+/// The running task waits on the operation `id`. One of the host's always takes a step, so a task
+/// that ends here is ready at once.
 fn waitOn(id: Int64) {
     hang(id, 2, false)
+    if id > 0 && ends() {
+        hostCancel(id)
+        deliver(id, 1, 0)
+    }
 }
 
 /// The wait on `id`: 2 until its wake came, then the status the wake
@@ -895,7 +950,7 @@ fn delivery(id: Int64) -> Int32 {
         return 2
     }
     let mut st = waits[i].code
-    if st == 2 && cancelling > 0 {
+    if st == 2 && ends() {
         if id > 0 {
             hostCancel(id)
         }
@@ -930,6 +985,7 @@ fn payloadOf(id: Int64) -> Int64 {
 /// Returns the task that ran before.
 fn cancelBegin(id: Int64) -> Int64 {
     let was = running
+    stepInto(was)
     running = id
     cancelling = cancelling + 1
     return was
@@ -938,7 +994,7 @@ fn cancelBegin(id: Int64) -> Int64 {
 /// Task `id` ended with status `st`, and `was` runs again.
 fn cancelEnd(id: Int64, was: Int64, st: Addr) {
     cancelling = cancelling - 1
-    running = was
+    stepBack(was)
     taskEnd(id, Int32(st))
 }
 
@@ -995,13 +1051,17 @@ fn deliver(id: Int64, code: Int32, payload: Int64) {
     if i < waits.length && waits[i].code == 2 {
         waits[i].code = code
         waits[i].payload = payload
-        let t = waits[i].task
-        let mut j = readyAt
-        while j < ready.length && ready[j] != t {
-            j = j + 1
-        }
-        if j == ready.length {
-            ready.push(t)
+        ready.push(waits[i].task)
+    }
+}
+
+/// A task that `op` watches ended with status `st`.
+fn ended(op: Int64, st: Int32) {
+    let i = waitAt(op)
+    if i < waits.length {
+        waits[i].left = waits[i].left - 1
+        if st == 1 || waits[i].left <= 0 {
+            deliver(op, 0, 0)
         }
     }
 }
@@ -1038,6 +1098,7 @@ fn taskTrapped() -> Int64 {
     }
     cancelling = 0
     running = 0
+    starting.clear()
     undoFor(0)
     let mut host: Int64 = 0
     let mut i: Int64 = 0

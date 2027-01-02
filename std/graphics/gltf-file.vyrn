@@ -5,6 +5,7 @@ import { assert, assertEq } from "std/assert"
 import { readUInt } from "std/bytes"
 import { base64DecodeBytes, urlDecode } from "std/encoding"
 import { ModelRefused } from "std/graphics/model"
+import { min } from "std/math"
 import { float32FromBits } from "std/numbers"
 
 // The names in these records are the format's. What a file has beyond them is left out.
@@ -122,12 +123,13 @@ export type Gltf = {
 }
 
 /// A file with the bytes of all its buffers in one array. Buffer `i` starts at `starts[i]` and has
-/// `lengths[i]` bytes, which `bytes` holds.
+/// `lengths[i]` bytes, which `bytes` holds. `room` is the memory that the model may still take.
 export type GltfFile = {
     export json: Gltf,
     export bytes: Array<UInt8>,
     starts: Array<Int64>,
     lengths: Array<Int64>,
+    export room: Int64,
 }
 
 /// Numbers in `bytes`: `wide` in each of `count` items, which lie `stride` bytes apart. The last
@@ -244,13 +246,15 @@ fn linked(
     return Ok(bytes)
 }
 
-/// Opens a file and the ones it names, which `beside` reads.
+/// Opens a file and the ones it names, which `beside` reads, for a model of at most `most` bytes.
 export fn opened(
     file: consume Array<UInt8>,
     beside: fn(String) -> Option<Array<UInt8>>,
+    most: Int64,
 ) -> Result<GltfFile, ModelRefused> {
     let json = gltfJson(file)?
     let mut bytes = file
+    let mut left = most
     let mut inside = -1
     if isGlb(bytes) {
         let (_, from) = jsonPart(bytes)?
@@ -265,8 +269,13 @@ export fn opened(
         let mut room = glb - inside
         if let Some(uri) = buffer.uri {
             starts.push(bytes.length)
-            bytes.append(linked(uri, place, beside)?)
-            room = bytes.length - starts[i]
+            let more = linked(uri, place, beside)?
+            room = more.length
+            left -= room
+            if left < 0 {
+                return refused(place.copy(), tooLarge())
+            }
+            bytes.append(more)
         } else if i == 0 && inside >= 0 {
             starts.push(inside)
         } else {
@@ -280,13 +289,31 @@ export fn opened(
         }
         lengths.push(buffer.byteLength)
     }
-    return Ok(GltfFile { json: json, bytes: bytes, starts: starts, lengths: lengths })
+    return Ok(GltfFile {
+        json: json,
+        bytes: bytes,
+        starts: starts,
+        lengths: lengths,
+        room: left,
+    })
 }
 
 /// Bytes of a file that lie in its buffers, and how far apart its items are, or 0 for no gaps.
 type Part = { at: Int64, length: Int64, stride: Int64 }
 
+fn tooLarge() -> String { return "the model takes more memory than allowed" }
+
 impl GltfFile {
+    /// Counts `n` bytes that the model is about to take. A file can name one list again and again, so its
+    /// own size says nothing about the model's.
+    fn take(modify self, n: Int64, place: String) -> Result<Bool, ModelRefused> {
+        if n > self.room {
+            return refused(place.copy(), tooLarge())
+        }
+        self.room -= n
+        return Ok(true)
+    }
+
     fn part(self, i: Int64) -> Result<Part, ModelRefused> {
         let view = item(self.json.bufferViews, i, "bufferViews")?
         let place = "bufferViews[\{i}]"
@@ -334,10 +361,11 @@ impl GltfFile {
 
     /// A row of zeros, which an accessor without bytes stands for.
     fn zeros(modify self, r: Numbers, place: String) -> Result<Numbers, ModelRefused> {
-        // No byte of the file pays for these, so a small file could ask for any number.
-        if r.count < 0 || r.count > 1 << 24 || self.bytes.length + r.count * r.stride > 1 << 30 {
-            return refused(place.copy(), "it has no bytes for its \{r.count} items")
+        if r.count < 0 {
+            return refused(place.copy(), "it has \{r.count} items")
         }
+        // A larger count would overflow as bytes.
+        self.take(min(r.count, 1 << 50) * r.stride, place)?
         let mut row = r
         row.at = self.bytes.length
         self.bytes.append(Array.filled(row.count * row.stride, UInt8(0)))
@@ -363,6 +391,7 @@ impl GltfFile {
         let mut row = r
         row.at = self.bytes.length
         row.stride = long
+        self.take(r.count * long, place)?
         self.bytes.reserve(r.count * long)
         for i in 0..r.count {
             for k in 0..long {
@@ -390,16 +419,19 @@ impl GltfFile {
 
     /// The pictures' files, in the order of the numbers that a texture names.
     fn pictures(
-        self,
+        modify self,
         beside: fn(String) -> Option<Array<UInt8>>
     ) -> Result<Array<Array<UInt8>>, ModelRefused> {
         let mut all: Array<Array<UInt8>> = []
-        for p in self.json.images ?? [] {
+        for p in self.json.images.copy() ?? [] {
             let place = "images[\{all.length}]"
             if let Some(uri) = p.uri {
-                all.push(linked(uri, place, beside)?)
+                let file = linked(uri, place, beside)?
+                self.take(file.length, place)?
+                all.push(file)
             } else if let Some(v) = p.bufferView {
                 let part = self.part(v)?
+                self.take(part.length, place)?
                 all.push(self.bytes.slice(part.at, part.at + part.length))
             } else {
                 return refused(place.copy(), "it has no bytes")
@@ -472,8 +504,14 @@ fn withAccessor(accessor: String) -> Array<UInt8> {
         "accessors": [\{accessor}]}""".bytes()
 }
 
+/// Two items that are changed to 3 and 4.
+fn sparse() -> String {
+    return """{"count": 2, "indices": {"bufferView": 1, "componentType": 5121},
+        "values": {"bufferView": 0, "byteOffset": 2}}"""
+}
+
 fn itemsOf(accessor: String) -> Result<String, ModelRefused> {
-    let mut file = opened(withAccessor(accessor), noFile)?
+    let mut file = opened(withAccessor(accessor), noFile, 1000)?
     let r = file.row(0, 1, "a test")?
     let mut all: Array<Int64> = []
     for i in 0..r.count {
@@ -491,8 +529,7 @@ fn wholes(accessor: String) -> String {
 
 test "the items of an accessor are its bytes, zeros, or either with some changed" {
     let form = "\"componentType\": 5121, \"type\": \"SCALAR\""
-    let changes = """ "sparse": {"count": 2, "indices": {"bufferView": 1, "componentType": 5121},
-        "values": {"bufferView": 0, "byteOffset": 2}}"""
+    let changes = "\"sparse\": \{sparse()}"
     assertEq(wholes("{\{form}, \"bufferView\": 0, \"count\": 4}"), "[1, 2, 3, 4]")
     assertEq(wholes("{\{form}, \"count\": 3}"), "[0, 0, 0]")
     assertEq(wholes("{\{form}, \"count\": 3, \{changes}}"), "[4, 0, 3]")
@@ -506,7 +543,11 @@ test "an accessor that reaches past its bytes is refused" {
         "accessors[0]: it ends past its bytes",
     )
     assertEq(
-        wholes("{\{form}, \"count\": 99999999}"),
-        "accessors[0]: it has no bytes for its 99999999 items",
+        wholes("{\{form}, \"count\": 9223372036854775807}"),
+        "accessors[0]: the model takes more memory than allowed",
+    )
+    assertEq(
+        wholes("{\{form}, \"count\": 1000, \"sparse\": \{sparse()}}"),
+        "accessors[0]: the model takes more memory than allowed",
     )
 }

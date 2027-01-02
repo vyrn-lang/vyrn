@@ -5,10 +5,12 @@
 /// every machine, in the browser too. A program that imports the module carries
 /// the table, about 120 KB.
 
+import { assert, assertEq } from "std/assert"
 import { floorDiv } from "std/math"
 import {
-    civil,
+    addDays,
     Civil,
+    civilOfDay,
     dateTime,
     DateTime,
     dayNumber,
@@ -17,6 +19,7 @@ import {
     fromMillis,
     instantOf,
     Instant,
+    toMillis,
     weekday,
 } from "std/time"
 
@@ -52,22 +55,31 @@ impl Zone {
 
     /// The date and time the zone's clocks show at the instant `i`.
     fn dateTime(self, i: Instant) -> DateTime {
-        return dateTime(i + self.aheadAt(i))
+        return shown(i, self.aheadAt(i))
     }
 
     /// The instant at which the zone's clocks show `t`. A time the clocks show
     /// twice, where they go back, is the first of the two. A time they skip,
     /// where they go forward, is as much later as they skip: 02:30 is 03:30.
     fn instantOf(self, t: DateTime) -> Instant {
-        let utc = instantOf(t)
+        // A day nearer to 1970 and back, since the clocks may be past the last instant.
+        let day = if t.date.year < 1970 { 1 } else { -1 }
+        let near = DateTime {
+            date: addDays(t.date, day),
+            hour: t.hour,
+            minute: t.minute,
+            second: t.second,
+            millis: t.millis,
+        }
+        let utc = toMillis(instantOf(near)) - day * 86400000
         let before = self.aheadAt(utc - 86400000)
         let after = self.aheadAt(utc + 86400000)
         if before != after
                 && self.aheadAt(utc - before) != before
                 && self.aheadAt(utc - after) == after {
-            return utc - after
+            return fromMillis(utc - after)
         }
-        return utc - before
+        return fromMillis(utc - before)
     }
 
     /// The ISO-8601 timestamp with the zone's offset, `2024-07-01T12:00:00+03:00`,
@@ -79,11 +91,11 @@ impl Zone {
         let n = if minutes < 0 { -minutes } else { minutes }
         let hh = (n / 60).toString().padStart(2, "0")
         let mm = (n % 60).toString().padStart(2, "0")
-        return "\{formatDateTime(dateTime(i + minutes * 60000))}\{sign}\{hh}:\{mm}"
+        return "\{formatDateTime(shown(i, minutes * 60000))}\{sign}\{hh}:\{mm}"
     }
 
     /// The milliseconds the clocks are ahead of UTC at `i`.
-    fn aheadAt(self, i: Instant) -> Int64 {
+    fn aheadAt(self, i: Int64) -> Int64 {
         return self.kinds[self.kindAt(flooredSeconds(i))].seconds * 1000
     }
 
@@ -114,7 +126,7 @@ impl Zone {
     /// The offset `r` gives at the second `at`, or `known` if it has not
     /// turned since the second `since`.
     fn ruled(self, r: Rule, at: Int64, known: Int64, since: Int64) -> Int64 {
-        let year = civil(fromMillis(at * 1000)).year
+        let year = civilOfDay(floorDiv(at, 86400)).year
         let mut last = since
         let mut kind = known
         for y in year - 1..year + 2 {
@@ -133,8 +145,21 @@ impl Zone {
     }
 }
 
-fn flooredSeconds(i: Instant) -> Int64 {
+fn flooredSeconds(i: Int64) -> Int64 {
     return floorDiv(i, 1000)
+}
+
+/// What a clock `ahead` milliseconds ahead of UTC shows at `i`, also where that is past the last instant.
+fn shown(i: Instant, ahead: Int64) -> DateTime {
+    let day = if toMillis(i) < 0 { 1 } else { -1 }
+    let t = dateTime(fromMillis(toMillis(i) + day * 86400000 + ahead))
+    return DateTime {
+        date: addDays(t.date, -day),
+        hour: t.hour,
+        minute: t.minute,
+        second: t.second,
+        millis: t.millis,
+    }
 }
 
 /// The second of the epoch at which clocks that read UTC would show the turn
@@ -739,3 +764,14 @@ Pacific/Wallis LMT:44120:0,+12:43200:0 - AB1v7ua.dcB2uzz1.o3
 WET WET:0:0,WEST:3600:1 AB,3.5.0.3600,10.5.0.7200 AB3gix3.dwAcyoBe00AdhcBdhcAdhcBe00AcyoBdhcAdhcBdhcAdhcBdhcAdhcBdhcAe00BdhcAdhcBdhcAdhcBdhcAdhcBdhcAdhcBdhcAdhcBdhcAe00BdhcAdhcBdhcAdhcBdhcAdhcBdhcAdhcBdhcAdhcBe00"
 }
 // End of the zone table.
+
+test "a zone shows and reads the first and the last instant" {
+    for name in ["Asia/Tokyo", "America/New_York"] {
+        let Some(z) = zone(name) else { return assert(false) }
+        for ms in [8640000000000000, -8640000000000000] {
+            let i = fromMillis(ms)
+            assertEq(z.instantOf(z.dateTime(i)), i)
+            assert(z.formatIso(i).byteLength > 20)
+        }
+    }
+}

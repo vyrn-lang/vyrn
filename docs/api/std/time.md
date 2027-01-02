@@ -234,7 +234,8 @@ fn formatHttp(i: Instant) -> String
 ```
 
 The date of an HTTP header, as RFC 9110 writes it:
-`Thu, 01 Jan 1970 00:00:00 GMT`.
+`Thu, 01 Jan 1970 00:00:00 GMT`. A year there has four digits, so a time
+before year 0 or after 9999 is the nearest one that has.
 
 ## parseDate
 

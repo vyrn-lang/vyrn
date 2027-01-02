@@ -38,10 +38,11 @@ Reads the head of `file`. The music is decoded while it plays, and starts anew a
 ## Mp3File.sound
 
 ```vyrn
-fn Mp3File.sound(file: consume Array<UInt8>) -> Result<Sound, NotSound>
+fn Mp3File.sound(file: consume Array<UInt8>, most: Int64 = 268435456) -> Result<Sound, NotSound>
 ```
 
-The whole of a short file, to play it as a clip.
+The whole of a short file, to play it as a clip. It takes at most `most` bytes of memory. A small
+file can hold a long sound, so choose `most` for files from outside.
 
 ## Mp3File.duration
 

@@ -1,128 +1,46 @@
 /// The lossless half of WebP (VP8L, RFC 9649), which also holds the transparency of a lossy picture.
 export module to "std/graphics/webp"
 
-import { readUInt } from "std/bytes"
-import { codesOf } from "std/compression/deflate"
-
-// ---- bits ----
-
-/// The bits of `data` from the byte `at` up to the byte `end`, of which `count` are in `held`, the
-/// next one lowest. After the end come zeros.
-type Bits = { at: Int64, end: Int64, held: UInt64, count: Int64 }
-
-impl Bits {
-    /// Holds 32 bits at least.
-    fn fill(modify self, data: Array<UInt8>) {
-        if self.count >= 32 {
-            return
-        }
-        if self.at >= 0 && self.at + 4 <= self.end && self.at + 4 <= data.length {
-            self.held = self.held | UInt64(readUInt<32>(data, self.at)) << UInt64(self.count)
-            self.at += 4
-            self.count += 32
-            return
-        }
-        while self.count < 32 {
-            if self.at < self.end {
-                self.held = self.held | UInt64(data[self.at]) << UInt64(self.count)
-            }
-            self.at += 1
-            self.count += 8
-        }
-    }
-
-    /// Leaves out `n` bits that are held.
-    fn skip(modify self, n: Int64) {
-        self.held = self.held >> UInt64(n)
-        self.count -= n
-    }
-
-    /// The next `n` bits as a number, at most 32.
-    fn take(modify self, data: Array<UInt8>, n: Int64) -> Int64 {
-        self.fill(data)
-        let v = Int64(self.held) & (1 << n) - 1
-        self.skip(n)
-        return v
-    }
-
-    /// Whether more bits were read than there are.
-    fn ended(self) -> Bool { return self.at * 8 - self.count > self.end * 8 }
-}
+import { Damaged, Unsupported } from "std/bytes"
+import { BitReader, Lowest, rest } from "std/bytes/bits"
+import { addTable, entryOf, freeValues, lengthCounts } from "std/compression/deflate"
+import { ImageError } from "std/graphics/image"
 
 // ---- codes ----
 
 /// The bits that the first look into a table takes. A longer code takes a second look.
 fn firstBits() -> Int64 { return 8 }
 
-/// The next symbol of the code whose table starts at `code`. 15 bits are held.
-fn symbol(s: modify Bits, table: Array<UInt32>, code: Int64) -> Int64 {
-    let e = Int64(table[code + Int64(s.held & 255)])
-    let n = e & 15
-    if e & 16 == 0 {
-        s.skip(n)
-        return e >> 8
-    }
-    s.skip(8)
-    let f = Int64(table[code + (e >> 8) + (Int64(s.held) & (1 << n) - 1)])
-    s.skip(f & 15)
-    return f >> 8
+/// The next symbol of the code whose table starts at `code`.
+fn symbol(
+    s: modify BitReader<Lowest>,
+    data: Array<UInt8>,
+    table: Array<UInt32>,
+    code: Int64,
+) -> Int64 {
+    let e = entryOf(table, code, s.word(data), firstBits())
+    s.skip(e & 15)
+    return e >> 8
 }
 
-/// Adds the table of a code to `table`, in which symbol `s` has a code of `lengths[s]` bits. An entry
-/// is `symbol << 8 | bits`, or `place << 8 | 16 | bits` for the second table of longer codes, which
-/// `bits` more bits look into. Answers `false` if the lengths form no code: two codes start alike, or
-/// some bits start none.
-fn addTable(table: modify Array<UInt32>, lengths: Array<Int64>) -> Bool {
-    let first = 1 << firstBits()
-    let mut room = 1 << 15
-    let mut used = 0
-    let mut last = 0
-    for s in 0..lengths.length {
-        if lengths[s] > 0 {
-            room -= 1 << 15 - lengths[s]
-            used += 1
-            last = s
-        }
-    }
-    if used == 1 {
+/// Adds the table of a code to `table` if `keep`. Answers `false` if the lengths form no code: two
+/// codes start alike, or some bits start none.
+fn addCode(table: modify Array<UInt32>, lengths: Array<Int64>, keep: Bool) -> Bool {
+    let counts = lengthCounts(lengths)
+    if lengths.length - counts[0] == 1 {
         // The one symbol takes no bits.
-        for _ in 0..first {
-            table.push(UInt32(last << 8))
+        for s in 0..lengths.length {
+            if keep && lengths[s] > 0 {
+                table.append(Array.filled(1 << firstBits(), UInt32(s << 8)))
+            }
         }
         return true
     }
-    if room != 0 {
+    if freeValues(counts) != 0 {
         return false
     }
-    let codes = codesOf(lengths)
-    // How many bits more the longest code takes that starts with each first bits.
-    let mut more = Array.filled(first, 0)
-    for s in 0..lengths.length {
-        let head = codes[s] & first - 1
-        let n = lengths[s] - firstBits()
-        more[head] = if n > more[head] { n } else { more[head] }
-    }
-    let start = table.length
-    let mut size = first
-    for n in more {
-        table.push(if n > 0 { UInt32(size << 8 | 16 | n) } else { 0 })
-        size += if n > 0 { 1 << n } else { 0 }
-    }
-    for _ in first..size {
-        table.push(0)
-    }
-    for s in 0..lengths.length {
-        let head = codes[s] & first - 1
-        // The table that the code ends in, its size, and where the code starts in it.
-        let long = lengths[s] > firstBits()
-        let from = if long { start + Int64(table[start + head] >> 8) } else { start }
-        let to = if long { 1 << more[head] } else { first }
-        let n = if long { lengths[s] - firstBits() } else { lengths[s] }
-        let mut i = if long { codes[s] >> firstBits() } else { codes[s] }
-        while n > 0 && i < to {
-            table[from + i] = UInt32(s << 8 | n)
-            i += 1 << n
-        }
+    if keep {
+        addTable(table, lengths, counts, firstBits())
     }
     return true
 }
@@ -132,25 +50,31 @@ fn lengthOrder() -> Array<Int64, 19> {
     return [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 }
 
-/// Reads a code of `symbols` symbols and adds its table to `table`. Answers `false` if it is damaged.
+/// Reads a code of `symbols` symbols and adds its table to `table` if `keep`. Answers `false` if it is
+/// damaged.
 fn readCode(
-    s: modify Bits,
+    s: modify BitReader<Lowest>,
     data: Array<UInt8>,
     table: modify Array<UInt32>,
     symbols: Int64,
+    keep: Bool,
 ) -> Bool {
-    let mut lengths = Array.filled(symbols, 0)
+    // Up to the last symbol that the code states. The others have no code.
+    let mut lengths: Array<Int64> = []
     if s.take(data, 1) == 1 {
         // One or two symbols, as they are. One that does not exist has no code.
         let two = s.take(data, 1) == 1
         let short = s.take(data, 1) == 0
         for n in 0..if two { 2 } else { 1 } {
             let v = s.take(data, if short && n == 0 { 1 } else { 8 })
+            while v < symbols && lengths.length <= v {
+                lengths.push(0)
+            }
             if v < symbols {
                 lengths[v] = 1
             }
         }
-        return addTable(table, lengths)
+        return addCode(table, lengths, keep)
     }
     let order = lengthOrder()
     let mut own = Array.filled(19, 0)
@@ -158,7 +82,7 @@ fn readCode(
         own[order[k]] = s.take(data, 3)
     }
     let mut lengthTable: Array<UInt32> = []
-    if !addTable(lengthTable, own) {
+    if !addCode(lengthTable, own, true) {
         return false
     }
     // How many lengths are stated. The rest are 0.
@@ -171,14 +95,11 @@ fn readCode(
         }
     }
     let mut old = 8
-    let mut at = 0
-    while at < symbols && left > 0 {
+    while lengths.length < symbols && left > 0 {
         left -= 1
-        s.fill(data)
-        let v = symbol(s, lengthTable, 0)
+        let v = symbol(s, data, lengthTable, 0)
         if v < 16 {
-            lengths[at] = v
-            at += 1
+            lengths.push(v)
             old = if v > 0 { v } else { old }
         } else {
             let n = match v {
@@ -186,16 +107,15 @@ fn readCode(
                 17 => 3 + s.take(data, 3),
                 _ => 11 + s.take(data, 7),
             }
-            if at + n > symbols {
+            if lengths.length + n > symbols {
                 return false
             }
-            for i in at..at + n {
-                lengths[i] = if v == 16 { old } else { 0 }
+            for _ in 0..n {
+                lengths.push(if v == 16 { old } else { 0 })
             }
-            at += n
         }
     }
-    return addTable(table, lengths)
+    return addCode(table, lengths, keep)
 }
 
 /// The codes of a picture. A group is five codes: of green, lengths and remembered colors, of red, of
@@ -215,13 +135,13 @@ fn squares(n: Int64, shift: Int64) -> Int64 { return n + (1 << shift) - 1 >> shi
 /// Reads the codes of a picture of `wide` by `high` pixels. `main` is whether it is the picture itself,
 /// which alone has more than one group.
 fn readCodes(
-    s: modify Bits,
+    s: modify BitReader<Lowest>,
     data: Array<UInt8>,
     wide: Int64,
     high: Int64,
     remembered: Int64,
     main: Bool,
-) -> Option<Codes> {
+) -> Result<Codes, ImageError> {
     let mut codes = Codes { table: [], starts: [], groups: [], shift: 0, across: 0 }
     let mut count = 1
     if main && s.take(data, 1) == 1 {
@@ -236,24 +156,26 @@ fn readCodes(
     }
     // A group that no square uses is read and not kept, so a small file cannot ask for many tables.
     let mut used = Array.filled(count, codes.groups.length == 0)
+    let mut many = 0
     for g in codes.groups {
+        many += if used[Int64(g)] { 0 } else { 1 }
         used[Int64(g)] = true
     }
+    // Each group in use takes 5 KB of tables, and a file states one in 20 bits. Up to 6,553 groups are fine
+    // in any picture, of which Google's encoder makes at most 2,600. Beyond, the tables take no more than the
+    // pixels do.
+    if many * 5 << firstBits() > (1 << 23) + wide * high {
+        return Err(Unsupported { what: "more groups of codes than its size explains" })
+    }
     for g in 0..count {
-        let start = codes.table.length
         for symbols in [280 + remembered, 256, 256, 256, 40] {
             codes.starts.push(codes.table.length)
-            if s.ended() || !readCode(s, data, codes.table, symbols) {
-                return None
-            }
-        }
-        if !used[g] {
-            while codes.table.length > start {
-                codes.table.pop()
+            if s.left() < 0 || !readCode(s, data, codes.table, symbols, used[g]) {
+                return Err(Damaged)
             }
         }
     }
-    return Some(codes)
+    return Ok(codes)
 }
 
 // ---- pixels ----
@@ -276,7 +198,7 @@ fn nearPlaces() -> Array<Int64> {
 }
 
 /// The length or distance that the symbol `v` starts.
-fn spread(s: modify Bits, data: Array<UInt8>, v: Int64) -> Int64 {
+fn spread(s: modify BitReader<Lowest>, data: Array<UInt8>, v: Int64) -> Int64 {
     if v < 4 {
         return v + 1
     }
@@ -298,19 +220,19 @@ fn back(distance: Int64, wide: Int64, places: Array<Int64>) -> Int64 {
 fn place(color: UInt32, shift: UInt32) -> Int64 { return Int64(color * 0x1e35_a7bd >> shift) }
 
 /// Reads `wide` by `high` pixels. `main` is whether they are the picture itself and not a part that
-/// says how to read it. `None` if the data is damaged or ends too soon.
+/// says how to read it.
 fn readPixels(
-    s: modify Bits,
+    s: modify BitReader<Lowest>,
     data: Array<UInt8>,
     wide: Int64,
     high: Int64,
     main: Bool,
-) -> Option<Array<UInt32>> {
+) -> Result<Array<UInt32>, ImageError> {
     let mut keep = 0
     if s.take(data, 1) == 1 {
         keep = s.take(data, 4)
         if keep < 1 || keep > 11 {
-            return None
+            return Err(Damaged)
         }
     }
     let remembered = if keep > 0 { 1 << keep } else { 0 }
@@ -335,8 +257,8 @@ fn readPixels(
     let mut next = 0
     while at < total {
         if x >= next {
-            if s.ended() {
-                return None
+            if s.left() < 0 {
+                return Err(Damaged)
             }
             if many {
                 g = Int64(codes.groups[(y >> codes.shift) * codes.across + (x >> codes.shift)]) * 5
@@ -349,28 +271,36 @@ fn readPixels(
             blue = codes.starts[g + 2]
             alpha = codes.starts[g + 3]
         }
-        s.fill(data)
-        let v = symbol(s, codes.table, green)
+        let mut word = s.word(data)
+        let e = entryOf(codes.table, green, word, firstBits())
+        let v = e >> 8
         let mut n = 1
         if v < 256 {
-            let r = symbol(s, codes.table, red)
-            s.fill(data)
-            let b = symbol(s, codes.table, blue)
-            let a = symbol(s, codes.table, alpha)
-            out[at] = UInt32(a << 24 | r << 16 | v << 8 | b)
+            word = rest<Lowest>(word, e & 15)
+            let r = entryOf(codes.table, red, word, firstBits())
+            word = rest<Lowest>(word, r & 15)
+            let b = entryOf(codes.table, blue, word, firstBits())
+            let bits = (e & 15) + (r & 15) + (b & 15)
+            s.skip(bits)
+            // Three codes of 15 bits leave too few in the word for a fourth.
+            word = if bits > 42 { s.word(data) } else { rest<Lowest>(word, b & 15) }
+            let a = entryOf(codes.table, alpha, word, firstBits())
+            s.skip(a & 15)
+            out[at] = UInt32(a >> 8 << 24 | r >> 8 << 16 | v << 8 | b >> 8)
         } else if v < 280 {
+            s.skip(e & 15)
             n = spread(s, data, v - 256)
-            s.fill(data)
-            let distance = spread(s, data, symbol(s, codes.table, codes.starts[g + 4]))
+            let distance = spread(s, data, symbol(s, data, codes.table, codes.starts[g + 4]))
             let far = back(distance, wide, places)
             if far > at || n > total - at {
-                return None
+                return Err(Damaged)
             }
             // A copy may reach into itself, which repeats its pixels.
             for i in at..at + n {
                 out[i] = out[i - far]
             }
         } else {
+            s.skip(e & 15)
             while known < at {
                 let c = out[known]
                 colors[place(c, hash)] = c
@@ -388,7 +318,7 @@ fn readPixels(
             next = 0
         }
     }
-    return if s.ended() { None } else { Some(out) }
+    return if s.left() < 0 { Err(Damaged) } else { Ok(out) }
 }
 
 // ---- transforms ----
@@ -599,15 +529,15 @@ fn unindex(px: Array<UInt32>, t: Transform, high: Int64) -> Array<UInt32> {
 }
 
 /// The pixels `0xAARRGGBB` of the lossless picture of `wide` by `high` in the bytes `at` to `end` of
-/// `data`, which has no header. `None` if it is damaged or ends too soon.
+/// `data`, which has no header.
 export fn readLossless(
     data: Array<UInt8>,
     at: Int64,
     end: Int64,
     wide: Int64,
     high: Int64,
-) -> Option<Array<UInt32>> {
-    let mut s = Bits { at: at, end: end, held: 0, count: 0 }
+) -> Result<Array<UInt32>, ImageError> {
+    let mut s: BitReader<Lowest> = BitReader { place: at * 8, end: end * 8 }
     let mut done: Array<Transform> = []
     // The palette may put several pixels in one.
     let mut across = wide
@@ -615,7 +545,7 @@ export fn readLossless(
         let kind = s.take(data, 2)
         for t in done {
             if t.kind == kind {
-                return None
+                return Err(Damaged)
             }
         }
         let mut t = Transform { kind: kind, shift: 0, wide: across, side: [] }
@@ -653,5 +583,5 @@ export fn readLossless(
             _ => { px = unindex(px, t, high) }
         }
     }
-    return Some(px)
+    return Ok(px)
 }

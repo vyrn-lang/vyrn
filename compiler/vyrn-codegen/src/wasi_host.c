@@ -199,13 +199,14 @@ static uint64_t mono_ns(void) {
 /* Each pending timer's deadline, in milliseconds since the start, and its id,
    on the logical clock of `vyrn-cli/src/wasmrun.rs`'s `Waits`: `g_now` is the
    deadline of the wake the module runs in, 0 before the first, so the time the
-   module computes never moves a later deadline. */
+   module computes never moves a later deadline. The timers are a heap: the one at
+   `k` is due no later than those at `2 * k + 1` and `2 * k + 2`. */
 struct timer {
     uint64_t at;
     int64_t id;
 };
 static struct timer* g_due;
-static uint32_t g_ndue;
+static uint32_t g_ndue, g_room_due;
 static int64_t g_next_wait = 1;
 static uint64_t g_now;
 
@@ -214,17 +215,42 @@ static uint64_t real_ms(void) {
     return (mono_ns() - g_started) / 1000000ull;
 }
 
+static int sooner(struct timer a, struct timer b) {
+    return a.at < b.at || (a.at == b.at && a.id < b.id);
+}
+
+/* Puts `t` into the free place `k`, or where it belongs above or below it. */
+static void settle(uint32_t k, struct timer t) {
+    for (uint32_t up; k && sooner(t, g_due[up = (k - 1) / 2]); k = up) g_due[k] = g_due[up];
+    for (uint32_t down; (down = 2 * k + 1) < g_ndue; k = down) {
+        if (down + 1 < g_ndue && sooner(g_due[down + 1], g_due[down])) down++;
+        if (!sooner(g_due[down], t)) break;
+        g_due[k] = g_due[down];
+    }
+    g_due[k] = t;
+}
+
+/* Takes the timer at `k` out. */
+static struct timer timer_out(uint32_t k) {
+    struct timer t = g_due[k];
+    if (k < --g_ndue) settle(k, g_due[g_ndue]);
+    return t;
+}
+
 /* A timer due `ms` after `g_now`; a negative `ms` is due now. */
 u64 w2c_vyrn__wait_sleep(struct w2c_vyrn__wait* w, u64 ms) {
     (void)w;
-    g_due = realloc(g_due, (g_ndue + 1) * sizeof *g_due);
-    if (!g_due) {
-        fputs("host: out of memory\n", stderr);
-        exit(1);
+    if (g_ndue == g_room_due) {
+        g_room_due = g_room_due * 2 + 16;
+        g_due = realloc(g_due, g_room_due * sizeof *g_due);
+        if (!g_due) {
+            fputs("host: out of memory\n", stderr);
+            exit(1);
+        }
     }
-    g_due[g_ndue].at = g_now + ((int64_t)ms > 0 ? ms : 0);
-    g_due[g_ndue].id = g_next_wait++;
-    return (u64)g_due[g_ndue++].id;
+    const struct timer t = {g_now + ((int64_t)ms > 0 ? ms : 0), g_next_wait++};
+    settle(g_ndue++, t);
+    return (u64)t.id;
 }
 
 #ifdef VYRN_OPS
@@ -286,7 +312,7 @@ void w2c_vyrn__wait_cancel(struct w2c_vyrn__wait* w, u64 id) {
 #endif
     for (uint32_t i = 0; i < g_ndue; i++) {
         if (g_due[i].id == (int64_t)id) {
-            g_due[i] = g_due[--g_ndue];
+            timer_out(i);
             return;
         }
     }
@@ -306,13 +332,7 @@ void w2c_vyrn__wait_done(struct w2c_vyrn__wait* w, u64 task, u32 status, u64 res
    time, or 0 when none is pending. `g_now` moves to its deadline. */
 static int64_t fire(void) {
     if (!g_ndue) return 0;
-    uint32_t k = 0;
-    for (uint32_t i = 1; i < g_ndue; i++) {
-        if (g_due[i].at < g_due[k].at || (g_due[i].at == g_due[k].at && g_due[i].id < g_due[k].id))
-            k = i;
-    }
-    struct timer t = g_due[k];
-    g_due[k] = g_due[--g_ndue];
+    const struct timer t = timer_out(0);
     for (uint64_t now = real_ms(); t.at > now; now = real_ms()) {
         uint64_t left = t.at - now;
 #ifdef _WIN32
@@ -1096,9 +1116,7 @@ static uint32_t g_late;
 static int deliver_reply(void) {
     int64_t ms = -1;
     if (g_ndue) {
-        uint64_t at = g_due[0].at, real = real_ms();
-        for (uint32_t i = 1; i < g_ndue; i++)
-            if (g_due[i].at < at) at = g_due[i].at;
+        const uint64_t at = g_due[0].at, real = real_ms();
         ms = at > real ? (int64_t)(at - real) : 0;
     }
     if (ms != 0) {
@@ -1231,16 +1249,20 @@ static pthread_cond_t g_left = PTHREAD_COND_INITIALIZER;
 
 /* A job, then its result: a span of one instance's memory, by the address it
    had there. Only a worker touches a running job. A value sent on a line is a
-   job that is done, for the end `to`. */
+   job that is done. */
 struct job {
     struct job* next;
-    uint32_t id, to;
+    uint32_t id;
     enum { QUEUED, RUNNING, DONE, FAILED } state;
     guest at, len;
     uint8_t* bytes;
 };
-/* Every job the program has not taken back, oldest first. */
-static struct job* g_jobs;
+/* Jobs, oldest first. */
+struct jobs {
+    struct job *first, *last;
+};
+/* Every job the program has not taken back. */
+static struct jobs g_jobs;
 static uint32_t g_next_job = 1;
 static uint32_t g_hired;
 
@@ -1336,17 +1358,37 @@ static void join_turns(void) {
 }
 #endif
 
-static struct job** job_at(uint32_t id) {
-    struct job** at = &g_jobs;
-    while (*at && (*at)->id != id) at = &(*at)->next;
-    return at;
+static struct job* job_of(uint32_t id) {
+    struct job* j = g_jobs.first;
+    while (j && j->id != id) j = j->next;
+    return j;
 }
 
-static void forget(struct job** at) {
-    struct job* j = *at;
-    *at = j->next;
-    free(j->bytes);
+static void append(struct jobs* to, struct job* j) {
+    j->next = NULL;
+    *(to->last ? &to->last->next : &to->first) = j;
+    to->last = j;
+}
+
+static struct job* first_out(struct jobs* from) {
+    struct job* j = from->first;
+    if (j && !(from->first = j->next)) from->last = NULL;
+    return j;
+}
+
+/* Frees `j`, which is in no list. */
+static void forget(struct job* j) {
+    if (j) free(j->bytes);
     free(j);
+}
+
+/* Takes `j` out of `g_jobs` and frees it. */
+static void drop_job(struct job* j) {
+    struct job* before = NULL;
+    for (struct job* i = g_jobs.first; i != j; i = i->next) before = i;
+    *(before ? &before->next : &g_jobs.first) = j->next;
+    if (g_jobs.last == j) g_jobs.last = before;
+    forget(j);
 }
 
 /* Whether `t_inst` is made: one that trapped is made again for the next job. */
@@ -1420,7 +1462,7 @@ static void* work(void* unused) {
             continue;
         }
 #endif
-        struct job* j = g_jobs;
+        struct job* j = g_jobs.first;
         while (j && j->state != QUEUED) j = j->next;
         if (!j) {
             WAIT(g_queued);
@@ -1597,12 +1639,12 @@ static struct job* imaged(guest at, guest end) {
     return j;
 }
 
-/* Puts `j` behind every other job, with the lock held. */
+/* Puts `j` behind every other job, with the lock held. Its number is one that an `i32` of the
+   module holds above 0. */
 static void enlist(struct job* j) {
-    j->id = g_next_job++;
-    struct job** last = &g_jobs;
-    while (*last) last = &(*last)->next;
-    *last = j;
+    j->id = g_next_job;
+    g_next_job = g_next_job % INT32_MAX + 1;
+    append(&g_jobs, j);
 }
 
 uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, guest at, guest end) {
@@ -1620,14 +1662,13 @@ uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, guest at, guest end) {
 guest w2c_vyrn__par_hostJoin(struct w2c_vyrn__par* w, uint32_t id) {
     (void)w;
     LOCK();
-    struct job** at = job_at(id);
-    struct job* j = *at;
+    struct job* j = job_of(id);
     while (j && j->state == RUNNING) WAIT(g_ended);
     guest len = (guest)-1;
     if (j && j->state == DONE) {
         len = j->len;
     } else if (j) {
-        forget(job_at(id));
+        drop_job(j);
     }
     UNLOCK();
     return len;
@@ -1636,13 +1677,13 @@ guest w2c_vyrn__par_hostJoin(struct w2c_vyrn__par* w, uint32_t id) {
 guest w2c_vyrn__par_hostTake(struct w2c_vyrn__par* w, uint32_t id, guest to) {
     (void)w;
     LOCK();
-    struct job** at = job_at(id);
+    struct job* j = job_of(id);
     guest from = 0;
-    if (*at) {
-        from = (*at)->at;
-        void* room = mem_at(to, (*at)->len);
-        if (room) memcpy(room, (*at)->bytes, (*at)->len);
-        forget(at);
+    if (j) {
+        from = j->at;
+        void* room = mem_at(to, j->len);
+        if (room) memcpy(room, j->bytes, j->len);
+        drop_job(j);
     }
     UNLOCK();
     return from;
@@ -1654,6 +1695,8 @@ struct line {
     struct line* next;
     uint32_t k;
     int gone[2];
+    /* What was sent to each end and waits there. */
+    struct jobs sent[2];
     /* What the thread says as it traps, which the program then ends with. */
     struct job* trap;
     /* The thread's job. */
@@ -1673,15 +1716,12 @@ static void hang_up(uint32_t end) {
     struct line* l = line_of(end);
     if (!l || l->gone[end & 1]) return;
     l->gone[end & 1] = 1;
-    for (struct job** at = &g_jobs; *at;) {
-        if ((*at)->to == end) forget(at);
-        else at = &(*at)->next;
-    }
+    for (struct job* j; (j = first_out(&l->sent[end & 1]));) forget(j);
     if (l->gone[0] && l->gone[1]) {
         struct line** at = &g_lines;
         while (*at != l) at = &(*at)->next;
         *at = l->next;
-        if (l->trap) forget(&l->trap);
+        forget(l->trap);
         free(l);
     }
     WAKE_ALL(g_told);
@@ -1730,7 +1770,7 @@ static void* stay(void* of) {
         if (said.text) fwrite(said.text, 1, said.len, stderr);
         exit(said.code ? (int)said.code : 1);
     }
-    forget(&j);
+    forget(j);
     LOCK();
     if (trap != WASM_RT_TRAP_NONE && (l = line_of(t_line)) && (j = calloc(1, sizeof *j))) {
         j->bytes = (uint8_t*)said.text;
@@ -1755,7 +1795,7 @@ uint32_t w2c_vyrn__par_hostBeside(struct w2c_vyrn__par* w, guest at, guest end) 
     struct job* j = imaged(at, end);
     if (!l || !j) {
         free(l);
-        if (j) forget(&j);
+        forget(j);
         return 0;
     }
     l->body = j;
@@ -1769,7 +1809,7 @@ uint32_t w2c_vyrn__par_hostBeside(struct w2c_vyrn__par* w, guest at, guest end) 
 #endif
     if (!begin(stay, l)) {
         g_lines = l->next;
-        forget(&j);
+        forget(j);
         free(l);
         UNLOCK();
         return 0;
@@ -1804,14 +1844,13 @@ uint32_t w2c_vyrn__par_hostSend(struct w2c_vyrn__par* w, uint32_t end, guest at,
         said = told(l);
     } else if (l && j && !l->gone[(end & 1) ^ 1]) {
         j->state = DONE;
-        j->to = end ^ 1;
-        enlist(j);
+        append(&l->sent[(end & 1) ^ 1], j);
         j = NULL;
         said = 1;
         WAKE_ALL(g_told);
     }
     UNLOCK();
-    if (j) forget(&j);
+    forget(j);
     return (uint32_t)said;
 }
 
@@ -1822,10 +1861,9 @@ uint32_t w2c_vyrn__par_hostReceive(struct w2c_vyrn__par* w, uint32_t end, uint32
     int32_t said = -1;
     LOCK();
     for (struct line* l; (l = line_of(end));) {
-        struct job* j = g_jobs;
-        while (j && j->to != end) j = j->next;
+        struct job* j = first_out(&l->sent[end & 1]);
         if (j) {
-            j->to = 0;
+            enlist(j);
             said = (int32_t)j->id;
         } else if (l->trap) {
             said = told(l);

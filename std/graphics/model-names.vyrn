@@ -6,7 +6,8 @@ import { join } from "std/generator/code"
 import { reportHere, Error } from "std/generator/diagnostics"
 import { gltfNames } from "std/graphics/gltf"
 
-/// One function from a name of the type `kind` to its number, and the type.
+/// One function from a name of the type `kind` to its number, and the type. Of two with one name it
+/// gives the first.
 gen fn numbered(kind: String, call: String, names: Array<String>) -> Code {
     if names.length == 0 {
         return vyrn""
@@ -14,6 +15,9 @@ gen fn numbered(kind: String, call: String, names: Array<String>) -> Code {
     let mut all: Array<Code> = []
     let mut arms: Array<Code> = []
     for i in 0..names.length {
+        if names.indexOf(names[i]) != Some(i) {
+            continue
+        }
         all.push(vyrn"\{names[i]}")
         arms.push(vyrn"if text == \{names[i]} { return \{i} }")
     }
