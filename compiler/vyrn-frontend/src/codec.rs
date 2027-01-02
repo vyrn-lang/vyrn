@@ -233,6 +233,17 @@ pub fn constant(e: &Expr, ty: &Type, types: &dyn Decls) -> Option<String> {
     }
 }
 
+/// The JSON text of the default that `decl` gives its field `field`, of type `ty`; `None` for a
+/// field with none. A record in it has its own defaults filled in.
+pub fn default_text(decl: &TypeDecl, field: &str, ty: &Type, types: &dyn Decls) -> Option<String> {
+    let mut e = (decl.field_defaults.iter().find(|(f, _)| f == field))?
+        .1
+        .clone();
+    let of = |n: &str| types.decl(n).map(|d| &*d.field_defaults);
+    let mut within = vec![(decl.name.clone(), field.to_string())];
+    crate::ctor::complete(&mut e, &of, &mut within).then(|| constant(&e, ty, types))?
+}
+
 /// [`constant`] of a record of `fields`: a literal by names, or a member of a
 /// union by position. A field whose type has one value takes it.
 fn record(e: &Expr, fields: &[Field], types: &dyn Decls) -> Option<String> {

@@ -1213,7 +1213,7 @@ fn wire_schema(ty: &Type, docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
             let val = type_schema(&val, cx);
             format!(r#"{{"type":"object",{names}"additionalProperties":{val}}}"#)
         }
-        Ok(Wire::Record(fields)) => record_schema(&fields, docs, &[], cx),
+        Ok(Wire::Record(fields)) => record_schema(&fields, docs, None, cx),
         Ok(Wire::Result(ok, err)) => {
             let sum = crate::sums::result();
             let of =
@@ -1351,11 +1351,11 @@ fn decl_schema(decl: &TypeDecl, cx: &mut SchemaCx) -> String {
         // JSON Schema cannot relate properties, so a record's `where` becomes
         // a `$comment`.
         Type::Record(fields) if pred.is_some() => {
-            let obj = record_schema(fields, &decl.member_docs, &decl.field_defaults, cx);
+            let obj = record_schema(fields, &decl.member_docs, Some(decl), cx);
             let comment = unmapped_comment(pred.unwrap());
             format!("{}{}}}", &obj[..obj.len() - 1], format!(",{comment}"))
         }
-        Type::Record(fields) => record_schema(fields, &decl.member_docs, &decl.field_defaults, cx),
+        Type::Record(fields) => record_schema(fields, &decl.member_docs, Some(decl), cx),
         t @ Type::Enum(_) => wire_schema(t, &decl.member_docs, cx),
         other => type_schema(other, cx),
     }
@@ -1484,32 +1484,28 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-/// A record is an `object`; its non-`Option` fields are `required`.
+/// A record is an `object`; a field is `required` unless it is an `Option` or has a default.
 fn record_schema(
     fields: &[Field],
     docs: &[MemberDoc],
-    defaults: &[(String, Expr)],
+    decl: Option<&TypeDecl>,
     cx: &mut SchemaCx,
 ) -> String {
     // `toJson` forces a `lazy T` field, so it is a `T` on the wire.
-    let props: Vec<String> = fields
-        .iter()
-        .map(|f| {
-            let schema = described(type_schema(&forced(&f.ty), cx), doc_in(docs, &f.name));
-            let default = (defaults.iter().find(|(n, _)| *n == f.name))
-                .and_then(|(_, e)| crate::codec::constant(e, &f.ty, cx.types));
-            let schema = match default {
-                Some(d) => format!("{},\"default\":{d}}}", &schema[..schema.len() - 1]),
-                None => schema,
-            };
-            format!("\"{}\":{schema}", f.name)
-        })
-        .collect();
-    let required: Vec<String> = fields
-        .iter()
-        .filter(|f| option_payload(&forced(&f.ty)).is_none())
-        .map(|f| format!("\"{}\"", f.name))
-        .collect();
+    let (mut props, mut required) = (Vec::new(), Vec::new());
+    for f in fields {
+        let schema = described(type_schema(&forced(&f.ty), cx), doc_in(docs, &f.name));
+        let default = decl.and_then(|d| crate::codec::default_text(d, &f.name, &f.ty, cx.types));
+        if default.is_none() && option_payload(&forced(&f.ty)).is_none() {
+            required.push(format!("\"{}\"", f.name));
+        }
+        // An `Option` left out is `None` as it stands.
+        let schema = match default.filter(|d| d != "null") {
+            Some(d) => format!("{},\"default\":{d}}}", &schema[..schema.len() - 1]),
+            None => schema,
+        };
+        props.push(format!("\"{}\":{schema}", f.name));
+    }
     let req = if required.is_empty() {
         String::new()
     } else {

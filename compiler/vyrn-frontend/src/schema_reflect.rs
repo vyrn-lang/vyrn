@@ -664,13 +664,8 @@ fn push_node(
     for (m, ts) in members {
         let (margs, s) = kids(&ts);
         let doc = doc_in(docs, &m);
-        let default = of.zip(ts.first()).and_then(|(d, t)| {
-            let mut e = (d.field_defaults.iter().find(|(f, _)| *f == m))?.1.clone();
-            let given = |n: &str| types.get(n).map(|d| &*d.field_defaults);
-            let ends =
-                crate::ctor::complete(&mut e, &given, &mut vec![(d.name.clone(), m.clone())]);
-            ends.then(|| crate::codec::constant(&e, t, types))?
-        });
+        let default =
+            (of.zip(ts.first())).and_then(|(d, t)| crate::codec::default_text(d, &m, t, types));
         lits.push(struct_lit(
             "TypeMember",
             vec![
@@ -880,7 +875,7 @@ impl ArgWalk<'_> {
                 for m in &decl.members {
                     let n = node_name(&crate::types::struct_key(m));
                     self.rule(&n, &m.to_string());
-                    ms.push(member(n, Vec::new()));
+                    ms.push(member(n, Vec::new(), None));
                 }
                 self.nodes[i] = self.ruled("union", &key, ty, base, ms, &decl, Vec::new());
                 return Some(i);
@@ -891,14 +886,17 @@ impl ArgWalk<'_> {
                     crate::ast::Literal::Str(s) => s.clone(),
                     l => l.to_string(),
                 };
-                let ms = vec![member(text, Vec::new())];
+                let ms = vec![member(text, Vec::new(), None)];
                 self.nodes[i] = self.ruled("literal", &key, ty, base, ms, &decl, Vec::new());
                 return Some(i);
             }
             let binds = crate::types::predicate_binds(&decl)
                 .into_iter()
                 .filter(|(_, _, field)| field.is_some())
-                .map(|(n, _, _)| member(n, Vec::new()))
+                .map(|(n, t, _)| {
+                    let given = crate::codec::default_text(&decl, &n, &t, self.types);
+                    member(n, Vec::new(), given)
+                })
                 .collect();
             let node = node_name(&key);
             let mut calls = Vec::new();
@@ -982,7 +980,21 @@ impl ArgWalk<'_> {
                 ctors.push(type_code(spelled));
             }
         }
-        let members = members.into_iter().map(|(n, ix)| member(n, ix)).collect();
+        let owner = crate::types::decl_name(ty).and_then(|n| self.types.get(n));
+        let given = |n: &str| {
+            let d = owner.filter(|d| !d.field_defaults.is_empty())?;
+            let Type::Record(fs) = &*resolved else {
+                return None;
+            };
+            let f = fs.iter().find(|f| f.name == n)?;
+            crate::codec::default_text(d, n, &f.ty, self.types)
+        };
+        let members = (members.into_iter())
+            .map(|(n, ix)| {
+                let given = given(&n);
+                member(n, ix, given)
+            })
+            .collect();
         let shape = type_shape(&kind, &key, ty, args, members, tagged, Vec::new());
         self.nodes[i] = self.arg_node(shape, ty, ctors);
         Some(i)
@@ -1045,14 +1057,14 @@ fn ints(ix: Vec<usize>) -> Expr {
     array_lit(ix.into_iter().map(|i| Expr::int(i as i64)).collect())
 }
 
-fn member(name: String, args: Vec<usize>) -> Expr {
+fn member(name: String, args: Vec<usize>, default: Option<String>) -> Expr {
     struct_lit(
         "TypeMember",
         vec![
             ("name", Expr::str(name)),
             ("args", ints(args)),
             ("doc", none()),
-            ("default", none()),
+            ("default", opt_str(default.as_deref())),
         ],
     )
 }

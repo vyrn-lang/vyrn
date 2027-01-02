@@ -398,6 +398,7 @@ pub fn synthesize(
             module: Some(module.into()),
             doc: doc_of(schema),
             member_docs: member_docs_of(schema),
+            field_defaults: defaults_of(schema),
             ..helper(name, base, predicate)
         });
         // The cases of a union, and the `Parent.field` helpers for constrained
@@ -459,6 +460,50 @@ fn doc_of(schema: &Json) -> Option<String> {
         .get("description")
         .and_then(|d| d.as_str())
         .map(|s| s.to_string())
+}
+
+/// The default of the property `schema` as a field of the type has it: a literal, or an array
+/// of them. `None` for any other, whose property is an `Option`.
+fn default_of(schema: &Json) -> Option<Expr> {
+    given(schema, schema.get("default")?)
+}
+
+/// `value` as a constant of the type `schema` describes. A number of a `number` is a float.
+fn given(schema: &Json, value: &Json) -> Option<Expr> {
+    let float = schema.get("type").and_then(|t| t.as_str()) == Some("number");
+    match value {
+        Json::Num(n) if float => Some(Expr::Float(*n, Id::NEW)),
+        Json::Arr(xs) => {
+            let of = schema.get("items")?;
+            Some(Expr::ArrayLit {
+                elems: xs.iter().map(|x| given(of, x)).collect::<Option<_>>()?,
+                line: 0,
+                id: Id::NEW,
+            })
+        }
+        value => literal(value).map(|l| l.expr()),
+    }
+}
+
+/// The names in an object's `required` list.
+fn required_of(schema: &Json) -> Vec<&str> {
+    match schema.get("required") {
+        Some(Json::Arr(names)) => names.iter().filter_map(|n| n.as_str()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The defaults of an object's properties that are not required: such a property is a field
+/// that a value may leave out.
+fn defaults_of(schema: &Json) -> crate::ast::FieldDefaults {
+    let Some(Json::Obj(ps)) = schema.get("properties") else {
+        return Default::default();
+    };
+    let required = required_of(schema);
+    (ps.iter().filter(|(n, _)| !required.contains(&n.as_str())))
+        .filter_map(|(n, p)| Some((n.clone(), default_of(p)?)))
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// The descriptions of an object's properties.
@@ -665,6 +710,7 @@ fn convert(
                 exported: true,
                 doc: sub.and_then(doc_of).or_else(|| doc_of(m)),
                 member_docs: sub.map(member_docs_of).unwrap_or_default(),
+                field_defaults: sub.map(defaults_of).unwrap_or_default(),
                 ..helper(case, base, None)
             });
         }
@@ -883,10 +929,7 @@ fn convert(
                 }
                 None => Vec::new(),
             };
-            let required: Vec<&str> = match schema.get("required") {
-                Some(Json::Arr(names)) => names.iter().filter_map(|n| n.as_str()).collect(),
-                _ => Vec::new(),
-            };
+            let required = required_of(schema);
             // A `required` entry naming no property is a presence check the record
             // cannot carry (decode ignores unknown fields).
             let dangling: Vec<&str> = required
@@ -905,15 +948,14 @@ fn convert(
             let mut rec_fields = Vec::new();
             for (fname, fschema) in &props {
                 let sub_name = format!("{name}.{fname}");
+                let held = required.contains(&fname.as_str()) || default_of(fschema).is_some();
                 let (fty, fpred, mut r) = convert(fschema, &sub_name, module, root, nested)?;
                 refs.append(&mut r);
                 // A constrained or nested-object field becomes a synthetic named type, so
-                // the emitter's inline constraints round-trip. Only a required one: an
-                // optional one would be `Option<Parent.field>`, which no Vyrn source can
+                // the emitter's inline constraints round-trip. Only one that is required or has
+                // a default: an optional one would be `Option<Parent.field>`, which no Vyrn source can
                 // write (an `Option` alias cannot have a `where`).
-                if (fpred.is_some() || matches!(fty, Type::Record(_)))
-                    && !required.contains(&fname.as_str())
-                {
+                if (fpred.is_some() || matches!(fty, Type::Record(_))) && !held {
                     return Err(format!(
                         "{module}: type `{name}`: optional property `{fname}` cannot \
                          carry its own constraints: make it `required` or name the \
@@ -924,17 +966,14 @@ fn convert(
                     nested.push(TypeDecl {
                         // The parent's `member_docs` hold the doc.
                         member_docs: member_docs_of(fschema),
+                        field_defaults: defaults_of(fschema),
                         ..helper(&sub_name, fty, fpred)
                     });
                     Type::Named(sub_name.into())
                 } else {
                     fty
                 };
-                let fty = if required.contains(&fname.as_str()) {
-                    fty
-                } else {
-                    Type::option(fty)
-                };
+                let fty = if held { fty } else { Type::option(fty) };
                 rec_fields.push(Field {
                     name: fname.clone(),
                     ty: fty,

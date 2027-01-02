@@ -764,26 +764,112 @@ fn the_decode_corpus_answers_exactly_this() {
     );
 }
 
-/// The schema of a record states the default of each field that has one.
+/// The types of the tests of defaults: a field of each kind, a record inside a record, and a
+/// record with a rule.
+const DEFAULTED: &str = "type Port = Int64 where 1 <= value <= 65535\n\
+    type Low = {}\n\
+    type High = {}\n\
+    type Level = Low | High\n\
+    type Db = { url: String, poolSize: Port = 10 }\n\
+    type Shop = {\n    port: Port = 8080,\n    name: String = \"a \\\"b\\\"\",\n    \
+    size: UInt8 = 200,\n    rate: Float64 = 0.5,\n    tags: Array<String> = [\"x\"],\n    \
+    limits: Map<String, Int64> = [\"a\": 1],\n    level: Level = High,\n    \
+    note: Option<String> = Some(\"hi\"),\n    other: Option<Int64> = None,\n    \
+    db: Db = Db { url: \"pg\" },\n    must: Int64,\n}\n\
+    type Span = { from: Int64 = 0, to: Int64 = 9 } where from <= to\n";
+
+/// What a program of [`DEFAULTED`] and the statements `body` prints.
+fn defaulted(name: &str, body: &str) -> String {
+    let dir = common::scratch(name);
+    let prog = dir.join("shop.vyrn");
+    let source = format!(
+        "{DEFAULTED}fn show<T: Show>(v: Validation<T>) -> Unit {{\n    match v {{\n        \
+         Valid(x) => {{ print(x) }}\n        Invalid(issues) => {{\n            \
+         for i in issues {{ print(\"\\{{i.path}}: \\{{i.rule}}\") }}\n        }}\n    }}\n}}\n\
+         fn main() -> Int64 {{\n{body}    return 0\n}}\n"
+    );
+    std::fs::write(&prog, common::with_imports(&source)).unwrap();
+    let out = vyrn().arg("run").arg(&prog).output().expect("vyrn");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// A field that the document leaves out takes its default, and one that it gives wrongly does
+/// not: `null` is `None`, and a field with no default is missing as before.
+#[test]
+fn a_field_left_out_takes_its_default() {
+    let said = defaulted(
+        "default-decode",
+        "    show(fromJson<Shop>(\"{\\\"must\\\":1}\"))\n    \
+         show(fromJson<Shop>(\"{\\\"must\\\":1,\\\"note\\\":null,\\\"port\\\":1}\"))\n    \
+         show(fromJson<Shop>(\"{\\\"port\\\":0,\\\"db\\\":{}}\"))\n    \
+         show(fromJson<Array<Span>>(\"[{},{\\\"to\\\":3}]\"))\n    \
+         show(fromJson<Span>(\"{\\\"from\\\":20}\"))\n",
+    );
+    let rest = "db: Db { url: pg, poolSize: 10 }, must: 1 }";
+    let told = "size: 200, rate: 0.5, tags: [x], limits: [a: 1], level: High";
+    assert_eq!(
+        said.replace('\r', ""),
+        format!(
+            "Shop {{ port: 8080, name: a \"b\", {told}, note: Some {{ value: hi }}, other: None, {rest}\n\
+             Shop {{ port: 1, name: a \"b\", {told}, note: None, other: None, {rest}\n\
+             port: Port\ndb.url: json.missing\nmust: json.missing\n\
+             [Span {{ from: 0, to: 9 }}, Span {{ from: 0, to: 3 }}]\n: Span\n"
+        )
+    );
+}
+
+/// The schema of a record states the default of each field that has one, and requires the others.
 #[test]
 fn a_records_schema_states_its_defaults() {
-    let dir = common::scratch("default-schema");
-    let prog = dir.join("shop.vyrn");
-    let source = "type Port = Int64 where 1 <= value <= 65535\n\
-                  type Db = { url: String, poolSize: Port = 10 }\n\
-                  type Shop = { port: Port = 8080, name: String = \"a \\\"b\\\"\", db: Db }\n\
-                  fn main() -> Int64 {\n    print(jsonSchema<Shop>())\n    return 0\n}\n";
-    std::fs::write(&prog, common::with_imports(source)).unwrap();
-    let out = vyrn().arg("run").arg(&prog).output().expect("vyrn");
-    let said = String::from_utf8_lossy(&out.stdout);
+    let said = defaulted(
+        "default-schema",
+        "    print(jsonSchema<Shop>())\n    print(jsonSchema<Span>())\n",
+    );
     for part in [
         r##""port":{"$ref":"#/$defs/Port","default":8080}"##,
         r#""name":{"type":"string","default":"a \"b\""}"#,
-        r#""url":{"type":"string"}"#,
-        r##""poolSize":{"$ref":"#/$defs/Port","default":10}"##,
+        r#""note":{"type":"string","default":"hi"}"#,
+        r#""other":{"type":"integer"}"#,
+        r##""db":{"$ref":"#/$defs/Db","default":{"url":"pg","poolSize":10}}"##,
+        r#""required":["must"]"#,
+        r#""required":["url"]"#,
+        r#""from":{"type":"integer","default":0}"#,
     ] {
         assert!(said.contains(part), "{part}\n{said}");
     }
+}
+
+/// A schema's `default` is the field's: a literal of the imported type may leave it out.
+#[test]
+fn an_imported_default_is_the_fields() {
+    let dir = common::scratch("default-import");
+    std::fs::write(
+        dir.join("shop.schema.json"),
+        r#"{"title":"Shop","type":"object","properties":{
+            "port":{"type":"integer","minimum":1,"default":8080},
+            "rate":{"type":"number","default":2},
+            "tags":{"type":"array","items":{"type":"string"},"default":["x"]},
+            "note":{"type":"string"},
+            "must":{"type":"integer"}},"required":["must"]}"#,
+    )
+    .unwrap();
+    let prog = dir.join("shop.vyrn");
+    std::fs::write(
+        &prog,
+        "import { print } from \"std/io\"\n\
+         import type { Shop } from \"./shop.schema.json\"\n\
+         fn main() -> Int64 {\n    print(Shop { must: 1, note: None })\n    return 0\n}\n",
+    )
+    .unwrap();
+    let out = vyrn().arg("run").arg(&prog).output().expect("vyrn");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim_end(),
+        "Shop { port: 8080, rate: 2.0, tags: [x], note: None, must: 1 }"
+    );
 }
 
 /// The schema of a map says which texts its keys may be.

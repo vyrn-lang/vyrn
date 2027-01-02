@@ -24,7 +24,13 @@ Records, unions, arrays and maps can be written as JSON and read from it:
 | a union case with fields | `{"Paid":{"seats":3}}` |
 | a union case without fields | `"Free"` |
 
-Fields of the JSON that the type does not have are ignored.
+Fields of the JSON that the type does not have are ignored. A field that the JSON leaves out takes its [default](/docs/language/records.html#defaults):
+
+```vyrn
+type Window = { width: Int64 = 800, height: Int64 = 600 }
+
+fromJson<Window>("{\"width\":1024}")    // width 1024, height 600
+```
 
 ## A tag inside the object {#tag}
 
@@ -64,6 +70,7 @@ import type { User, Port } from "./user.schema.json"
 | `minimum`, `maxLength`, `pattern` | a rule |
 | `minItems` equal to `maxItems` | the length of an `Array<T, N>` |
 | a field that is not required | an `Option` |
+| a `default` | the default of the field |
 | a keyword with no Vyrn equivalent | a compile error |
 
 ## JSON with no fixed shape {#any}

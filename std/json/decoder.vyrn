@@ -893,7 +893,8 @@ gen fn jsonNarrow(kind: String) -> Code {
 /// A record: each member decodes into its own slot in the document's key order,
 /// and the record is built once every required member has a value. An
 /// `Option<T>` member is inlined: absent or `null` is `None`, and a failed
-/// inner decode leaves `None` with its issue recorded. Member `i`'s Issues are
+/// inner decode leaves `None` with its issue recorded. A member with a default that the
+/// document leaves out takes it. Member `i`'s Issues are
 /// `iss[base + a_i .. base + b_i]`; if any Issue or a missing member exists,
 /// they are put back in declaration order, each missing member's in its place. `ruled` is
 /// the node of the `where` over the record, whose rules are asked last, each where
@@ -915,11 +916,18 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
     let mut guards = vyrn""
     let mut and = vyrn""
     let mut required = false
+    // The values of the members the document leaves out and the type gives.
+    let mut filled = vyrn""
     let mut inits = vyrn""
     let mut i = 0
     for m in n.members {
         let f = t.nodes[m.args[0]].shape
         let ix = i.toString()
+        // A record with a rule states its defaults on the node of the rule.
+        let given = match ruled {
+            Some(w) => t.nodes[w].shape.members[i].default.copy(),
+            None => m.default.copy(),
+        }
         let s = name("s" + ix)
         let a = name("a" + ix)
         let b = name("b" + ix)
@@ -955,21 +963,48 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
             inits = inits + vyrn"\{name(m.name)}: \{v}"
             ready.push(vyrn"\{a} == \{b}")
             value.push(vyrn"\{v}")
+            if let Some(text) = given {
+                filled = filled + vyrn"""
+                    if \{s} == false {
+                        let mut given = VyrnRd_openDoc(\{text})
+                        for x in \{jsonDecoder(t, m.args[0])}(given, here, \{m.name}, 0 - 1, iss) {
+                            \{v} = x
+                        }
+                    }
+
+                    """
+            }
         } else {
             slots = slots + vyrn"""
                 let mut \{v}: Array<\{t.nodes[m.args[0]].code}> = []
 
                 """
             read = vyrn"\{v} = \{jsonDecoder(t, m.args[0])}(p, here, \{m.name}, 0 - 1, iss)"
-            order = order + vyrn"""
-                if \{s} {
-                    VyrnRd_putIssues(iss, late, \{a}, \{b})
-                } else {
-                    VyrnRd_pushMissing(iss, VyrnVd_fieldPath(here, \{m.name}), \{m.name})
-                }
+            if let Some(text) = given {
+                order = order + vyrn"""
+                    if \{s} {
+                        VyrnRd_putIssues(iss, late, \{a}, \{b})
+                    }
 
-                """
-            again = again + vyrn" || " + vyrn"\{s} == false"
+                    """
+                filled = filled + vyrn"""
+                    if \{s} == false {
+                        let mut given = VyrnRd_openDoc(\{text})
+                        \{v} = \{jsonDecoder(t, m.args[0])}(given, here, \{m.name}, 0 - 1, iss)
+                    }
+
+                    """
+            } else {
+                order = order + vyrn"""
+                    if \{s} {
+                        VyrnRd_putIssues(iss, late, \{a}, \{b})
+                    } else {
+                        VyrnRd_pushMissing(iss, VyrnVd_fieldPath(here, \{m.name}), \{m.name})
+                    }
+
+                    """
+                again = again + vyrn" || " + vyrn"\{s} == false"
+            }
             required = true
             guards = guards + and + vyrn"\{v}.length == 1"
             and = vyrn" && "
@@ -1049,6 +1084,7 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
             let late = VyrnRd_takeIssues(iss, base)
             \{order}
         }
+        \{filled}
         \{push}
         return out
         """
