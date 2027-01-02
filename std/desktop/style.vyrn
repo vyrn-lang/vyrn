@@ -416,8 +416,10 @@ impl Sheet {
             if head.startsWith("@media") {
                 let mut inner = only.copy()
                 let query = part(head, 6, head.byteLength).trim()
-                if judged(query, Screen { wide: 0.0, high: 0.0, dark: false }) == None {
+                if judged(query, Screen { wide: 0.0, high: 0.0, dark: false }) == None
+                        || only.length > 32 {
                     self.refuse("`@media \{query}`")
+                    continue
                 }
                 inner.push(query)
                 self.block(body, inner)
@@ -486,7 +488,8 @@ impl Sheet {
         // By weight, and among equals in order. An `!important` one is heavier than any other.
         let mut found: Array<(Int64, Int64, Int64)> = []
         for r in 0..self.rules.length {
-            if !fits(self.rules[r].picks, self.rules[r].picks.length - 1, path, path.length - 1) {
+            if leads(self.rules[r].picks, self.rules[r].picks.length - 1, path, path.length - 1)
+                    != Some(true) {
                 continue
             }
             let mut holds = true
@@ -650,10 +653,14 @@ fn filled(
 /// Whether the media query `query` holds, or `None` for one this module cannot answer.
 fn judged(query: String, screen: Screen) -> Option<Bool> {
     if query.startsWith("not ") {
-        if let Some(b) = judged(part(query, 4, query.byteLength).trim(), screen) {
-            return Some(!b)
+        let rest = part(query, 4, query.byteLength).trim()
+        if rest.startsWith("not ") {
+            return None
         }
-        return None
+        return match judged(rest, screen) {
+            Some(b) => Some(!b),
+            None => None,
+        }
     }
     let mut all = true
     for one in query.split(" and ") {
@@ -743,7 +750,10 @@ fn chain(text: String) -> Option<Array<Compound>> {
     return Some(out)
 }
 
-fn compound(text: String, child: Bool) -> Option<Compound> {
+fn compound(text: String, child: Bool, deep: Int64 = 0) -> Option<Compound> {
+    if deep > 32 {
+        return None
+    }
     let raw = text.bytes()
     let mut p = Compound { child: child, tag: "", classes: [], attrs: [], states: [], groups: [] }
     let mut i = 0
@@ -814,7 +824,7 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
                     }
                     let mut picks: Array<Compound> = []
                     for one in pieces(part(text, i + 1, end - 1), ',') {
-                        let Some(inner) = compound(one, false) else { return None }
+                        let Some(inner) = compound(one, false, deep + 1) else { return None }
                         picks.push(inner)
                     }
                     p.groups.push(Group {
@@ -898,23 +908,30 @@ fn has(p: Compound, e: Styled) -> Bool {
     return true
 }
 
-/// Whether the compounds up to `k` lead to the element `at` of `path`.
-fn fits(picks: Array<Compound>, k: Int64, path: Array<Styled>, at: Int64) -> Bool {
-    if at < 0 || !has(picks[k], path[at]) {
-        return false
+/// Whether the compounds up to `k` lead to the element `at` of `path`, or `None` if they lead to none
+/// above it either.
+fn leads(picks: Array<Compound>, k: Int64, path: Array<Styled>, at: Int64) -> Option<Bool> {
+    if at < 0 {
+        return None
+    }
+    if !has(picks[k], path[at]) {
+        return Some(false)
     }
     if k == 0 {
-        return true
+        return Some(true)
     }
     if picks[k].child {
-        return fits(picks, k - 1, path, at - 1)
+        return leads(picks, k - 1, path, at - 1)
     }
+    // The nearest one that fits has the most above it, so one that finds none there ends the search.
     for up in 0..at {
-        if fits(picks, k - 1, path, at - 1 - up) {
-            return true
+        match leads(picks, k - 1, path, at - 1 - up) {
+            Some(true) => { return Some(true) }
+            None => { return None }
+            Some(false) => {},
         }
     }
-    return false
+    return None
 }
 
 /// `x`, or the largest size of Chrome, which is that of a layout without rounding, if it is beyond.
@@ -966,17 +983,23 @@ fn number(text: String) -> Option<(Float64, String)> {
 }
 
 /// The length `text`, where an `em` is `em` units and a `rem` is `rem`.
-fn length(text: String, em: Float64, rem: Float64, screen: Screen) -> Option<Length> {
+fn length(
+    text: String,
+    em: Float64,
+    rem: Float64,
+    screen: Screen,
+    deep: Int64 = 0,
+) -> Option<Length> {
     let t = text.trim()
     for f in ["calc", "min", "max"] {
         if t.startsWith(f + "(") && t.endsWith(")") {
             let inner = part(t, f.byteLength + 1, t.byteLength - 1)
             if f == "calc" {
-                return sum(inner, em, rem, screen)
+                return sum(inner, em, rem, screen, deep + 1)
             }
             let mut best: Option<Length> = None
             for one in pieces(inner, ',') {
-                let Some(l) = sum(one, em, rem, screen) else { return None }
+                let Some(l) = sum(one, em, rem, screen, deep + 1) else { return None }
                 if let Some(b) = best {
                     // Which of two is less is known only if both are measured alike.
                     if l.part != b.part {
@@ -1013,8 +1036,17 @@ fn length(text: String, em: Float64, rem: Float64, screen: Screen) -> Option<Len
 }
 
 /// The terms of a `calc`, from left to right: `+` and `-` between spaces, `*` and `/` inside
-/// a term.
-fn sum(text: String, em: Float64, rem: Float64, screen: Screen) -> Option<Length> {
+/// a term. `deep` counts the parentheses around it.
+fn sum(
+    text: String,
+    em: Float64,
+    rem: Float64,
+    screen: Screen,
+    deep: Int64 = 0,
+) -> Option<Length> {
+    if deep > 32 {
+        return None
+    }
     let mut total = none()
     let mut sign = 1.0
     let mut term: Option<Length> = None
@@ -1039,9 +1071,12 @@ fn sum(text: String, em: Float64, rem: Float64, screen: Screen) -> Option<Length
         } else if term != None {
             return None
         } else if w.startsWith("(") && w.endsWith(")") {
-            term = sum(part(w, 1, w.byteLength - 1), em, rem, screen)
+            term = sum(part(w, 1, w.byteLength - 1), em, rem, screen, deep + 1)
+            if term == None {
+                return None
+            }
         } else {
-            term = length(w, em, rem, screen)
+            term = length(w, em, rem, screen, deep)
             if term == None {
                 return None
             }
@@ -2245,4 +2280,21 @@ test "a value that CSS does not take is refused" {
     }
     let far = "p { width: 99999999999px; height: calc(99999999px * 99999999 * 9) }"
     assertEq(looks(far), "width 33554428.0, height 33554428.0")
+}
+
+test "a long selector and a deep sum end at once" {
+    let mut sheet = Sheet.read([
+        ".none\{" .d".repeat(20)} { flex: 1 } .top > .d\{" .d".repeat(20)} > .d { flex: 2 }",
+    ])
+    let mut path = [elementOf("main", [("class", "top")])]
+    for _ in 0..40 {
+        path.push(elementOf("div", [("class", "d")]))
+    }
+    let screen = Screen { wide: 800.0, high: 600.0, dark: false }
+    assertEq(sheet.styleOf(path, Style.of(), screen).grow, 2.0)
+    for (open, close) in [("(", ")"), ("calc(", ")")] {
+        let deep = "p { width: calc(\{open.repeat(100000)}1px\{close.repeat(100000)}) }"
+        assertEq(Sheet.read([deep]).refused.length, 1)
+    }
+    assertEq(looks("p { width: calc(((1px + 2px)) * 2) }"), "width 6.0")
 }
