@@ -83,8 +83,8 @@ let DONE: Int32 = 101
 /// How long a query waits for another program's lock, in milliseconds.
 let PATIENCE: Int32 = 5000
 
-/// An open database. Its release closes it.
-export type Sqlite = { at: sqlite3 }
+/// An open database and its number among those the program opened. Its release closes it.
+export type Sqlite = { at: sqlite3, number: Int64 }
 
 impl Owned for Sqlite {
     fn release(consume self) {
@@ -101,6 +101,11 @@ impl Owned for Running {
         vyrn_sqlite_done(self.db, self.at)
     }
 }
+
+let mut opens: Int64 = 0
+
+/// The number of the database of each transaction that runs, the innermost last.
+let mut changing: Array<Int64> = []
 
 fn said(b: Array<UInt8>) -> String {
     return String.fromBytesOr(b, "SQLite's reason is not UTF-8")
@@ -125,7 +130,8 @@ fn opened(path: String, flags: Int32) -> Result<Sqlite, SqlError> {
     let Some(p) = at else {
         return Err(SqlOffline(said(sqlite3_errstr(code))))
     }
-    let db = Sqlite { at: p }
+    opens = opens + 1
+    let db = Sqlite { at: p, number: opens }
     if code != 0 {
         return Err(SqlOffline("\{path}: \{said(sqlite3_errmsg(db.at))}"))
     }
@@ -275,6 +281,13 @@ fn undone(db: sqlite3) {
     let _ = asked(db, sql"ROLLBACK")
 }
 
+/// Undoes the transaction that `db` is in, after a trap in its work. No work waits, so the
+/// trap ended every other transaction that ran too.
+fn abandoned(db: sqlite3) {
+    changing.clear()
+    undone(db)
+}
+
 impl Sqlite {
     /// Opens the database file at `path`, and makes it if there is none.
     /// `:memory:` is a database that goes with the value. Foreign keys are
@@ -304,6 +317,11 @@ impl Database for Sqlite {
     /// Runs one statement. Each value is a hole: a `?` that the text writes itself,
     /// and a second statement, are refused. SQLite keeps no truth value, so a `Bool` is 1 or 0.
     fn query(self, q: SqlQuery) -> Result<Rows, SqlError> {
+        // A full disk ends a transaction, as does the program's own `COMMIT`. A query
+        // after that would hold alone.
+        if changing.includes(self.number) && sqlite3_get_autocommit(self.at) != 0 {
+            return Err(SqlRefused { code: "1", why: "the transaction has ended" })
+        }
         return asked(self.at, q)
     }
 
@@ -317,8 +335,10 @@ impl Database for Sqlite {
         let part = sqlite3_get_autocommit(self.at) == 0
         self.query(if part { sql"SAVEPOINT part" } else { sql"BEGIN IMMEDIATE" })?
         let db = self.at
-        let trapped = onTrap(_ -> undone(db))
+        let trapped = onTrap(_ -> abandoned(db))
+        changing.push(self.number)
         let done = work(self)
+        let _ = changing.pop()
         drop trapped
         if done.isSuccess() {
             let kept = self.query(if part { sql"RELEASE part" } else { sql"COMMIT" })
@@ -510,6 +530,26 @@ fn afterwards() -> Result<Int64, SqlError> {
 
 test "a trap in a transaction undoes it" {
     assertEq(await afterwards() ?? -2, 1)
+}
+
+/// The rows that a transaction left which the full database ended, whose work went on.
+fn full() -> Result<Int64, SqlError> {
+    let db = made()?
+    db.query(sql"PRAGMA max_page_count = 6")?
+    let done = db.transaction(tx -> {
+        tx.query(sql"INSERT INTO t (name) VALUES ('a')")?
+        let _ = tx.query(sql"INSERT INTO t (name) VALUES (\{"b".repeat(100000)})")
+        let _ = tx.query(sql"INSERT INTO t (name) VALUES ('c')")
+        return Ok(partly(tx, ["d"]) ?? 0)
+    })
+    if done.isSuccess() {
+        return Ok(-1)
+    }
+    return db.query(sql"SELECT count(*) FROM t")?.value<Int64>()
+}
+
+test "no query of a transaction holds once SQLite undid it" {
+    assertEq(full() ?? -2, 0)
 }
 
 test "a refused query says why and leaves the database in use" {

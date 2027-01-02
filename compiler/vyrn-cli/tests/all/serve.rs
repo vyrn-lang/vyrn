@@ -1086,6 +1086,28 @@ import { Request, Response } from "std/http"
     assert!(said.iter().all(|b| *b == said[0]), "{said:?}");
 }
 
+/// The transactions of SQLite that run are the state of one worker, and end in the request.
+#[test]
+fn workers_take_a_handle_with_a_transaction_of_sqlite() {
+    let s = start_server_on(
+        r#"
+fn kept() -> Result<Int64, SqlError> {
+    let db = Sqlite.open(":memory:")?
+    return db.transaction(tx -> tx.query(sql"SELECT 7")?.value<Int64>())
+}
+
+fn handle(req: Request) -> Response {
+    return Response.text(200, "text/plain", "\{kept() ?? 0}")
+}
+import { Database, SqlError, sql } from "std/database/sql"
+import { Sqlite } from "std/database/sqlite"
+import { Request, Response } from "std/http"
+"#,
+        &["--workers", "2"],
+    );
+    assert_eq!(get(s.server.port, "/").1, "7");
+}
+
 /// A socket is not in the memory each worker starts from a copy of.
 #[test]
 fn workers_are_refused_when_main_leaves_a_connection_open() {

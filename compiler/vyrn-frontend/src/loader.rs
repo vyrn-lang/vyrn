@@ -1717,9 +1717,9 @@ runtime_calls! {
 /// The module of the host's waits and the run queue.
 pub const TASK_SPEC: &str = "std/task";
 
-/// The modules whose state serves one instance and that no result shows: the run queue, and
-/// the open connections of the HTTP client.
-pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/web/http-client"];
+/// The modules whose state serves one instance and that no result shows: the run queue, the
+/// open connections of the HTTP client, and the transactions of SQLite that run.
+pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/web/http-client", "std/database/sqlite"];
 
 /// The worker instances, whose copies between memories need the primitives.
 pub const PAR_SPEC: &str = "std/parallel";
