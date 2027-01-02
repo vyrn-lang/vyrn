@@ -20,7 +20,8 @@ def pin(p, mask):
 
 port = 23000
 print(sys.platform, cores, "cores", flush=True)
-for busy, silent in [(64, 0), (1000, 0), (64, 5000)]:
+quiet = 2000 if sys.platform == "darwin" else 5000
+for busy, silent in [(64, 0), (1000, 0), (64, quiet)]:
     got = {n: [] for n, _ in servers}
     late = {n: [] for n, _ in servers}
     for r in range(rounds):
@@ -28,6 +29,8 @@ for busy, silent in [(64, 0), (1000, 0), (64, 5000)]:
             port += 1
             p = subprocess.Popen(cmd.replace("PORT", str(port)).split(), stdout=subprocess.DEVNULL, stderr=None if r == 0 else subprocess.DEVNULL, env=dict(os.environ, VYRN_TRY_OLD="1") if name == "OLD" else None)
             pin(p, 1)
+            if sys.platform == "darwin" and silent:
+                time.sleep(20)  # the ports of the last one
             for _ in range(200):
                 try:
                     socket.create_connection(("127.0.0.1", port), 1).close()
