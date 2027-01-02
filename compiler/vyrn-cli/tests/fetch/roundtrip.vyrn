@@ -53,6 +53,7 @@ fn main() -> Int64 {
     }
     show(await fetchText(upstream + "/chunked"))
     show(await fetchText(upstream + "/latin"))
+    show(await fetchText(upstream + "/cyrillic"))
     match await fetch(FetchRequest {
         method: "GET",
         url: upstream + "/latin",

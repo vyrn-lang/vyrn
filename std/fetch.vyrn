@@ -34,7 +34,9 @@
 import { assertEq } from "std/assert"
 import { NoReply } from "std/web/http-messages"
 import { exchange } from "std/web/http-client"
+import { parameter } from "std/web/forms"
 import { Header, HeaderValue, Response } from "std/http"
+import { Encoding, decodeText, encodingNamed } from "std/text/encodings"
 
 /// An outbound request. `url` is absolute, `http://` or `https://`.
 ///
@@ -244,14 +246,43 @@ fn undotted(p: String) -> String {
     return "/" + String.join(out, "/") + p.substring(end, p.byteLength)
 }
 
-/// `GET url`: the body of the response as text, whatever its status. A body
-/// that is not UTF-8 is a `BadResponse`; `fetch` answers its bytes.
+/// `GET url`: the body of the response as text, whatever its status.
+///
+/// The `charset` of its content type says which encoding the body is in, and a body
+/// without one is UTF-8. A charset that `encodingNamed` of `std/text/encodings` does not
+/// know, or a body that is not text in it, is a `BadResponse`; `fetch` answers the bytes.
 export fn fetchText(url: String, most: Int64 = bodyLimit()) -> Result<String, FetchError> {
     let req = FetchRequest { method: "GET", url: url.copy(), headers: [], body: [] }
     let r = await fetch(req, most)?
-    return match r.bodyText() {
+    let Some(encoding) = charsetOf(r.contentType) else { return Err(BadResponse) }
+    return match decodeText(r.body, encoding) {
         Ok(text) => Ok(text),
         Err(_) => Err(BadResponse),
+    }
+}
+
+/// The encoding of a body whose content type is `contentType`, `None` if it names an
+/// unknown one.
+fn charsetOf(contentType: String) -> Option<Encoding> {
+    return match parameter(contentType, "charset") {
+        Some(name) => encodingNamed(name),
+        None => Some("utf-8"),
+    }
+}
+
+test "a content type names the encoding of its body" {
+    let rows: Array<(String, String)> = [
+        ("text/plain", "utf-8"),
+        ("", "utf-8"),
+        ("text/html; charset=windows-1251", "windows-1251"),
+        ("text/html;CharSet=\"Latin1\"; x=y", "windows-1252"),
+        ("text/html; charset=martian", "unknown"),
+    ]
+    for (contentType, name) in rows {
+        assertEq(match charsetOf(contentType) {
+            Some(encoding) => "\{encoding}",
+            None => "unknown",
+        }, name)
     }
 }
 

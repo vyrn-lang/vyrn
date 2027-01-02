@@ -222,7 +222,7 @@ fn take(form: modify Form, head: String, content: consume Array<UInt8>) -> Resul
 /// `multipart/form-data; boundary=x`. A quoted value may hold a `;`. A client
 /// writes a quote in it as `%22` or `\"`, and a line end as `%0D%0A` (HTML
 /// standard, multipart form data).
-fn parameter(s: String, name: String) -> Option<String> {
+export to "std/fetch" fn parameter(s: String, name: String) -> Option<String> {
     let b = bytes(s)
     let mut i = 0
     let mut start = 0

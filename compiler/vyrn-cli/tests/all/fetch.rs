@@ -104,6 +104,9 @@ fn answer(s: TcpStream, aborted: &Mutex<mpsc::Sender<()>>) {
         "/latin" => {
             b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n\xff".to_vec()
         }
+        "/cyrillic" => b"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=Windows-1251\r\n\
+                         Content-Length: 4\r\nConnection: close\r\n\r\n\xaf\xe6\xe0\xea"
+            .to_vec(),
         "/slow" => {
             let _ = r.get_ref().set_read_timeout(Some(LEAVES));
             let mut b = [0u8; 1];
@@ -167,6 +170,7 @@ x-two: b, a\n\
 POST /echo?q=1 x-echo=seven body=payload\n\
 body: abcde\n\
 error: a bad response\n\
+body: \u{407}\u{436}\u{430}\u{43a}\n\
 1 bytes, not text\n\
 201 GET /echo?q=1 x-echo=hop body=\n\
 error: unreachable\n\
