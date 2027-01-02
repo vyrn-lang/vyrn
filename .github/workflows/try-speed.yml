@@ -1,0 +1,41 @@
+# The time of 15 programs by main's generator and by this branch's, on the machines that no
+# cloud container has. It runs on a push to this branch alone, and the branch never lands.
+name: try the speed
+
+on:
+  push:
+    branches: [try-called-once-speed]
+
+permissions:
+  contents: read
+concurrency:
+  group: try-speed
+  cancel-in-progress: true
+
+jobs:
+  speed:
+    name: speed on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04-arm]
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_RELEASE_LTO: "off"
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Build both
+        run: |
+          (cd compiler && cargo build --release --locked -p vyrn-cli)
+          mkdir -p try-out && cp compiler/target/release/vyrn try-out/vyrn-new
+          git checkout -q origin/main -- compiler/vyrn-x64
+          touch compiler/vyrn-x64/src/*.rs compiler/vyrn-cli/build.rs
+          (cd compiler && cargo build --release --locked -p vyrn-cli)
+          cp compiler/target/release/vyrn try-out/vyrn-main
+      - name: Speed
+        run: python3 try/speed.py 90 try-out/vyrn-main try-out/vyrn-new

@@ -1,0 +1,121 @@
+// The shortest path across a graph of 50,000 places, breadth first and with
+// A*, from LangArena's Graph::BFS and Graph::AStar. `order` is how many times.
+
+import { print } from "std/io"
+import { Deque } from "std/collections/deque"
+import { Heap } from "std/collections/heap"
+
+let order = 10
+
+let farthest = 9223372036854775807
+
+type Random = { last: Int64 }
+
+impl Random {
+    fn below(modify self, max: Int64) -> Int64 {
+        self.last = (self.last * 3877 + 29573) % 139968
+        return self.last * max / 139968
+    }
+}
+
+type Graph = { near: Array<Array<Int64>> }
+
+fn connect(g: modify Graph, a: Int64, b: Int64) {
+    g.near[a].push(b)
+    g.near[b].push(a)
+}
+
+fn sampleGraph(places: Int64, jumps: Int64, reach: Int64) -> Graph {
+    let mut random = Random { last: 42 }
+    let mut g = Graph { near: [] }
+    for i in 0..places {
+        g.near.push([])
+    }
+    for i in 1..places {
+        connect(g, i, i - 1)
+    }
+    for a in 0..places {
+        for j in 0..random.below(jumps) {
+            let b = a + random.below(reach) - reach / 2
+            if b >= 0 && b < places && b != a {
+                connect(g, a, b)
+            }
+        }
+    }
+    return g
+}
+
+type Visit = { place: Int64, distance: Int64 }
+
+fn breadthFirst(g: Graph, start: Int64, target: Int64) -> Option<Int64> {
+    let mut seen: Array<Bool> = []
+    for i in 0..g.near.length {
+        seen.push(false)
+    }
+    let mut queue: Deque<Visit> = Deque.of([Visit { place: start, distance: 0 }])
+    seen[start] = true
+    while let Some(v) = queue.popFront() {
+        for b in g.near[v.place] {
+            if b == target {
+                return Some(v.distance + 1)
+            }
+            if !seen[b] {
+                seen[b] = true
+                queue.pushBack(Visit { place: b, distance: v.distance + 1 })
+            }
+        }
+    }
+    return None
+}
+
+// `total` is the distance walked and the least that is left.
+type Candidate = { total: Int64, place: Int64 }
+
+impl Ord for Candidate {
+    fn less(self, other: Candidate) -> Bool {
+        return self.total < other.total || self.total == other.total && self.place < other.place
+    }
+}
+
+fn aStar(g: Graph, start: Int64, target: Int64) -> Option<Int64> {
+    let mut walked: Array<Int64> = []
+    for i in 0..g.near.length {
+        walked.push(farthest)
+    }
+    walked[start] = 0
+    let mut open = Heap.of([Candidate { total: target - start, place: start }])
+    while let Some(c) = open.pop() {
+        if c.place == target {
+            return Some(walked[target])
+        }
+        let distance = walked[c.place] + 1
+        for b in g.near[c.place] {
+            if distance < walked[b] {
+                walked[b] = distance
+                open.push(Candidate { total: distance + target - b, place: b })
+            }
+        }
+    }
+    return None
+}
+
+bench "breadth first over 50000 places" {
+    blackBox(breadthFirst(sampleGraph(blackBox(50000), 20, 1000), 0, 49999) ?? 0)
+}
+
+bench "A* over 50000 places" {
+    blackBox(aStar(sampleGraph(blackBox(50000), 20, 1000), 0, 49999) ?? 0)
+}
+
+fn main() -> Int64 {
+    let places = 50000
+    let g = sampleGraph(places, 20, 1000)
+    let mut wide = 0
+    let mut direct = 0
+    for r in 0..order {
+        wide += breadthFirst(g, 0, places - 1) ?? 0
+        direct += aStar(g, 0, places - 1) ?? 0
+    }
+    print("breadth first \{wide} A* \{direct}")
+    return 0
+}

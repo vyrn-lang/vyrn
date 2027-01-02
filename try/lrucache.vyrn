@@ -1,0 +1,122 @@
+// A cache that forgets the entry it used longest ago, from LangArena's
+// Etc::CacheSimulation: a map from each key to a node of a doubly linked list.
+// `order` is how many times it looks up and stores 1,000 keys.
+
+import { print } from "std/io"
+
+let order = 400
+
+let benchOrder = 100
+
+type Random = { last: Int64 }
+
+impl Random {
+    fn below(modify self, max: Int64) -> Int64 {
+        self.last = (self.last * 3877 + 29573) % 139968
+        return self.last * max / 139968
+    }
+}
+
+type Node = { key: String, value: String, prev: Option<Int64>, next: Option<Int64> }
+
+type Cache = {
+    capacity: Int64,
+    slots: Map<String, Int64>,
+    nodes: Array<Node>,
+    head: Option<Int64>,
+    tail: Option<Int64>,
+}
+
+impl Cache {
+    fn sized(capacity: Int64) -> Cache {
+        return Cache { capacity: capacity, slots: [:], nodes: [], head: None, tail: None }
+    }
+
+    fn unlink(modify self, i: Int64) {
+        let prev = self.nodes[i].prev
+        let next = self.nodes[i].next
+        if let Some(p) = prev {
+            self.nodes[p].next = next
+        } else {
+            self.head = next
+        }
+        if let Some(n) = next {
+            self.nodes[n].prev = prev
+        } else {
+            self.tail = prev
+        }
+    }
+
+    fn linkFirst(modify self, i: Int64) {
+        self.nodes[i].prev = None
+        self.nodes[i].next = self.head
+        if let Some(h) = self.head {
+            self.nodes[h].prev = Some(i)
+        } else {
+            self.tail = Some(i)
+        }
+        self.head = Some(i)
+    }
+
+    fn holds(modify self, key: String) -> Bool {
+        let Some(i) = self.slots[key] else {
+            return false
+        }
+        self.unlink(i)
+        self.linkFirst(i)
+        return true
+    }
+
+    fn put(modify self, key: String, value: consume String) {
+        if let Some(i) = self.slots[key] {
+            self.nodes[i].value = value
+            self.unlink(i)
+            self.linkFirst(i)
+            return
+        }
+        let node = Node { key: key.copy(), value: value, prev: None, next: None }
+        let mut i = self.nodes.length
+        if i < self.capacity {
+            self.nodes.push(node)
+        } else {
+            i = self.tail ?? 0
+            self.unlink(i)
+            self.slots.remove(self.nodes[i].key)
+            self.nodes[i] = node
+        }
+        self.slots[key.copy()] = i
+        self.linkFirst(i)
+    }
+}
+
+type Tally = { hits: Int64, misses: Int64, size: Int64 }
+
+fn simulate(rounds: Int64) -> Tally {
+    let mut random = Random { last: 42 }
+    let mut cache = Cache.sized(2500)
+    let mut t = Tally { hits: 0, misses: 0, size: 0 }
+    for r in 0..rounds {
+        for i in 0..1000 {
+            let key = "item_\{random.below(5000)}"
+            if cache.holds(key) {
+                t.hits += 1
+                cache.put(key, "updated_\{r}")
+            } else {
+                t.misses += 1
+                cache.put(key, "new_\{r}")
+            }
+        }
+    }
+    t.size = cache.slots.length
+    return t
+}
+
+bench "least recently used cache, 100000 keys" {
+    blackBox(simulate(blackBox(benchOrder)).hits)
+}
+
+fn main() -> Int64 {
+    let t = simulate(order)
+    print("hits \{t.hits} misses \{t.misses} size \{t.size}")
+    return 0
+}
