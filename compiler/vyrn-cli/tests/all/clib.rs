@@ -137,6 +137,82 @@ fn a_library_brings_its_own_c() {
     assert!(refused.contains("no library `one`"), "{refused}");
 }
 
+/// A project of two libraries: a call into `waits` ends once one into `marks` says so, or after
+/// ten seconds.
+fn two_libraries(dir: &Path) {
+    for (name, text) in [
+        ("waits.h", "int waited(void);\n"),
+        (
+            "waits.c",
+            r#"#include "waits.h"
+#include <time.h>
+volatile int inside, told;
+int waited(void) {
+    time_t start = time(NULL);
+    inside = 1;
+    while (!told && time(NULL) - start < 10) {}
+    return told;
+}
+"#,
+        ),
+        ("marks.h", "int seen(void);\nvoid mark(void);\n"),
+        (
+            "marks.c",
+            r#"#include "marks.h"
+extern volatile int inside, told;
+int seen(void) { return inside; }
+void mark(void) { told = 1; }
+"#,
+        ),
+        (
+            "vyrn.json",
+            r#"{"libraries":{
+"waits":{"by":"std/foreign/c","headers":["waits.h"],"include":["."],"sources":["waits.c"]},
+"marks":{"by":"std/foreign/c","headers":["marks.h"],"include":["."],"sources":["marks.c"]}}}"#,
+        ),
+        (
+            "main.vyrn",
+            r#"import { print } from "std/io"
+import { beside } from "std/parallel"
+
+extern "waits" fn waited() -> Int32
+extern "marks" fn seen() -> Int32
+extern "marks" fn mark()
+
+fn main() -> Int64 {
+    let Some(line) = beside<Int64, Int32>(line -> {
+        line.send(waited())
+    }) else {
+        return 1
+    }
+    while seen() == 0 {}
+    mark()
+    print(line.wait() ?? -1)
+    return 0
+}
+"#,
+        ),
+    ] {
+        std::fs::write(dir.join(name), text).expect("write a file");
+    }
+}
+
+/// One thread at a time is in a library, and a call into one holds up no other library.
+#[test]
+fn a_long_call_holds_its_own_library_alone() {
+    let Some(()) = clang() else { return };
+    let dir = scratch("clib-two");
+    two_libraries(&dir);
+    let out = (vyrn().args(["run", "main.vyrn"]))
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn");
+    assert_eq!(
+        (norm(&out.stdout), norm(&out.stderr)),
+        ("1\n".into(), String::new())
+    );
+}
+
 #[test]
 #[ignore = "needs clang, wasm2c and simde"]
 fn a_native_binary_calls_the_library() {
@@ -152,16 +228,20 @@ fn a_native_binary_calls_the_library() {
     };
     let dir = scratch("clib-native");
     let exe = dir.join("main.exe");
-    let built = (vyrn().args(["build", "main.vyrn", "-o"]).arg(&exe))
-        .env("VYRN_WASM2C", w2c)
-        .env("VYRN_SIMDE", simde)
-        .current_dir(library())
-        .output()
-        .expect("run vyrn build");
-    assert!(built.status.success(), "{}", norm(&built.stderr));
-    let out = std::process::Command::new(&exe).output().expect("run it");
-    assert_eq!(norm(&out.stderr), "");
-    assert_eq!(norm(&out.stdout), PRINTS);
+    let two = scratch("clib-two-native");
+    two_libraries(&two);
+    for (from, prints) in [(library(), PRINTS), (two.to_path_buf(), "1\n")] {
+        let built = (vyrn().args(["build", "main.vyrn", "-o"]).arg(&exe))
+            .env("VYRN_WASM2C", &w2c)
+            .env("VYRN_SIMDE", &simde)
+            .current_dir(from)
+            .output()
+            .expect("run vyrn build");
+        assert!(built.status.success(), "{}", norm(&built.stderr));
+        let out = std::process::Command::new(&exe).output().expect("run it");
+        assert_eq!(norm(&out.stderr), "");
+        assert_eq!(norm(&out.stdout), prints);
+    }
 }
 
 /// Each declaration that disagrees with the header is refused at its line.

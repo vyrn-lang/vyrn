@@ -138,8 +138,8 @@ static w2c_prog g_inst;
 /* The module's libraries, `vyrn_foreign`: a call per function it imports, between these two. The
    first waits until no other thread is in library `k` and gives the calling instance's memory. */
 #ifdef VYRN_FOREIGN
-static unsigned char* enter_c(void);
-static void leave_c(void);
+static unsigned char* enter_c(int k);
+static void leave_c(int k);
 #endif
 /*@VYRN_FOREIGN_CALLS@*/
 static char** g_argv;
@@ -990,10 +990,11 @@ static int deliver_reply(void) {
 #endif
 
 #if defined VYRN_FOREIGN && !defined VYRN_PAR
-static unsigned char* enter_c(void) {
+static unsigned char* enter_c(int k) {
+    (void)k;
     return g_inst.w2c_memory.data;
 }
-static void leave_c(void) {}
+static void leave_c(int k) { (void)k; }
 #endif
 
 #ifdef VYRN_PAR
@@ -1149,25 +1150,25 @@ static WASM_RT_THREAD_LOCAL int t_made;
 
 #ifdef VYRN_FOREIGN
 #ifdef _WIN32
-static SRWLOCK g_library = SRWLOCK_INIT;
+static SRWLOCK g_library[] = {[0 ... VYRN_FOREIGN - 1] = SRWLOCK_INIT};
 #else
-static pthread_mutex_t g_library = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_library[] = {[0 ... VYRN_FOREIGN - 1] = PTHREAD_MUTEX_INITIALIZER};
 #endif
 
-static unsigned char* enter_c(void) {
+static unsigned char* enter_c(int k) {
 #ifdef _WIN32
-    AcquireSRWLockExclusive(&g_library);
+    AcquireSRWLockExclusive(&g_library[k]);
 #else
-    pthread_mutex_lock(&g_library);
+    pthread_mutex_lock(&g_library[k]);
 #endif
     return t_worker ? t_inst.w2c_memory.data : g_inst.w2c_memory.data;
 }
 
-static void leave_c(void) {
+static void leave_c(int k) {
 #ifdef _WIN32
-    ReleaseSRWLockExclusive(&g_library);
+    ReleaseSRWLockExclusive(&g_library[k]);
 #else
-    pthread_mutex_unlock(&g_library);
+    pthread_mutex_unlock(&g_library[k]);
 #endif
 }
 #endif

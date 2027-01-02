@@ -330,6 +330,9 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
     let mut instantiate = String::from("(inst)");
     let mut wakes = false;
     let mut calls = String::new();
+    let mut libraries: Vec<&String> = foreign.iter().map(|r| &r.library).collect();
+    libraries.sort_unstable();
+    libraries.dedup();
     for line in w2c_header.lines() {
         let line = line.trim();
         if !line.ends_with(");") {
@@ -351,7 +354,8 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
         if let Some(mangled) = sym.strip_prefix("w2c_vyrn__foreign_") {
             let name = demangle_w2c(mangled);
             if let Some(k) = foreign.iter().position(|r| r.import == name) {
-                calls.push_str(&foreign_call(ret, sym, inner, k));
+                let library = libraries.iter().position(|l| **l == foreign[k].library);
+                calls.push_str(&foreign_call(ret, sym, inner, k, library.unwrap_or(0)));
             }
             continue;
         }
@@ -420,8 +424,9 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
         block.push_str(&stubs);
     }
     if !calls.is_empty() {
+        block.push_str(&format!("#define VYRN_FOREIGN {}\n", libraries.len()));
         block.push_str(
-            "#define VYRN_FOREIGN 1\nstruct w2c_vyrn__foreign {\n    int unused;\n};\nstatic struct w2c_vyrn__foreign g_vyrn__foreign;\n",
+            "struct w2c_vyrn__foreign {\n    int unused;\n};\nstatic struct w2c_vyrn__foreign g_vyrn__foreign;\n",
         );
     }
     // The stack pointer is an address.
@@ -440,8 +445,8 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
 }
 
 /// The import `sym` of the foreign function at `k` of the module's rows, on the memory of the
-/// instance that calls it. One thread at a time is in a library.
-fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
+/// instance that calls it. One thread at a time is in the library, whose number is `library`.
+fn foreign_call(ret: &str, sym: &str, params: &str, k: usize, library: usize) -> String {
     use std::fmt::Write;
     let f = crate::foreign::symbol(k);
     let mut c = format!("const char* {f}(unsigned char*, uint64_t*);\n{ret} {sym}(");
@@ -458,7 +463,7 @@ fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
     }
     let _ = writeln!(
         c,
-        "    const char* e = {f}(enter_c(), s);\n    leave_c();\n    if (e) {{\n        \
+        "    const char* e = {f}(enter_c({library}), s);\n    leave_c({library});\n    if (e) {{\n        \
          fprintf(stderr, \"error: %s\\n\", e);\n        exit(1);\n    }}"
     );
     let _ = match ret {

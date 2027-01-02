@@ -5,9 +5,9 @@ int32_t vyrn_gpu_work(const int64_t* table, int32_t words);
 
 u32 vyrn_x64_c_vyrn_gpu_work(const void* none, guest at, u32 words) {
     (void)none;
-    const int64_t* table = (const int64_t*)(enter_c() + at);
+    const int64_t* table = (const int64_t*)(enter_c(0) + at);
     u32 done = (u32)vyrn_gpu_work(table, (int32_t)words);
-    leave_c();
+    leave_c(0);
     return done;
 }
 #endif

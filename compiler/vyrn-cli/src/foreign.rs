@@ -6,9 +6,10 @@
 //! hashes each file the tool read for it, so a changed header, the system's
 //! included, builds it again.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use vyrn_codegen::foreign::{self as section, Built, Row, Step};
 use vyrn_frontend::ast::Expr;
@@ -249,6 +250,8 @@ type Call = unsafe extern "C" fn(*mut u8, *mut u64) -> *const std::ffi::c_char;
 /// A program's libraries, loaded for the process's life.
 pub struct Loaded {
     calls: Vec<Call>,
+    /// What keeps two threads out of the library of each.
+    locks: Vec<&'static Mutex<()>>,
 }
 
 extern "C" {
@@ -309,23 +312,23 @@ fn of_std(r: &Row) -> bool {
     })
 }
 
-/// The instances of a program run on several threads, and nothing says that its
-/// libraries may.
-static ONE: Mutex<()> = Mutex::new(());
-
-fn one() -> MutexGuard<'static, ()> {
-    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+/// The instances of a program run on several threads, and nothing says that a
+/// library may: one at a time is in the library `name`.
+fn lock_of(name: &str) -> &'static Mutex<()> {
+    static LOCKS: Mutex<BTreeMap<String, &'static Mutex<()>>> = Mutex::new(BTreeMap::new());
+    let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+    (locks.entry(name.to_string())).or_insert_with(|| Box::leak(Box::default()))
 }
 
 impl Loaded {
     /// Builds and loads `libraries`, which hold the functions of `rows`.
     pub fn open(rows: &[Row], libraries: &[Built]) -> Result<Loaded, String> {
+        let locks = rows.iter().map(|r| lock_of(&r.library)).collect();
         let held: Vec<Option<Call>> = rows.iter().map(built_in).collect();
         if let Some(calls) = held.iter().copied().collect() {
-            return Ok(Loaded { calls });
+            return Ok(Loaded { calls, locks });
         }
         let path = Tool::find("clang")?.shared(&build(libraries)?)?;
-        let _one = one();
         let lib = system::open(&path)?;
         let calls = (held.into_iter().enumerate())
             .map(|(k, held)| {
@@ -339,13 +342,13 @@ impl Loaded {
                 Ok(unsafe { std::mem::transmute::<*mut std::ffi::c_void, Call>(at) })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Loaded { calls })
+        Ok(Loaded { calls, locks })
     }
 
     /// Calls function `k` on the module's `memory`: `slots` holds its arguments,
     /// then its result first. `Err` says why the call cannot be made.
     pub fn call(&self, k: usize, memory: &mut [u8], slots: &mut [u64]) -> Result<(), String> {
-        let _one = one();
+        let _one = self.locks[k].lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: the emitter passed each address with the length its block
         // has, and the function reads as many slots as the import has values.
         // What the library does past that is what its declaration trusts.
