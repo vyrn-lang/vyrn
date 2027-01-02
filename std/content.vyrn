@@ -9,8 +9,9 @@
 /// `von` loads one VON document as a value of the record type its header names.
 ///
 /// `content` reads every `.md` file under the directory. A file starts with
-/// its header, one field of the record type `PageHeader` a line, each value a
-/// literal as `std/von` reads it:
+/// its header, the fields of the record type `PageHeader`, each on a line of its
+/// own and each value a literal as `std/von` reads it. A value may take more
+/// lines, and a comment may follow it:
 ///
 /// ```markdown
 /// ---
@@ -129,9 +130,13 @@ export gen fn vonFault(path: String, why: String) -> Code {
 
 type Line = { line: Int64, text: String }
 
+/// A field of a header as its file writes it, and the place where it starts.
+type Field = { key: String, line: Int64, col: Int64, text: String }
+
 type Fault = { line: Int64, message: String }
 
-type PageText = { header: Array<Line>, sections: Array<Section>, faults: Array<Fault> }
+/// A page's file. `header` is the text between its `---` lines, from line 2 on.
+type PageText = { header: String, sections: Array<Section>, faults: Array<Fault> }
 
 type PageFile = { path: String, file: String, read: PageText }
 
@@ -223,32 +228,79 @@ gen fn addFaults(p: PageFile, from: String, header: String, faults: modify Array
         faults.push(report(Error, p.file, f.line, 1, f.message))
     }
     if p.read.faults.length == 0 {
-        if let Err(why) = parseVon(headerVon(p.read.header, from, header)) {
-            faults.push(vonFault(p.file, why))
+        let mut seen: Map<String, Int64> = [:]
+        for f in fieldsOf(p.read.header) {
+            if let Err(why) = parseVon(fieldVon(f, from, header)) {
+                faults.push(vonFault(p.file, why))
+            } else if let Some(first) = seen[f.key] {
+                let why = "duplicate field `\{f.key}` (first at line \{first})"
+                faults.push(report(Error, p.file, f.line, f.col, why))
+            }
+            seen[f.key.copy()] = f.line
         }
     }
 }
 
-/// The header as a VON document in which each field keeps its line.
-fn headerVon(fields: Array<Line>, from: String, header: String) -> String {
-    let mut out = "import type { " + header + " } from \"" + from + "\" " + header + " {"
-    let mut at = 1
-    for f in fields {
-        while at < f.line {
-            out = out + "\n"
-            at = at + 1
-        }
-        out = out + f.text + ","
+/// The fields of a header. One starts at a line's first token if it is a name before a `:` and
+/// outside brackets, and ends where the next one starts.
+gen fn fieldsOf(header: String) -> Array<Field> {
+    let tokens = lex(header)
+    if tokens.length > 0 && tokens[0].kind == "error" {
+        // `parseVon` names the fault at its place in the whole header.
+        return [Field { key: "", line: 2, col: 1, text: header.copy() }]
     }
-    return out + "}"
+    let mut starts: Array<Int64> = []
+    let mut depth = 0
+    let mut line = 0
+    for i in 0..tokens.length {
+        let t = tokens[i]
+        let named = i + 1 < tokens.length && tokens[i + 1].text == ":" && header[t.start] != '"'
+        if starts.length == 0 || depth == 0 && named && t.line > line {
+            starts.push(i)
+        }
+        line = t.line
+        depth = depth + match header[t.start] {
+            '(' | '[' | '{' => 1,
+            ')' | ']' | '}' => 0 - 1,
+            _ => 0,
+        }
+    }
+    let mut out: Array<Field> = []
+    for n in 0..starts.length {
+        let t = tokens[starts[n]]
+        let next = if n + 1 < starts.length { starts[n + 1] } else { tokens.length }
+        // The generator writes the comma between two fields, so one of the page's own goes.
+        let end = if tokens[next - 1].text == "," && next - 1 > starts[n] {
+            tokens[next - 1].start
+        } else if next < tokens.length {
+            tokens[next].start
+        } else {
+            header.byteLength
+        }
+        out.push(Field {
+            key: t.text.copy(),
+            line: t.line + 1,
+            col: t.col,
+            text: header.substring(t.start, end).trimEnd(),
+        })
+    }
+    return out
+}
+
+/// The field `f` of a header as a VON document in which it keeps its place.
+fn fieldVon(f: Field, from: String, header: String) -> String {
+    return "import type { " + header + " } from \"" + from + "\" " + header + " {"
+        + "\n".repeat(f.line - 1) + " ".repeat(f.col - 1) + f.text + "\n,}"
 }
 
 /// The function `make`, which returns the page `p`.
 gen fn pageCode(p: PageFile, make: Name, header: String) -> Code {
     let mut fields: Array<Code> = []
-    for f in p.read.header {
-        fields.push(codeAt(p.file, f.line, 1, f.text))
+    for f in fieldsOf(p.read.header) {
+        fields.push(codeAt(p.file, f.line, f.col, f.text))
     }
+    // An error of the record as a whole stands at its type's name.
+    let typed = at(vyrn"\{name(header)}", p.file, 2, 1)
     let mut steps: Array<Code> = []
     let mut sections: Array<Code> = []
     for s in p.read.sections {
@@ -267,7 +319,13 @@ gen fn pageCode(p: PageFile, make: Name, header: String) -> Code {
     return vyrn"""
         fn \{make}() -> ContentPage<\{name(header)}> {
             \{join(steps, vyrn"\n")}
-            return ContentPage { path: \{p.path}, header: \{name(header)} { \{join(fields, vyrn", ")} }, sections: \{all} }
+            return ContentPage {
+                path: \{p.path},
+                header: \{typed} {
+                    \{join(fields, vyrn"\n,\n")}
+                },
+                sections: \{all},
+            }
         }
         """
 }
@@ -294,7 +352,7 @@ gen fn listOf(items: Array<Code>, of: String, steps: modify Array<Code>) -> Code
 /// Reads the text of a page. A line keeps its 1-based number.
 fn readPage(src: String) -> PageText {
     let lines = src.lines()
-    let mut out = PageText { header: [], sections: [], faults: [] }
+    let mut out = PageText { header: "", sections: [], faults: [] }
     if lines.length == 0 || lines[0].trimEnd() != "---" {
         out.faults.push(Fault {
             line: 1,
@@ -304,15 +362,14 @@ fn readPage(src: String) -> PageText {
     }
     let mut at = 1
     while at < lines.length && lines[at].trimEnd() != "---" {
-        if lines[at].trim().byteLength > 0 {
-            out.header.push(Line { line: at + 1, text: lines[at].copy() })
-        }
         at = at + 1
     }
     if at == lines.length {
         out.faults.push(Fault { line: 1, message: "no `---` line ends this page's header" })
         return out
     }
+    // The bytes of the file, which `codeAt` compares, and not `lines`, which hold no `\r`.
+    out.header = String.join(src.split("\n").slice(1, at), "\n")
     let mut here = Section { anchor: "", heading: "", blocks: [] }
     let mut anchors: Array<String> = []
     for b in blocksFrom(lines, at + 1) {

@@ -95,3 +95,33 @@ fn pages_are_sorted_by_path() {
     let paths: Vec<&str> = (out.lines().filter_map(|l| l.split(' ').next())).collect();
     assert_eq!(paths, ["/a", "/a-b", "/a/x"]);
 }
+
+#[test]
+fn a_header_s_value_takes_more_lines_and_a_comment_may_follow_it() {
+    let text = "---\n// c\ntitle: \"\"\"one\ntwo: \"\"\" // note\norder: 1,\ntags: [\"a\", // b\n  \"c\",\n]\n---\n";
+    let want = "/a {\"title\":\"one\\ntwo: \",\"order\":1,\"tags\":[\"a\",\"c\"]}\n";
+    assert_eq!(page("content-lines", text), want);
+    let windows = text.replace('\n', "\r\n");
+    assert_eq!(page("content-crlf", &windows), want);
+}
+
+#[test]
+fn a_fault_of_a_header_stands_at_its_line() {
+    let at = |from: &str, to: &str| {
+        let said = page("content-fault", &HEADER.replace(from, to));
+        said.split(": ").next().unwrap_or("").to_string()
+    };
+    assert_eq!(at("order", "title"), "c/a.md:3:1");
+    assert_eq!(at("order: 1", "order: 1 +"), "c/a.md:3:10");
+    assert_eq!(at("order: 1", "order: \"1"), "c/a.md:3:8");
+    assert_eq!(at("order: 1", "what is this"), "c/a.md:3:1");
+}
+
+#[test]
+fn a_header_of_a_wrong_type_is_refused_where_it_starts() {
+    let out = page("content-type", &HEADER.replace("\"t\"", "\"\""));
+    assert!(
+        out.starts_with("c/a.md:2:1: \"\" does not satisfy `Line`"),
+        "{out}"
+    );
+}
