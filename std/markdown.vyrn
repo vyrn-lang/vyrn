@@ -23,7 +23,9 @@ import { assert, assertEq } from "std/assert"
 
 /// How a page shows what Markdown leaves open.
 export type MarkdownLook = {
-    /// The address of a link's target, or of an image's if the second argument is true.
+    /// The address of a link's target, or of an image's if the second argument is true. The
+    /// target holds characters, `/s?a=1&b=2` for `/s?a=1&amp;b=2`. Entities of characters outside
+    /// ASCII stay, here and in the answer, and a `&` before text that would make one is `&amp;`.
     export address: fn(String, Bool) -> String,
     /// The HTML of a block of code, by its language, which may be "", and its text.
     export code: fn(String, String) -> String,
@@ -165,6 +167,8 @@ type Node = {
     // Whether the last line the block read was blank.
     blank: Bool,
     loose: Bool,
+    // Whether the block may still take a line.
+    open: Bool,
 }
 
 fn noNode(kind: UInt8, parent: Int64) -> Node {
@@ -182,6 +186,7 @@ fn noNode(kind: UInt8, parent: Int64) -> Node {
         padding: 0,
         blank: false,
         loose: false,
+        open: true,
     }
 }
 
@@ -335,6 +340,7 @@ fn finish(r: modify Reader) {
         _ => {},
     }
     r.depth = r.depth - if kind == 'Q' || kind == 'L' { 1 } else { 0 }
+    r.nodes[n].open = false
     r.tip = r.nodes[n].parent
 }
 
@@ -433,7 +439,7 @@ fn goesOn(r: modify Reader, src: String, n: Int64) -> Int64 {
 fn takeLine(r: modify Reader, src: String) {
     let mut at = 0
     let mut going = true
-    while going && r.nodes[at].last >= 0 && isOpen(r, r.nodes[at].last) {
+    while going && r.nodes[at].last >= 0 && r.nodes[r.nodes[at].last].open {
         let kid = r.nodes[at].last
         look(r, src)
         let on = goesOn(r, src, kid)
@@ -489,14 +495,6 @@ fn takeLine(r: modify Reader, src: String) {
         toNext(r)
         addRest(r, src)
     }
-}
-
-fn isOpen(r: Reader, n: Int64) -> Bool {
-    let mut up = r.tip
-    while up > n {
-        up = r.nodes[up].parent
-    }
-    return up == n
 }
 
 /// Begins the block the rest of the line starts with, in the block `at`, and returns its kind,
@@ -557,7 +555,11 @@ fn begin(r: modify Reader, src: String, at: Int64) -> UInt8 {
             r.nodes[r.tip].mark = b
             r.nodes[r.tip].level = same
             r.nodes[r.tip].offset = indent
-            r.nodes[r.tip].info = plain(info.substring(0, info.indexOf(" ") ?? info.byteLength))
+            let mut word = 0
+            while word < info.byteLength && !isBlank(info[word]) {
+                word = word + 1
+            }
+            r.nodes[r.tip].info = plain(info.substring(0, word))
             return 'F'
         }
     }
@@ -988,7 +990,7 @@ fn definition(s: String, at: Int64, refs: modify Map<String, Target>) -> Int64 {
     let quote = gapEnd(s, to)
     let close = if quote > to { titleEnd(s, quote) } else { 0 - 1 }
     if close > 0 && lineEnd(s, close) > 0 {
-        title = plain(s.substring(quote + 1, close - 1))
+        title = reading(s.substring(quote + 1, close - 1))
         end = lineEnd(s, close)
     }
     if end < 0 {
@@ -1092,7 +1094,9 @@ fn urlEnd(s: String, at: Int64) -> Int64 {
 }
 
 fn urlText(s: String, from: Int64, to: Int64) -> String {
-    return plain(if s[from] == '<' { s.substring(from + 1, to - 1) } else { s.substring(from, to) })
+    return reading(
+        if s[from] == '<' { s.substring(from + 1, to - 1) } else { s.substring(from, to) },
+    )
 }
 
 /// Where the title at `at` ends, or -1 if there is none.
@@ -1160,6 +1164,68 @@ fn entityEnd(s: String, at: Int64) -> Int64 {
     return if i < s.byteLength && s[i] == ';' && i > from && i - from <= most { i + 1 } else { 0 }
 }
 
+/// The mark or letter of ASCII that the entity `s` stands for, or 0 for any other.
+fn charOf(s: String) -> UInt8 {
+    return match s {
+        "&amp;" => '&',
+        "&lt;" => '<',
+        "&gt;" => '>',
+        "&quot;" => '"',
+        "&apos;" => '\'',
+        _ => if s[1] == '#' { numbered(s) } else { 0 },
+    }
+}
+
+/// [`charOf`] for an entity that is a number, such as `&#38;` or `&#x26;`.
+fn numbered(s: String) -> UInt8 {
+    let hex = s[2] == 'x' || s[2] == 'X'
+    let mut n = 0
+    for b in bytes(s.substring(if hex { 3 } else { 2 }, s.byteLength - 1)) {
+        n = n * if hex { 16 } else { 10 } + match b {
+            '0'..='9' => Int64(b - '0'),
+            'a'..='f' => Int64(b - 'a') + 10,
+            _ => Int64(b - 'A') + 10,
+        }
+    }
+    return if n >= ' ' && n <= '~' { UInt8(n) } else { 0 }
+}
+
+/// `s` without the backslashes before its marks, unless `slashes` are text, and with the
+/// characters that its entities stand for. An entity of a character outside ASCII stays, and so a `&` is `&amp;` if what follows
+/// would make an entity of it. `&amp;b` gives `&b`, and `&amp;lt;` gives itself.
+fn reading(s: String, slashes: Bool = false) -> String {
+    if !s.contains("&") {
+        return if slashes { s.copy() } else { plain(s) }
+    }
+    // Each `&` that is text is written as `&amp;` at first, because what follows may hold
+    // backslashes and entities itself.
+    let mut out: Array<UInt8> = []
+    let mut i = 0
+    while i < s.byteLength {
+        let marked = !slashes && s[i] == '\\' && i + 1 < s.byteLength && isMark(s[i + 1])
+        i = if marked { i + 1 } else { i }
+        let end = if s[i] == '&' && !marked { entityEnd(s, i) } else { 0 }
+        let whole = if end > 0 { s.substring(i, end) } else { "" }
+        let b = if end > 0 { charOf(whole) } else { s[i] }
+        if b == 0 && end > 0 {
+            put(out, whole)
+        } else if b == '&' {
+            put(out, "&amp;")
+        } else {
+            out.push(b)
+        }
+        i = if end > 0 { end } else { i + 1 }
+    }
+    let text = String.fromBytesOr(out, "")
+    let mut kept: Array<UInt8> = []
+    i = 0
+    while i < text.byteLength {
+        kept.push(text[i])
+        i = i + if hasAt(text, i, "&amp;") && entityEnd(text, i + 4) == 0 { 5 } else { 1 }
+    }
+    return String.fromBytesOr(kept, "")
+}
+
 /// Whether `word` stands in `s` at `at`.
 fn hasAt(s: String, at: Int64, word: String) -> Bool {
     let mut i = 0
@@ -1197,10 +1263,14 @@ fn isSafe(url: String) -> Bool {
     return true
 }
 
+/// What a piece does to those after it. An `"address"` is a link of its own, whose tags a link
+/// around it leaves out.
+type Part =
+    "text" | "code" | "address" | "link starts" | "link ends" | "image starts" | "image ends"
+
 /// A part of a line: markup, text that is escaped when written, and markup again. `alt` is what
-/// it adds to the words of an image around it, beside `text`. `step` is 1 for a piece that begins
-/// an image, -1 for the one that ends it, and 0 for any other.
-type Piece = { close: String, text: String, open: String, alt: String, step: Int64 }
+/// it adds to the words of an image around it, beside `text`, and is escaped.
+type Piece = { part: Part, close: String, text: String, open: String, alt: String }
 
 /// A run of `*`, `_` or `~`: the piece it is, and how many of its marks are left.
 type Run = {
@@ -1234,11 +1304,16 @@ type Line = {
 }
 
 fn textPiece(s: consume String) -> Piece {
-    return Piece { close: "", text: s, open: "", alt: "", step: 0 }
+    return Piece { part: "text", close: "", text: s, open: "", alt: "" }
 }
 
 fn markup(s: consume String) -> Piece {
-    return Piece { close: s, text: "", open: "", alt: "", step: 0 }
+    return Piece { part: "text", close: s, text: "", open: "", alt: "" }
+}
+
+/// The tag `s` at the start or the end of a link or an image.
+fn edge(part: consume Part, s: consume String) -> Piece {
+    return Piece { part: part, close: s, text: "", open: "", alt: "" }
 }
 
 /// Whether the character that ends before `at` is a blank (1), a mark (2) or neither (0).
@@ -1317,12 +1392,13 @@ fn inlines(
             // The mark is a piece of its own, so `\&amp;` is no entity.
             let mut mark: Array<UInt8> = []
             putEscaped(mark, s.substring(next, next + 1), false)
+            let shown = String.fromBytesOr(mark, "")
             l.pieces.push(Piece {
-                close: String.fromBytesOr(mark, ""),
+                part: "text",
+                close: shown.copy(),
                 text: "",
                 open: "",
-                alt: s.substring(next, next + 1),
-                step: 0,
+                alt: shown,
             })
             next = next + 1
         } else if b == '\n' {
@@ -1355,11 +1431,11 @@ fn inlines(
             flush(l, s, from, i)
             if end > next {
                 l.pieces.push(Piece {
+                    part: "code",
                     close: "<code>",
                     text: spanText(s.substring(next, end)),
                     open: "</code>",
                     alt: "",
-                    step: 0,
                 })
             }
             next = if cut { end } else { end + wide }
@@ -1414,11 +1490,11 @@ fn inlines(
                 shown.copy()
             }
             l.pieces.push(Piece {
-                close: linkTag(Target { url: url, title: "" }, look),
+                part: "address",
+                close: linkTag(Target { url: reading(url, slashes: true), title: "" }, look),
                 text: shown,
                 open: "</a>",
                 alt: "",
-                step: 0,
             })
             next = end
         } else {
@@ -1437,25 +1513,48 @@ fn inlines(
         }
     }
     pairRuns(l, 0 - 1, open)
-    // An image in an image adds its words, and no tag. The words are escaped as one text.
+    // An image in an image adds its words, and no tag.
     let mut images = 0
-    let mut words = ""
+    let mut words: Array<UInt8> = []
+    let mut inLink = false
     for p in l.pieces {
         let inside = images > 0
-        images = images + p.step
+        match p.part {
+            "image starts" => {
+                images += 1
+            }
+            "image ends" => {
+                images -= 1
+            }
+            "link starts" => {
+                inLink = true
+            }
+            "link ends" => {
+                inLink = false
+            }
+            "text" | "code" | "address" => {},
+        }
         if inside && images > 0 {
-            words += p.alt
-            words += p.text
+            put(words, p.alt)
+            putEscaped(words, p.text, p.part != "code")
             continue
         }
         if inside {
-            putAttribute(out, "alt", words)
-            words = ""
+            put(out, " alt=\"")
+            out.append(words)
+            put(out, "\"")
+            words = []
         }
-        put(out, p.close)
+        // A link holds no link: the text of an address in one leads where the link does.
+        let tags = !(inLink && p.part == "address")
+        if tags {
+            put(out, p.close)
+        }
         // Code shows an entity as it is written.
-        putEscaped(out, p.text, p.close != "<code>")
-        put(out, p.open)
+        putEscaped(out, p.text, p.part != "code")
+        if tags {
+            put(out, p.open)
+        }
     }
 }
 
@@ -1703,7 +1802,7 @@ fn closeBracket(
                         found = Some(Target {
                             url: if to > from { urlText(s, from, to) } else { "" },
                             title: if close > 0 {
-                                plain(s.substring(quote + 1, close - 1))
+                                reading(s.substring(quote + 1, close - 1))
                             } else {
                                 ""
                             },
@@ -1739,8 +1838,8 @@ fn closeBracket(
                     l.pieces[b.piece] = imageStart(t, look)
                     l.pieces.push(imageEnd(t))
                 } else {
-                    l.pieces[b.piece] = markup(linkTag(t, look))
-                    l.pieces.push(markup("</a>"))
+                    l.pieces[b.piece] = edge("link starts", linkTag(t, look))
+                    l.pieces.push(edge("link ends", "</a>"))
                     l.linked = l.brackets.length
                 }
                 return next
@@ -1777,13 +1876,7 @@ fn imageStart(t: Target, look: MarkdownLook) -> Piece {
     if isSafe(t.url) {
         putAttribute(out, "src", address(t.url, true))
     }
-    return Piece {
-        close: String.fromBytesOr(out, ""),
-        text: "",
-        open: "",
-        alt: "",
-        step: 1,
-    }
+    return edge("image starts", String.fromBytesOr(out, ""))
 }
 
 fn imageEnd(t: Target) -> Piece {
@@ -1792,7 +1885,7 @@ fn imageEnd(t: Target) -> Piece {
         putAttribute(out, "title", t.title)
     }
     out.push('>')
-    return Piece { close: String.fromBytesOr(out, ""), text: "", open: "", alt: "", step: 0 - 1 }
+    return edge("image ends", String.fromBytesOr(out, ""))
 }
 
 /// Where the address in angle brackets at `at` ends, `<https://a.dev>` or `<a@b.dev>`, or -1.
@@ -1898,6 +1991,7 @@ test "blocks nest, and a list is loose if a blank line parts its items" {
     assertEq(html("3. a\n\n4. b\n"), "<ol start=\"3\"><li><p>a</p></li><li><p>b</p></li></ol>")
     assertEq(html("> a\nb\n>\n> - c\n"), "<blockquote><p>a\nb</p><ul><li>c</li></ul></blockquote>")
     assertEq(html(""), "")
+    assertEq(html("```js\ttitle\n```"), "<pre><code class=\"language-js\"></code></pre>")
     assertEq(html("```js\na < b\n\n"), "<pre><code class=\"language-js\">a &lt; b\n\n</code></pre>")
 }
 
@@ -1973,6 +2067,23 @@ test "a link leads where the page says, and its text says where" {
         ),
         "<h2>T</h2><p><a href=\"see/b.md\" title=\"t\">a</a> <img src=\"raw/e.png\" alt=\"c d\"> <a href=\"see/f\">r</a></p>[sh]",
     )
+    for written in ["[a](/s?a=1&amp;b=2)", "[a]\n\n[a]: </s?a=1&#38;b=2>"] {
+        markdownHtml(
+            written,
+            MarkdownLook {
+                address: (target, image) -> {
+                    assertEq(target, "/s?a=1&b=2")
+                    return "/"
+                },
+                code: (lang, text) -> "",
+                under: 0,
+            },
+        )
+    }
+    assertEq(
+        html("https://a.dev?b&amp;c=\\_d [a](/?b&amp;c&ouml;)"),
+        "<p><a href=\"https://a.dev?b&amp;c=\\_d\">https://a.dev?b&amp;c=\\_d</a> <a href=\"/?b&amp;c&ouml;\">a</a></p>",
+    )
     assertEq(
         html("See https://a.dev/x_(y). Or (www.b.dev)."),
         "<p>See <a href=\"https://a.dev/x_(y)\">https://a.dev/x_(y)</a>. Or (<a href=\"http://www.b.dev\">www.b.dev</a>).</p>",
@@ -1988,6 +2099,37 @@ test "an image says the words of what is in it, and shows no other image" {
         html("[a [b](c) ![d](e)](f)"),
         "<p>[a <a href=\"c\">b</a> <img src=\"e\" alt=\"d\">](f)</p>",
     )
+}
+
+test "an entity that a backslash or code makes text stays text in an attribute" {
+    assertEq(
+        html("![`&lt;` \\&lt; &lt;](u)"),
+        "<p><img src=\"u\" alt=\"&amp;lt; &amp;lt; &lt;\"></p>",
+    )
+    for (written, title) in [
+        ("\\&lt;", "&amp;lt;"),
+        ("&amp;lt;", "&amp;lt;"),
+        ("&amp;&#108;t;", "&amp;lt;"),
+        ("&lt\\;", "&amp;lt;"),
+        ("&#38;copy;", "&amp;copy;"),
+        ("&#x22;&copy;&#0;&#9999999;\u{e9}&", "&quot;&copy;&#0;&#9999999;\u{e9}&amp;"),
+    ] {
+        assertEq(
+            html("[a](b '" + written + "')"),
+            "<p><a href=\"b\" title=\"" + title + "\">a</a></p>",
+        )
+    }
+}
+
+test "a link holds no link, and an address in its text is text" {
+    for address in ["https://bank.dev", "www.bank.dev", "<https://bank.dev>", "<a@bank.dev>"] {
+        let shown = address.replace("<", "").replace(">", "")
+        assertEq(
+            html("[see " + address + " *now*](/b) https://c.dev"),
+            "<p><a href=\"/b\">see " + shown
+                + " <em>now</em></a> <a href=\"https://c.dev\">https://c.dev</a></p>",
+        )
+    }
 }
 
 test "no text runs a script" {

@@ -83,6 +83,11 @@ fn markdown_of_marks_and_images() {
                 "links after open images",
                 r#""![".repeat(n / 2) + "[a](b)".repeat(n / 6)"#,
             ),
+            // Four times the depth, for as many lines.
+            (
+                "blank lines in deep lists",
+                r#""- ".repeat(n / 3200) + "a" + "\n".repeat(20000)"#,
+            ),
         ],
         "markdownHtml(text, plainLook()).byteLength",
     );

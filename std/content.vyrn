@@ -9,8 +9,9 @@
 /// `von` loads one VON document as a value of the record type its header names.
 ///
 /// `content` reads every `.md` file under the directory. A file starts with
-/// its header, one field of the record type `PageHeader` a line, each value a
-/// literal as `std/von` reads it:
+/// its header, the fields of the record type `PageHeader`, each on a line of its
+/// own and each value a literal as `std/von` reads it. A value may take more
+/// lines, and a comment may follow it:
 ///
 /// ```markdown
 /// ---
@@ -94,7 +95,7 @@ gen fn vonValue(path: String, src: String, doc: VonDoc) -> Code {
     }
     let at = offsetOf(src, doc.line, doc.col)
     let head = codeAt(path, 1, 1, src.substring(0, at))
-    let value = codeAt(path, doc.line, doc.col, src.substring(at, src.byteLength))
+    let value = codeByLine(path, doc.line, doc.col, src.substring(at, src.byteLength))
     return vyrn"""
         \{head}
         /// The document.
@@ -102,6 +103,27 @@ gen fn vonValue(path: String, src: String, doc: VonDoc) -> Code {
             return \{value}
         }
         """
+}
+
+/// `text` of the file `path` from its line `line` and column `col`, a copy for each line. The
+/// compiler knows one place for a whole copy, so an error in one copy of a document would stand
+/// at its first line. Each copy costs a walk to its line, so a text of more than 1000 lines gets
+/// 1000 copies, and an error in it stands at most that part of its lines too early.
+gen fn codeByLine(path: String, line: Int64, col: Int64, text: String) -> Code {
+    let mut out: Array<Code> = []
+    let mut from = 0
+    let mut at = (line, col)
+    let step = text.split("\n").length / 1000 + 1
+    for t in lex(text) {
+        // A copy starts at a token, so a text over several lines stays whole.
+        if t.line > 1 && t.line + line - 1 >= at.0 + step {
+            out.push(codeAt(path, at.0, at.1, text.substring(from, t.start)))
+            from = t.start
+            at = (t.line + line - 1, t.col)
+        }
+    }
+    out.push(codeAt(path, at.0, at.1, text.substring(from, text.byteLength)))
+    return join(out, vyrn"")
 }
 
 /// The byte offset of the 1-based `line` and `col` of `src`. A column counts characters.
@@ -137,96 +159,178 @@ export gen fn vonFault(path: String, why: String) -> Code {
 
 type Line = { line: Int64, text: String }
 
+/// A field of a header as its file writes it, and the place where it starts.
+type Field = { key: String, line: Int64, col: Int64, text: String }
+
 type Fault = { line: Int64, message: String }
 
-type PageText = { header: Array<Line>, sections: Array<Section>, faults: Array<Fault> }
+/// A page's file. `header` is the text between its `---` lines, from line 2 on.
+type PageText = { header: String, sections: Array<Section>, faults: Array<Fault> }
 
-type PageFile = { path: String, file: String, src: String, read: PageText }
+type PageFile = { path: String, file: String, read: PageText }
 
 /// The pages under the directory `dir`, sorted by path. `header` is the record
 /// type of a page's header, which the module `from` exports. The generated
 /// module exports `pages() -> Array<ContentPage<header>>`.
 export gen fn content(dir: String, from: String, header: String) -> Code {
-    let mut found: Array<Code> = []
-    let mut faults = vyrn""
-    for p in pageFiles(dir, "") {
-        let checked = pageFaults(p, from, header)
-        if render(checked) == "" {
-            found.push(pageCode(p, header))
-        }
-        faults = faults + checked
+    let mut files: Array<PageFile> = []
+    let mut faults: Array<Code> = []
+    readPages(dir, "", files, faults)
+    files = files.sortBy(p -> p.path.copy())
+    for p in files {
+        addFaults(p, from, header, faults)
     }
-    if found.length == 0 && render(faults) == "" {
+    if faults.length > 0 {
+        return join(faults, vyrn"")
+    }
+    if files.length == 0 {
         return reportHere(Error, "`" + dir + "` has no `.md` file")
     }
+    // A page is a function and not an element of one literal, which the compiler
+    // limits to 512 elements.
+    let mut makers: Array<Code> = []
+    let mut pushes: Array<Code> = []
+    for p in files {
+        let make = name("page\{makers.length}")
+        makers.push(pageCode(p, make, header))
+        pushes.push(vyrn"out.push(\{make}())")
+    }
     return vyrn"""
-        \{faults}
         import { \{name(header)} } from \{from}
         import { ContentPage, Section, ContentBlock, Prose, Embed } from "std/content"
 
         /// Every page, sorted by path.
         export fn pages() -> Array<ContentPage<\{name(header)}>> {
-            return [\{join(found, vyrn", ")}]
+            let mut out: Array<ContentPage<\{name(header)}>> = []
+            \{join(pushes, vyrn"\n")}
+            return out
         }
+
+        \{join(makers, vyrn"\n\n")}
         """
 }
 
-gen fn pageFiles(dir: String, under: String) -> Array<PageFile> {
-    let mut out: Array<PageFile> = []
-    for entry in listDir(dir + under) ?? [] {
-        let path = under + "/" + entry.name
-        if entry.isDir {
-            let kids = pageFiles(dir, path)
-            for kid in consume kids {
-                out.push(kid)
+/// Adds the pages under `dir` + `under` to `out`, and each name that cannot be read to `faults`.
+gen fn readPages(
+    dir: String,
+    under: String,
+    out: modify Array<PageFile>,
+    faults: modify Array<Code>,
+) {
+    match listDir(dir + under) {
+        Ok(entries) => {
+            for entry in entries {
+                let path = under + "/" + entry.name
+                if entry.isDir {
+                    readPages(dir, path, out, faults)
+                } else if entry.name.endsWith(".md") {
+                    match readFile(dir + path) {
+                        Ok(src) => {
+                            out.push(PageFile {
+                                path: path.substring(0, path.byteLength - 3),
+                                file: dir + path,
+                                read: readPage(src),
+                            })
+                        }
+                        Err(why) => {
+                            faults.push(report(
+                                Error,
+                                dir + path,
+                                1,
+                                1,
+                                "cannot read this page: \{why}",
+                            ))
+                        }
+                    }
+                }
             }
-        } else if entry.name.endsWith(".md") {
-            let src = readFile(dir + path) ?? ""
-            out.push(PageFile {
-                path: path.substring(0, path.byteLength - 3),
-                file: dir + path,
-                src: src.copy(),
-                read: readPage(src),
-            })
+        }
+        Err(why) => {
+            faults.push(reportHere(Error, "cannot read the directory: \{why}"))
         }
     }
-    return out
 }
 
-/// What is wrong with the page `p`, each at its line; empty when nothing is.
-gen fn pageFaults(p: PageFile, from: String, header: String) -> Code {
-    let mut out = vyrn""
+/// Adds what is wrong with the page `p`, each at its line.
+gen fn addFaults(p: PageFile, from: String, header: String, faults: modify Array<Code>) {
     for f in p.read.faults {
-        out = out + report(Error, p.file, f.line, 1, f.message)
+        faults.push(report(Error, p.file, f.line, 1, f.message))
     }
     if p.read.faults.length == 0 {
-        out = match parseVon(headerVon(p.read.header, from, header)) {
-            Ok(doc) => out,
-            Err(why) => vonFault(p.file, why),
+        let mut seen: Map<String, Int64> = [:]
+        for f in fieldsOf(p.read.header) {
+            if let Err(why) = parseVon(fieldVon(f, from, header)) {
+                faults.push(vonFault(p.file, why))
+            } else if let Some(first) = seen[f.key] {
+                let why = "duplicate field `\{f.key}` (first at line \{first})"
+                faults.push(report(Error, p.file, f.line, f.col, why))
+            }
+            seen[f.key.copy()] = f.line
         }
+    }
+}
+
+/// The fields of a header. One starts at a line's first token if it is a name before a `:` and
+/// outside brackets, and ends where the next one starts.
+gen fn fieldsOf(header: String) -> Array<Field> {
+    let tokens = lex(header)
+    if tokens.length > 0 && tokens[0].kind == "error" {
+        // `parseVon` names the fault at its place in the whole header.
+        return [Field { key: "", line: 2, col: 1, text: header.copy() }]
+    }
+    let mut starts: Array<Int64> = []
+    let mut depth = 0
+    let mut line = 0
+    for i in 0..tokens.length {
+        let t = tokens[i]
+        let named = i + 1 < tokens.length && tokens[i + 1].text == ":" && header[t.start] != '"'
+        if starts.length == 0 || depth == 0 && named && t.line > line {
+            starts.push(i)
+        }
+        line = t.line
+        depth = depth + match header[t.start] {
+            '(' | '[' | '{' => 1,
+            ')' | ']' | '}' => 0 - 1,
+            _ => 0,
+        }
+    }
+    let mut out: Array<Field> = []
+    for n in 0..starts.length {
+        let t = tokens[starts[n]]
+        let next = if n + 1 < starts.length { starts[n + 1] } else { tokens.length }
+        // The generator writes the comma between two fields, so one of the page's own goes.
+        let end = if tokens[next - 1].text == "," && next - 1 > starts[n] {
+            tokens[next - 1].start
+        } else if next < tokens.length {
+            tokens[next].start
+        } else {
+            header.byteLength
+        }
+        out.push(Field {
+            key: t.text.copy(),
+            line: t.line + 1,
+            col: t.col,
+            text: header.substring(t.start, end).trimEnd(),
+        })
     }
     return out
 }
 
-/// The header as a VON document in which each field keeps its line.
-fn headerVon(fields: Array<Line>, from: String, header: String) -> String {
-    let mut out = "import type { " + header + " } from \"" + from + "\" " + header + " {"
-    let mut at = 1
-    for f in fields {
-        while at < f.line {
-            out = out + "\n"
-            at = at + 1
-        }
-        out = out + f.text + ","
-    }
-    return out + "}"
+/// The field `f` of a header as a VON document in which it keeps its place.
+fn fieldVon(f: Field, from: String, header: String) -> String {
+    return "import type { " + header + " } from \"" + from + "\" " + header + " {"
+        + "\n".repeat(f.line - 1) + " ".repeat(f.col - 1) + f.text + "\n,}"
 }
 
-gen fn pageCode(p: PageFile, header: String) -> Code {
+/// The function `make`, which returns the page `p`.
+gen fn pageCode(p: PageFile, make: Name, header: String) -> Code {
     let mut fields: Array<Code> = []
-    for f in p.read.header {
-        fields.push(codeAt(p.file, f.line, 1, f.text))
+    for f in fieldsOf(p.read.header) {
+        fields.push(codeAt(p.file, f.line, f.col, f.text))
     }
+    // An error of the record as a whole stands at its type's name.
+    let typed = at(vyrn"\{name(header)}", p.file, 2, 1)
+    let mut steps: Array<Code> = []
     let mut sections: Array<Code> = []
     for s in p.read.sections {
         let mut blocks: Array<Code> = []
@@ -237,16 +341,53 @@ gen fn pageCode(p: PageFile, header: String) -> Code {
             })
         }
         sections.push(
-            vyrn"Section { anchor: \{s.anchor}, heading: \{s.heading}, blocks: [\{join(blocks, vyrn", ")}] }",
+            vyrn"Section { anchor: \{s.anchor}, heading: \{s.heading}, blocks: \{listOf(blocks, "ContentBlock", steps)} }",
         )
     }
-    return vyrn"ContentPage { path: \{p.path}, header: \{name(header)} { \{join(fields, vyrn", ")} }, sections: [\{join(sections, vyrn", ")}] }"
+    let all = listOf(sections, "Section", steps)
+    return vyrn"""
+        fn \{make}() -> ContentPage<\{name(header)}> {
+            \{join(steps, vyrn"\n")}
+            return ContentPage {
+                path: \{p.path},
+                header: \{typed} {
+                    \{join(fields, vyrn"\n,\n")}
+                },
+                sections: \{all},
+            }
+        }
+        """
+}
+
+/// The array of `items`, each of the type `of`. The compiler limits one literal to 512 elements,
+/// so `steps`, which run before, build a longer array.
+gen fn listOf(items: Array<Code>, of: String, steps: modify Array<Code>) -> Code {
+    if items.length <= 512 {
+        return vyrn"[\{join(items, vyrn", ")}]"
+    }
+    let all = name("list\{steps.length}")
+    steps.push(vyrn"let mut \{all}: Array<\{name(of)}> = []")
+    let mut part: Array<Code> = []
+    for i in 0..items.length {
+        part.push(items[i])
+        if part.length == 512 || i == items.length - 1 {
+            steps.push(vyrn"\{all}.append([\{join(part, vyrn", ")}])")
+            part = []
+        }
+    }
+    return vyrn"\{all}"
 }
 
 /// Reads the text of a page. A line keeps its 1-based number.
-fn readPage(src: String) -> PageText {
+fn readPage(file: String) -> PageText {
+    // Editors on Windows start a file with a byte order mark.
+    let src = if file.startsWith("\u{feff}") {
+        file.substring(3, file.byteLength)
+    } else {
+        file.copy()
+    }
     let lines = src.lines()
-    let mut out = PageText { header: [], sections: [], faults: [] }
+    let mut out = PageText { header: "", sections: [], faults: [] }
     if lines.length == 0 || lines[0].trimEnd() != "---" {
         out.faults.push(Fault {
             line: 1,
@@ -256,15 +397,14 @@ fn readPage(src: String) -> PageText {
     }
     let mut at = 1
     while at < lines.length && lines[at].trimEnd() != "---" {
-        if lines[at].trim().byteLength > 0 {
-            out.header.push(Line { line: at + 1, text: lines[at].copy() })
-        }
         at = at + 1
     }
     if at == lines.length {
         out.faults.push(Fault { line: 1, message: "no `---` line ends this page's header" })
         return out
     }
+    // The bytes of the file, which `codeAt` compares, and not `lines`, which hold no `\r`.
+    out.header = String.join(src.split("\n").slice(1, at), "\n")
     let mut here = Section { anchor: "", heading: "", blocks: [] }
     let mut anchors: Array<String> = []
     for b in blocksFrom(lines, at + 1) {
@@ -276,7 +416,13 @@ fn readPage(src: String) -> PageText {
             out.sections.push(here.copy())
         }
         here = headed(b.text.substring(3, b.text.byteLength).trim())
-        if anchors.includes(here.anchor) {
+        if !isName(here.anchor) {
+            out.faults.push(Fault {
+                line: b.line,
+                message: "`#" + here.anchor
+                    + "` names no place in a page; name this section with `{#...}` after its heading",
+            })
+        } else if anchors.includes(here.anchor) {
             out.faults.push(Fault {
                 line: b.line,
                 message: "this page has two sections named `#" + here.anchor
@@ -297,37 +443,65 @@ fn blocksFrom(lines: Array<String>, from: Int64) -> Array<Line> {
     let mut out: Array<Line> = []
     let mut held: Array<String> = []
     let mut start = 0
-    let mut fenced = false
-    let mut at = from
-    while at < lines.length {
-        let line = lines[at].trimEnd()
-        let heading = !fenced && line.startsWith("## ")
-        if (heading || line.byteLength == 0 && !fenced) && held.length > 0 {
-            out.push(Line { line: start, text: String.join(held, "\n") })
+    let mut fence = ""
+    for at in from..lines.length {
+        // The blanks at a line's end stay: two of them break the line.
+        let line = lines[at].copy()
+        let blank = line.trim() == ""
+        let heading = fence == "" && line.startsWith("## ")
+        if (heading || blank && fence == "") && held.length > 0 {
+            out.push(Line { line: start, text: String.join(held, "\n").trimEnd() })
             held = []
         }
         if heading {
-            out.push(Line { line: at + 1, text: line.copy() })
-        } else if line.byteLength > 0 || fenced {
+            out.push(Line { line: at + 1, text: line.trimEnd() })
+        } else if !blank || fence != "" {
             if held.length == 0 {
                 start = at + 1
             }
             held.push(line.copy())
         }
-        if line.trimStart().startsWith("```") {
-            fenced = !fenced
+        if fence == "" {
+            fence = fenceOf(line)
+        } else if line.contains(fence) && line =~ "[> \t]*(`+|~+)[ \t]*" {
+            fence = ""
         }
-        at = at + 1
     }
     if held.length > 0 {
-        out.push(Line { line: start, text: String.join(held, "\n") })
+        out.push(Line { line: start, text: String.join(held, "\n").trimEnd() })
     }
     return out
 }
 
+/// The marks of the fence `line` opens, after those of a quotation or a list; "" if it opens
+/// none.
+fn fenceOf(line: String) -> String {
+    let mut at = 0
+    while at < line.byteLength && line[at] != '`' && line[at] != '~' {
+        at = at + 1
+    }
+    let mut end = at
+    while end < line.byteLength && line[end] == line[at] {
+        end = end + 1
+    }
+    let opens = end - at >= 3
+        && line.substring(0, at) =~ "([> \t]|[-*+][ \t]|[0-9]+[.)][ \t])*"
+        && (line[at] == '~' || !line.substring(end, line.byteLength).contains("`"))
+    return if opens { line.substring(at, end) } else { "" }
+}
+
 /// The section a heading's text opens: `Text {#anchor}`, or `Text` with an
-/// anchor made of it.
-fn headed(text: String) -> Section {
+/// anchor made of it. The `##` that may close a heading is no part of either.
+fn headed(line: String) -> Section {
+    let mut end = line.byteLength
+    while end > 0 && line[end - 1] == '#' {
+        end = end - 1
+    }
+    let text = if end == 0 || line[end - 1] == ' ' {
+        line.substring(0, end).trimEnd()
+    } else {
+        line.copy()
+    }
     if text.endsWith("}") {
         if let Some(at) = text.lastIndexOf(" {#") {
             return Section {
@@ -338,6 +512,19 @@ fn headed(text: String) -> Section {
         }
     }
     return Section { anchor: slugOf(text), heading: text.copy(), blocks: [] }
+}
+
+/// Whether an address can hold `anchor` after its `#`, as written.
+fn isName(anchor: String) -> Bool {
+    for b in bytes(anchor) {
+        match b {
+            0..=32 | '"' | '#' | '%' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}' | 127 => {
+                return false
+            }
+            _ => {},
+        }
+    }
+    return anchor != ""
 }
 
 /// `Text and bytes` -> `text-and-bytes`.
@@ -366,7 +553,8 @@ fn blockOf(text: String) -> ContentBlock {
         return Prose(text.copy())
     }
     let target = text.substring(mid + 2, text.byteLength - 1)
-    if target.contains(":") || target.startsWith("/") || target.startsWith("#") {
+    let bare = target =~ "[^ \t\n<\\\\]+"
+    if !bare || target.contains(":") || target.startsWith("/") || target.startsWith("#") {
         return Prose(text.copy())
     }
     return Embed(text.substring(1, mid), target)
@@ -383,6 +571,9 @@ test "a place counts characters in its column and answers bytes" {
 test "a heading without an anchor makes one of its words" {
     assertEq(headed("Text & bytes!").anchor, "text-bytes")
     assertEq(headed("Text {#t}").heading, "Text")
+    assertEq(headed("Text {#t} ##").anchor, "t")
+    assertEq(headed("Closed ##").heading, "Closed")
+    assertEq(headed("C#").heading, "C#")
     assertEq(headed("Text {#t}").anchor, "t")
 }
 
@@ -396,11 +587,37 @@ test "a block is a run of lines, a heading, or a whole fence" {
     assertEq(found[3].line, 10)
 }
 
+test "two blanks at a line's end stay, and those at a block's end go" {
+    let found = blocksFrom("a  \nb  \n \t\n[c](d.vyrn)  \n".lines(), 0)
+    assertEq(found.length, 2)
+    assertEq(found[0].text, "a  \nb")
+    assertEq(found[1].text, "[c](d.vyrn)")
+}
+
+test "a fence ends at as many of its own marks" {
+    for text in [
+        "~~~\n## no\n\nb\n~~~",
+        "````\n```\n\n## no\n```\n````",
+        "- ```js\n  a\n\n  ```",
+        "> ```\n> a\n> ```\n> b",
+        "~~~ ```\n\n```\n~~~",
+        "- ``` ~~~\n\n  ~~~\n  ```",
+    ] {
+        let found = blocksFrom((text + "\n\n## yes").lines(), 0)
+        assertEq(found.length, 2)
+        assertEq(found[0].text, text)
+    }
+    assertEq(blocksFrom("``` a`b ```\n\na ```\n\n## yes".lines(), 0).length, 3)
+}
+
 test "only a lone link to a file embeds it" {
     for text in [
         "[a](/b.html)",
         "[a](https://b.c)",
         "[a](#b)",
+        "[a]()",
+        "[a](b.vyrn \"c\")",
+        "[a](<b c.vyrn>)",
         "[a](b.vyrn) and",
         "[a](b.md) [c](d.md)",
         "a",
