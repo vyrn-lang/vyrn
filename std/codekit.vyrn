@@ -687,9 +687,22 @@ export fn patchTree(files: Array<FileDiff>) -> Array<FileNode> {
     return fileTree(paths, [], [], changes)
 }
 
-/// Where the row of the file at `path` leads: its diff on the page for "#", or `to` and the path.
+/// Where the row of the file at `path` leads: its diff on the page for "#", or `to` and the path
+/// with each of its names encoded. It stays below `to`: a path that starts with a `/` names no
+/// other site, and one with a `..` in it is one encoded name, which a browser does not resolve.
 export fn fileHref(to: String, path: String) -> String {
-    return if to == "#" { "#" + diffId(path) } else { to + path }
+    if to == "#" {
+        return "#" + diffId(path)
+    }
+    let names = path.split("/")
+    let whole = names.includes("..") || names.includes(".")
+    let link = String.join(names.map(n -> urlEncode(n)), if whole { "%2F" } else { "/" })
+        + if whole && names.length == 1 { "%2F" } else { "" }
+    let mut from = 0
+    while from < link.byteLength && link[from] == '/' && (to == "" || to.endsWith("/")) {
+        from = from + 1
+    }
+    return to + link.substring(from, link.byteLength)
 }
 
 test "a name beats an ending, and a long ending a short one" {
@@ -706,6 +719,21 @@ test "a name beats an ending, and a long ending a short one" {
     assertEq(iconName("shop.api.test.ts", named, ended), "test")
     assertEq(iconName("a.json/x", named, ended), "file")
     assertEq(iconName("", named, ended), "file")
+}
+
+test "the link of a file stays below its start, whatever the file's name" {
+    assertEq(fileHref("/blob/", "src/a.ts"), "/blob/src/a.ts")
+    assertEq(
+        fileHref("/blob/", "a#b?c%20 \"<'\\\u{e9}.ts"),
+        "/blob/a%23b%3Fc%2520%20%22%3C%27%5C%C3%A9.ts",
+    )
+    assertEq(fileHref("/", "//evil.example/x"), "/evil.example/x")
+    assertEq(fileHref("", "//evil.example/x"), "evil.example/x")
+    assertEq(fileHref("", "javascript:alert(1)"), "javascript%3Aalert%281%29")
+    assertEq(fileHref("?file=", "/a/b"), "?file=/a/b")
+    assertEq(fileHref("/blob/", "../../log/out"), "/blob/..%2F..%2Flog%2Fout")
+    assertEq(fileHref("/blob/", ".."), "/blob/..%2F")
+    assertEq(fileHref("#", "a b"), "#file-a_32_b")
 }
 
 test "an svg cannot leave the address it is written in" {
