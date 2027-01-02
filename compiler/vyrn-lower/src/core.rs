@@ -15165,18 +15165,6 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         if std::env::var("VYRN_KERNEL_TRACE").is_ok_and(|v| v != "1" && top.name.contains(&v)) {
             eprintln!("{}", top.render());
         }
-        // A lambda's rows are keyed by its own nodes under the enclosing
-        // function's id, where the emitters read them.
-        place_frames(
-            &top,
-            placed,
-            j.id(),
-            own,
-            &mut added,
-            &mut touched,
-            &mut r.kernel,
-            trace,
-        );
         let refused = typed(
             program,
             own,
@@ -15186,6 +15174,21 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             j.as_written(),
             j.func(),
         );
+        // A refused program is not built, and its bodies may lack what a row is keyed by, such as
+        // the type of a `let`. A lambda's rows are keyed by its own nodes under the enclosing
+        // function's id, where the emitters read them.
+        if !refused && own.record.trapped.is_empty() {
+            place_frames(
+                &top,
+                placed,
+                j.id(),
+                own,
+                &mut added,
+                &mut touched,
+                &mut r.kernel,
+                trace,
+            );
+        }
         let b = j.built(&top, &unsolved);
         if let Some(facts) = &facts {
             facts.judge(&b, &mut r.kernel);

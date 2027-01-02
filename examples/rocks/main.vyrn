@@ -1,16 +1,18 @@
 /// Rocks, a small game in three dimensions: fly between the rocks with the arrow keys. It needs a
-/// GPU and SDL 3.
+/// GPU and SDL 3. Headphones tell where each rock is.
 import { Duration } from "std/time/duration"
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
 import { Renderer, View, solid } from "std/graphics/scene"
 import { Vec3 } from "std/graphics/vector"
+import { Speakers } from "std/sound/speakers"
 import { Closed, KeyDown, KeyUp, Window, WindowInput, windowEvents } from "std/graphics/window"
 import { Game, newGame, step } from "./game"
 import {
     Sky, flame, flameCorner, grid, groundCorner, nearness, rockCorner, rockJoins, rockSize,
     shipCorner, stone, sunward,
 } from "./shaders"
+import { follow, newNoises } from "./sounds"
 
 /// The corners of the ship, three for each triangle.
 fn hull() -> Array<Vec3> {
@@ -72,6 +74,11 @@ fn main() -> Int64 {
         return 1
     }
 
+    let speakers = Speakers.open()
+    if let Err(why) = speakers {
+        print(why.toString())
+    }
+    let mut noises = newNoises()
     let mut game = newGame(24)
     let mut flown: Float32 = 0.0
     while let Some(frame) = renderer.next() {
@@ -86,6 +93,10 @@ fn main() -> Int64 {
             return 0
         }
         step(game, frame.step)
+        follow(noises, game)
+        if let Ok(open) = speakers {
+            open.play(noises.mixer)
+        }
         if !game.over {
             flown += frame.step * 6.0
         }

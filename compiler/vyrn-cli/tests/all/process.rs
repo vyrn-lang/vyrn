@@ -342,3 +342,31 @@ fn main() -> Int64 {
         .expect("run it");
     assert_eq!(norm(&out.stdout), "nobody asked\n");
 }
+
+/// A file opened by a program that was started with its streams closed never takes what the
+/// program prints.
+#[cfg(unix)]
+#[test]
+fn a_file_never_takes_the_place_of_a_closed_stream() {
+    let dir = scratch("closed");
+    let src = r#"import { print } from "std/io"
+import { writeFile } from "std/files"
+
+fn main() -> Int64 {
+    print("one")
+    let _ = writeFile("kept.json", "[1]")
+    print("two")
+    return 0
+}
+"#;
+    std::fs::write(dir.join("closed.vyrn"), src).expect("write the program");
+    hosts(&dir, "closed.vyrn", &dir.join("closed.exe"));
+    let ended = Command::new("sh")
+        .args(["-c", "exec ./closed.exe <&- >&- 2>&-"])
+        .current_dir(&dir)
+        .status()
+        .expect("run the program");
+    assert_eq!(ended.code(), Some(0));
+    let kept = std::fs::read_to_string(dir.join("kept.json")).expect("the file");
+    assert_eq!(kept, "[1]");
+}

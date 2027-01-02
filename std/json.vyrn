@@ -12,7 +12,7 @@
 /// order.
 
 import { panic, assertEq } from "std/assert"
-import { appendFloat64, exactInt, parseFloat64Range, signed } from "std/numbers"
+import { appendFloat64, quickFloat64, parseFloat64Range, signed } from "std/numbers"
 import { stringFromBytes } from "std/text"
 
 export type JsonField = { export key: String, export value: Json }
@@ -118,13 +118,7 @@ fn placedFloat(digits: Int64, places: Int64) -> Option<Float64> {
         return None
     }
     if digits <= 0 - 9007199254740992 || digits >= 9007199254740992 {
-        let neg = digits < 0
-        return Some(exactInt(
-            neg,
-            if neg { 0 - UInt64(digits) } else { UInt64(digits) },
-            0 - places,
-            53,
-        ))
+        return quickFloat64(digits, 0 - places)
     }
     // Both sides are exact as a `Float64`, so the division rounds once.
     let mut power = 1.0

@@ -7,31 +7,13 @@ A library, not a builtin: the direct wasm backend has no `strtod`, so one
 Vyrn implementation serves every engine. The only primitives are the
 IEEE-754 bit views `float64Bits` and `float64FromBits`.
 
-The conversion is exact, on one of three paths. A literal of at most 19
-significant digits is an integer `w` times `10^q`: Clinger's one IEEE-754
-operation takes it when `w < 2^53` and `|q| <= 22`, and integer arithmetic
-on `w` and powers of 5 when `q` is in `[-26, 27]`. Any other literal takes the
-digit path: the decimal stays a digit array, scaled by powers of two into
-`[1/2, 1)`; repeated doubling yields the mantissa bits, and the leftover
-fraction rounds half to even. A subnormal asks for fewer bits and rounds
-the same way; overflow is an exponent field past its maximum. At most 800
-significant digits are kept; a dropped nonzero digit sets a sticky flag
-that turns an exact tie into a round-up.
-
-## exactInt
-
-```vyrn
-fn exactInt(neg: Bool, w: UInt64, q: Int64, mantBits: Int64) -> Float64
-```
-
-`w * 10^q` for `w > 0` and `q` in `[-26, 27]`, correctly rounded to
-`mantBits` bits; every such value is a normal `Float64`. The value is
-`w * 5^q * 2^q`. For `q >= 0`, `w * 5^q` is exact in 128 bits. For `q < 0`,
-`w * 5^j`, shifted until its top bit is set, is divided by `5^13` once or
-twice, so `j - 13` or `j - 26` is `q`; the quotient keeps at least 66 bits.
-Either way `m` holds the 64 leading bits and `sticky` whether any bit below
-them is set, so the round bit is exact and the rounding is the digit path's:
-half to even. The divisor is a literal, so no division check stays.
+The conversion is exact, on one of two paths. The first 19 significant digits are
+an integer `w`, and the rest and the exponent a `10^q`. If `w < 2^53` and
+`|q| <= 22`, one IEEE-754 operation answers (Clinger). Otherwise `ends` multiplies
+`w` by 128 bits of `10^q`, which gives a small interval the value lies in, and
+rounds both its ends (Eisel and Lemire). If they round to one float, that is the
+answer; if not, `aboveMiddle` compares all digits with the one number halfway
+between the two. Each path takes a time that the length of the text bounds.
 
 ## parseFloat64Range
 

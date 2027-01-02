@@ -801,3 +801,11 @@ fn a_bell_rung_before_the_first_host_wait_wakes_its_task() {
     let want = "exit Some(0)\nmain\nrung\n1\n2\n";
     assert_eq!(on_every_host(&waits_dir(), "rung_first.vyrn"), want);
 }
+
+/// Each task keeps the texts of its own `region` while the others run, also where an
+/// address takes 64 bits.
+#[test]
+fn a_region_that_waits_keeps_its_memory_from_other_tasks() {
+    let want = "exit Some(0)\nstrings changed by another task: 0 of 120 turns\n";
+    assert_eq!(on_every_host(&waits_dir(), "regions.vyrn"), want);
+}

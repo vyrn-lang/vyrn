@@ -93,7 +93,7 @@ When a `test` block runs.
 ## TestPlan
 
 ```vyrn
-type TestPlan = { phase: TestPhase, skip: Option<String>, todo: Bool, fails: Bool, only: Bool, attempts: Int64, runs: Int64, timeout: Option<Duration> }
+type TestPlan = { phase: TestPhase, skip: Option<String>, todo: Bool, fails: Bool, only: Bool, attempts: Int64, runs: Int64, cases: Int64, timeout: Option<Duration> }
 ```
 
 How `vyrn test` runs one `test` block. Each mark on the block changes it.
@@ -121,6 +121,10 @@ How many times to run it at most, until it passes.
 ### `runs: Int64`
 
 How many times it must pass in a row.
+
+### `cases: Int64`
+
+How many runs with other values it gets, if it asks for values.
 
 ### `timeout: Option<Duration>`
 
@@ -190,6 +194,15 @@ type Repeat = { times: Int64 }
 ```
 
 Runs the test `times` times and fails if any run fails.
+
+## Cases
+
+```vyrn
+type Cases = { count: Int64 }
+```
+
+Runs a test that asks for values (`std/test/values`) with `count` different ones,
+instead of 100.
 
 ## Timeout
 

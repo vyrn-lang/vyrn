@@ -77,6 +77,8 @@ export type TestPlan = {
     export attempts: Int64,
     /// How many times it must pass in a row.
     export runs: Int64,
+    /// How many runs with other values it gets, if it asks for values.
+    export cases: Int64,
     /// The most real time a run may take; `None` sets no limit.
     export timeout: Option<Duration>,
 }
@@ -176,6 +178,16 @@ impl TestMark for Repeat {
     }
 }
 
+/// Runs a test that asks for values (`std/test/values`) with `count` different ones,
+/// instead of 100.
+export type Cases = { export count: Int64 }
+
+impl TestMark for Cases {
+    fn mark(self, plan: modify TestPlan) {
+        plan.cases = self.count
+    }
+}
+
 /// Fails a run that takes longer than `limit` of real time.
 export type Timeout = { export limit: Duration }
 
@@ -197,6 +209,7 @@ let mut asked: TestPlan = TestPlan {
     only: false,
     attempts: 1,
     runs: 1,
+    cases: 100,
     timeout: None,
 }
 
@@ -222,6 +235,7 @@ export fn planBegin() {
         only: false,
         attempts: 1,
         runs: 1,
+        cases: 100,
         timeout: None,
     }
 }
@@ -240,6 +254,7 @@ export fn planText() -> String {
         JsonField { key: "only", value: JBool(asked.only) },
         JsonField { key: "attempts", value: JNum(JsonNumber.of(asked.attempts)) },
         JsonField { key: "runs", value: JNum(JsonNumber.of(asked.runs)) },
+        JsonField { key: "cases", value: JNum(JsonNumber.of(asked.cases)) },
         JsonField {
             key: "timeout",
             value: JNum(JsonNumber.of((asked.timeout ?? Duration.nanos(0)).atLeastMillis())),
@@ -297,7 +312,7 @@ test "marks change the plan in source order" {
     planWith(Timeout { limit: Duration.millis(50) })
     assertEq(
         planText(),
-        "{\"phase\":\"after each\",\"skip\":null,\"todo\":false,\"fails\":false,\"only\":false,\"attempts\":3,\"runs\":1,\"timeout\":50}",
+        "{\"phase\":\"after each\",\"skip\":null,\"todo\":false,\"fails\":false,\"only\":false,\"attempts\":3,\"runs\":1,\"cases\":100,\"timeout\":50}",
     )
     assertEq(planning(), false)
 }

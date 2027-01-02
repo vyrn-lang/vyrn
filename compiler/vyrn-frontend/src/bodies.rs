@@ -6,7 +6,7 @@
 use crate::ast::{Block, Body, Expr, Function, Id, NamedBlock, Program, SourceBody, Stmt, Type};
 use crate::checker::Recorded;
 use crate::hash::QuickMap;
-use crate::loader::{PLAN_BEGIN, PLAN_TEXT, RUNTIME_PREFIX};
+use crate::loader::{CASE_CALLS, PLAN_BEGIN, PLAN_TEXT, RUNTIME_PREFIX};
 
 /// The export that runs body `k` of a lifted program.
 pub fn door(k: usize) -> String {
@@ -130,6 +130,9 @@ pub fn lift(program: &mut Program, record: &mut Recorded, doors: &Doors) -> Opti
     );
     let flush = block(vec![Stmt::expr(write)]);
     (program.functions).push(synth_fn(FLUSH_DOOR.to_string(), flush, Type::Unit, 0, true));
+    for f in &mut program.functions {
+        f.is_export_extern |= CASE_CALLS.contains(&f.name.as_str());
+    }
     if !program.functions.iter().any(is_main) {
         program.functions.push(idle_main());
     }

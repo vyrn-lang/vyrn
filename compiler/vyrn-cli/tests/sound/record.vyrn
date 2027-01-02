@@ -1,0 +1,27 @@
+// Records two seconds, and prints how many samples came and whether any was loud. `all/sound.rs` and
+// `web/test/sound.test.mjs` look at what it prints.
+import { print } from "std/io"
+import { Microphone } from "std/sound/microphone"
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+fn main() -> Int64 {
+    let opened = await Microphone.open()
+    if let Err(why) = opened {
+        print(why.toString())
+    }
+    let Ok(microphone) = opened else { return 0 }
+    if let Err(why) = await Microphone.open() {
+        print(why.toString())
+    }
+    let mut voice: Array<Float32> = []
+    while voice.length < 96000 {
+        for sample in microphone.take() {
+            voice.push(sample)
+        }
+        await sleep(Duration.millis(10))
+    }
+    print(voice.any(x -> x > 0.05))
+    print("\{voice.length} \{voice[0]}")
+    return 0
+}

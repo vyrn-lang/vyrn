@@ -6,7 +6,7 @@
 /// places to keep and how to round, and there is no `/`.
 
 import { panic, assert, assertEq } from "std/assert"
-import { BigInt } from "std/bigint"
+import { BigInt, bitLength, endsInZero } from "std/bigint"
 import { Figures } from "std/i18n/message-values"
 import { Parse } from "std/parse"
 
@@ -17,6 +17,13 @@ export type Decimal = {
     // holds it, so equal numbers are equal field by field.
     units: BigInt,
     scale: Int64,
+}
+    where places: 0 <= scale <= 1000000
+    where least: scale == 0 || keepsLast(units)
+
+/// Whether the last digit of `units` is not 0, so no smaller scale holds the number.
+fn keepsLast(units: BigInt) -> Bool {
+    return !endsInZero(units)
 }
 
 /// Rounds to the nearest, a half away from zero: 0.125 to 0.13.
@@ -43,6 +50,17 @@ impl Figures for Decimal {
 
 impl Ord for Decimal {
     fn less(self, other: Decimal) -> Bool {
+        if self.scale != other.scale {
+            // Numbers far apart are told apart by their size, before the units of one
+            // grow by a power of ten as long as the difference of the scales.
+            let (a, b) = (signedSize(self), signedSize(other))
+            if a + 2.0 < b {
+                return true
+            }
+            if b + 2.0 < a {
+                return false
+            }
+        }
         let scale = common(self, other)
         return self.unitsAt(scale) < other.unitsAt(scale)
     }
@@ -104,15 +122,23 @@ impl Decimal {
         let zero = BigInt.of(0)
         let mut u = units.copy()
         let mut s = scale
-        while s > 0 {
-            let d = u.divide(ten)
-            if d.remainder != zero {
-                return Decimal { units: u, scale: s }
+        // Twice as many zeros after each step that fits, half after one that does not:
+        // a number that ends in many takes few divisions.
+        let mut step = 1
+        while s > 0 && endsInZero(u) {
+            if step > s {
+                step = s
             }
-            u = d.quotient.copy()
-            s = s - 1
+            let d = u.divide(ten.pow(step))
+            if d.remainder == zero {
+                u = d.quotient.copy()
+                s = s - step
+                step = step * 2
+            } else {
+                step = step / 2
+            }
         }
-        return Decimal { units: u, scale: 0 }
+        return Decimal { units: u, scale: s }
     }
 
     /// The number with at most `places` digits after the point.
@@ -161,7 +187,8 @@ impl Decimal {
 impl Parse for Decimal {
     /// The number `s` writes: digits with an optional sign, fraction and
     /// exponent, `-12.50` or `1.2e-3`; `None` for any other text. An exponent
-    /// past 9999 either way is `None` too, because its digits would fill memory.
+    /// past 9999 either way is `None` too, because its digits would fill memory,
+    /// and so is a text with more than 100,000 digits after the point.
     fn parse(s: String) -> Option<Decimal> {
         let mut digits = ""
         let mut places = 0
@@ -180,7 +207,7 @@ impl Parse for Decimal {
             digits = digits + s.substring(i + 1, end)
             count = count + places
             // A point needs a digit on each side.
-            if places == 0 || count == places {
+            if places == 0 || count == places || places > 100000 {
                 return None
             }
             i = end
@@ -211,6 +238,17 @@ impl Parse for Decimal {
     fn expects() -> String {
         return "a number"
     }
+}
+
+/// Where a number stands on the line: for `x` not 0, `log2 |x|` rounded up by less than
+/// one and moved past every scale, with the sign of `x`.
+fn signedSize(x: Decimal) -> Float64 {
+    let bits = bitLength(x.units)
+    if bits == 0 {
+        return 0.0
+    }
+    let size = Float64(bits) - Float64(x.scale) * 3.321928094887362 + 4000000.0
+    return if x.units.isNegative() { 0.0 - size } else { size }
 }
 
 fn common(a: Decimal, b: Decimal) -> Int64 {
@@ -275,6 +313,44 @@ test "text goes both ways" {
             None => true,
         })
     }
+}
+
+test "numbers of different lengths are in order" {
+    let line = [
+        "-1e9999", "-20", "-0.5", "-1e-9999", "0", "1e-9999", "0.4999", "0.5", "19.99", "1e9999",
+    ]
+    for i in 0..line.length {
+        for j in 0..line.length {
+            assertEq(dec(line[i]) < dec(line[j]), i < j)
+        }
+    }
+}
+
+/// What `fromJson` makes of these private fields.
+fn made(units: String, scale: String) -> String {
+    return match fromJson<Decimal>("{\"units\":\{units},\"scale\":\{scale}}") {
+        Valid(d) => d.toString(),
+        Invalid(_) => "refused",
+    }
+}
+
+test "JSON builds no number that breaks the rules of the type" {
+    assertEq(made("{\"negative\":false,\"digits\":[1999]}", "2"), "19.99")
+    assertEq(made("{\"negative\":false,\"digits\":[1990]}", "2"), "refused")
+    assertEq(made("{\"negative\":false,\"digits\":[1]}", "-3"), "refused")
+    assertEq(made("{\"negative\":false,\"digits\":[1]}", "1000001"), "refused")
+    assertEq(made("{\"negative\":false,\"digits\":[]}", "1"), "refused")
+    assertEq(made("{\"negative\":true,\"digits\":[]}", "0"), "refused")
+}
+
+test "many zeros at the end go" {
+    assertEq(dec("1." + "0".repeat(90000)).toString(), "1")
+    assertEq(
+        dec("0." + "0".repeat(700) + "5" + "0".repeat(1300)),
+        dec("0." + "0".repeat(700) + "5"),
+    )
+    assertEq(dec("0.0"), dec("0"))
+    assertEq(Decimal.parse("0." + "1".repeat(100001)), None)
 }
 
 test "arithmetic is exact" {

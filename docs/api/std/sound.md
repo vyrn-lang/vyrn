@@ -23,6 +23,9 @@ A mixer makes 48,000 frames a second, each with a sample for the left and one fo
 What a program asks of it takes effect at the next `speakers.play(mixer)`, or the next
 `mixer.take(n)` in a test. The change of a volume takes a few milliseconds, so it does not click.
 
+`playAt` plays a sound at a place, and `listen` says where the head is that hears it. Places are
+meters, with `x` to the left, `y` up and `z` ahead, as in `std/graphics/pose`.
+
 If the sum of all sounds is louder than a speaker can play, the mixer turns it down for a
 moment. It mixes at most 64 sounds at once, those of the highest priority first and then the
 loudest. The others go on unheard and come back when there is room.
@@ -150,7 +153,7 @@ A sound that plays, or has played.
 ## Mixer
 
 ```vyrn
-type Mixer = { changes: Array<Change>, playing: Map<Int64, Known>, clips: Int64, groups: Array<Bool>, voices: Int64, most: Int64, engine: Option<Engine>, number: Int64 }
+type Mixer = { changes: Array<Change>, playing: Map<Int64, Known>, clips: Int64, groups: Array<Bool>, voices: Int64, most: Int64, eared: Bool, solids: Int64, engine: Option<Engine>, number: Int64 }
 ```
 
 Plays sounds together. The speakers, or `take`, move it on.
@@ -158,6 +161,14 @@ Plays sounds together. The speakers, or `take`, move it on.
 ### `groups: Array<Bool>`
 
 Whether each group is paused.
+
+### `eared: Bool`
+
+Whether the engine has the recordings of ears.
+
+### `solids: Int64`
+
+How many solids the space has.
 
 ### `engine: Option<Engine>`
 
@@ -241,6 +252,59 @@ fn Mixer.play(modify self: Mixer, clip: Clip, volume: Float32 = 1, speed: Float6
 
 Plays a clip, as loud as it was made if `volume` is 1. At `speed` 2 it is an octave higher
 and takes half the time. If too many sounds play, those of a higher `priority` are heard.
+
+## Mixer.playAt
+
+```vyrn
+fn Mixer.playAt(modify self: Mixer, clip: Clip, at: Vec3, volume: Float32 = 1, speed: Float64 = 1, repeat: Bool = false, near: Float32 = 1, far: Float32 = 100, going: Vec3 = [..], priority: Int64 = 0, group: Group = everything(..)) -> Playing
+```
+
+Plays a clip at a place in the world, in meters. It is as loud as it was made up to `near` meters
+from the listener, about half as loud at twice that, and silent from `far` on. `going` is how
+fast it moves, in meters a second: a sound that comes closer is higher.
+
+## Mixer.move
+
+```vyrn
+fn Mixer.move(modify self: Mixer, playing: Playing, at: Vec3, going: Vec3 = [..]) -> Unit
+```
+
+Moves a sound. Call it once a frame for what moves. A sound without a place, such as a stream,
+gets one.
+
+## Mixer.listen
+
+```vyrn
+fn Mixer.listen(modify self: Mixer, head: Pose, headphones: Bool = false, going: Vec3 = [..]) -> Unit
+```
+
+Says where the listener's head is and where it looks, and how fast it moves. With `headphones`
+each sound goes through recordings of real ears, so front, behind, above and below differ.
+Without, it goes from one speaker to the other.
+
+## Mixer.goThrough
+
+```vyrn
+fn Mixer.goThrough(modify self: Mixer, space: consume Space) -> Unit
+```
+
+Sends the sounds that have a place through `space` from now on: around its corners, through its
+doors and walls, and back from them as an echo. It takes the place of the space before. The echo
+passes the volume of a group and not its effects.
+
+## Mixer.moveSolid
+
+```vyrn
+fn Mixer.moveSolid(modify self: Mixer, solid: Solid, at: Pose) -> Unit
+```
+
+Moves a solid of the space, such as a door that opens.
+
+## Mixer.start
+
+```vyrn
+fn Mixer.start(modify self: Mixer, clip: Clip, volume: Float32, speed: Float64, repeat: Bool, priority: Int64, group: Group, spot: consume Array<Spot>) -> Playing
+```
 
 ## Mixer.stream
 

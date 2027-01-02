@@ -41,6 +41,15 @@ fn check_passes_on_an_already_formatted_lf_file() {
 }
 
 #[test]
+fn a_file_of_nothing_stays_as_it_is() {
+    for text in ["", "\n"] {
+        let style = vyrn_frontend::fmt::Style::default();
+        let formatted = vyrn_frontend::fmt::fmt(text, &style);
+        assert_eq!(formatted.map_err(|d| d.render()), Ok(String::new()));
+    }
+}
+
+#[test]
 fn check_flags_a_misformatted_file_without_writing() {
     let dir = scratch("misformatted");
     let file = dir.join("bad.vyrn");

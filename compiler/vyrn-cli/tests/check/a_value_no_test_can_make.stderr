@@ -1,0 +1,2 @@
+a_value_no_test_can_make.vyrn:4:13: `anyValue` cannot make a value of `fn(Int64) -> Int64`: it makes numbers, `Bool`, `String`, and records, tuples, unions, `Option`, `Result`, arrays and maps of them
+  fix: write a function that calls `anyValue` for each part and builds the value

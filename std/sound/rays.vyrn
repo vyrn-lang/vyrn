@@ -1,0 +1,793 @@
+/// How the sounds of a space reach the ear: around edges, through walls, and off them.
+///
+/// Rays leave the ear and bounce. At each bounce one sound is asked whether it is seen from there. The
+/// share of its energy that comes back, its time and its direction are what an echo is made of.
+///
+/// For sounds that nothing lets through straight, the looks fill a map of places that see each other.
+/// The shortest way through it, pulled tight, is how the sound bends around corners and through doors.
+export module to "std/sound", "std/sound/echoes", "std/sound/speakers"
+
+import { Box, Ray, Shape } from "std/geometry"
+import { Nearby } from "std/geometry/nearby"
+import { Pose } from "std/graphics/pose"
+import { Vec3 } from "std/graphics/vector"
+import { clamp, cos, exp, log10, max, min, pi, sin, tanh } from "std/math"
+import { Body, SoundMaterial, Wall } from "std/sound/space"
+
+/// Looks in a second.
+export fn looks() -> Int64 { return 20 }
+
+/// Rays of a look.
+fn rayCount() -> Int64 { return 64 }
+
+/// A solid that stands somewhere else now.
+export type Shift = { export n: Int64, export at: Pose }
+
+/// What stands in the way of sounds.
+type Walls = {
+    near: Nearby<Body, Float32, 3>,
+    bodies: Array<Body>,
+    made: Array<SoundMaterial>,
+    around: Box<Float32, 3>,
+}
+
+impl Walls {
+    fn of(walls: Array<Wall>) -> Walls {
+        let bodies = walls.map(w -> w.body.copy())
+        let origin: Vec3 = [0.0, 0.0, 0.0]
+        let mut around = if bodies.length > 0 { bodies[0].bounds() } else { Box.around(origin) }
+        for body in bodies { around = around.with(body.bounds()) }
+        return Walls {
+            near: Nearby.of(bodies.copy()),
+            bodies: bodies,
+            made: walls.map(w -> w.of.copy()),
+            around: around,
+        }
+    }
+
+    fn any(self) -> Bool { return self.bodies.length > 0 }
+
+    /// Moves solids, and returns the boxes they left and the ones they went to.
+    fn shift(modify self, shifts: Array<Shift>) -> Array<Box<Float32, 3>> {
+        let mut changed: Array<Box<Float32, 3>> = []
+        for s in shifts {
+            if s.n >= self.bodies.length { continue }
+            let next = self.bodies[s.n].moved(s.at)
+            changed.push(self.bodies[s.n].bounds())
+            changed.push(next.bounds())
+            self.around = self.around.with(next.bounds())
+            self.bodies[s.n] = next
+        }
+        if changed.length > 0 { self.near.moved(self.bodies.copy()) }
+        return changed
+    }
+
+    /// Whether nothing stands between two places.
+    fn clear(self, a: Vec3, b: Vec3) -> Bool {
+        let far = (b - a).length()
+        if far < 0.02 { return true }
+        return match self.near.first(Ray.between(a, b), far - 0.005) {
+            Some(_) => false,
+            None => true,
+        }
+    }
+
+    /// The share of energy that comes straight through what stands between two places.
+    fn through(self, a: Vec3, b: Vec3) -> Vec3 {
+        let way = (b - a).unit()
+        let mut left = (b - a).length()
+        let mut from = a
+        let mut share = Vec3.all(1.0)
+        for _ in 0..16 {
+            if left <= 0.0 { return share }
+            let Some(met) = self.near.first(Ray.between(from, b), left) else { return share }
+            // A wall has two surfaces.
+            if met.hit.normal.dot(way) < 0.0 { share = share.times(self.made[met.index].pass) }
+            let on = met.hit.distance + 0.002
+            from = from + way * on
+            left -= on
+        }
+        return none()
+    }
+}
+
+/// Who finds how sounds arrive. Only `Rays` does, and a program without a space leaves it out.
+export protocol Scout {
+    /// Moves solids.
+    fn shift(modify self, shifts: Array<Shift>)
+
+    /// How a sound at `at` arrives before a look has told: straight, or through what is in the way.
+    fn straight(self, at: Vec3, ear: Vec3) -> Vec3
+
+    /// Takes in where things are, looks around, and returns how each sound arrives.
+    fn look(modify self, asked: consume Glance) -> Seen
+}
+
+/// Lets a scout look, the one before or a new one.
+export fn looked(scout: modify Array<any Scout>, asked: consume Glance) -> Seen {
+    for next in asked.entered { scout = [next.copy()] }
+    return if scout.length > 0 { scout[0].look(asked) } else { Seen { sounds: [], sides: [] } }
+}
+
+/// What a look is asked: the sounds that play, and what became of the space since the last one.
+export type Glance = {
+    export ear: Vec3,
+    export sounds: Array<Sounding>,
+    /// Who looks from now on, in a new space, or none.
+    export entered: Array<any Scout>,
+    export shifts: Array<Shift>,
+}
+
+export type Sounding = { export id: Int64, export at: Vec3 }
+
+/// What a look found.
+export type Seen = { export sounds: Array<Found>, export sides: Array<EchoSide> }
+
+/// How a sound arrives.
+export type Found = {
+    export id: Int64,
+    /// Where the sound was as the look was asked for.
+    export at: Vec3,
+    /// How far from its place it seems to be, and the energy of each tone against that of a free sound
+    /// from there.
+    export aside: Vec3,
+    export tones: Vec3,
+    /// The energy of its echo for each tone, and of that the part that comes early.
+    export echo: Vec3,
+    export early: Float32,
+    /// How many seconds the echo takes to fade to a millionth.
+    export rings: Vec3,
+}
+
+/// The first echoes from one side of the world: their energy, and how many meters longer their way is.
+export type EchoSide = { export energy: Float32, export late: Float32 }
+
+/// A sound the rays know.
+type Way = {
+    id: Int64,
+    at: Vec3,
+    /// The corners it bends around, from the ear on.
+    bend: Array<Vec3>,
+    /// Whether nothing stands between it and the ear.
+    free: Bool,
+    seems: Vec3,
+    tones: Vec3,
+    echo: Vec3,
+    early: Float32,
+    /// The time of the echo, weighted by its energy.
+    time: Vec3,
+    /// Whether an echo of it was heard before.
+    known: Bool,
+}
+
+/// A way from a place to the place `to`, and whether a door has not shut it.
+type Link = { to: Int64, long: Float32, open: Bool }
+
+export type Rays = {
+    walls: Walls,
+    ways: Array<Way>,
+    sides: Array<EchoSide>,
+    seed: Int64,
+    /// Where the ear was at the last look.
+    was: Vec3,
+    turns: Int64,
+    places: Array<Vec3>,
+    links: Array<Array<Link>>,
+    /// Boxes of what moved lately, and for how many more looks the map grows around them.
+    moved: Array<Box<Float32, 3>>,
+    fresh: Int64,
+}
+
+/// The most places of the map.
+fn most() -> Int64 { return 600 }
+
+fn none() -> Vec3 { return [0.0, 0.0, 0.0] }
+
+fn noSides() -> Array<EchoSide> { return Array.filled(6, EchoSide { energy: 0.0, late: 0.0 }) }
+
+impl Rays {
+    fn of(walls: Array<Wall>) -> Rays {
+        return Rays {
+            walls: Walls.of(walls),
+            ways: [],
+            sides: noSides(),
+            seed: 7,
+            was: none(),
+            turns: 0,
+            places: [],
+            links: [],
+            moved: [],
+            fresh: 0,
+        }
+    }
+
+    fn random(modify self) -> Float32 {
+        self.seed = (self.seed * 1103515245 + 12345) & 1073741823
+        return Float32(self.seed >> 6) / 16777216.0
+    }
+
+    /// A direction with no side more likely than another.
+    fn anywhere(modify self) -> Vec3 {
+        let y = self.random() * 2.0 - 1.0
+        let a = Float64(self.random()) * 2.0 * pi()
+        let r = (1.0 - y * y).sqrt()
+        return [Float32(cos(a)) * r, y, Float32(sin(a)) * r]
+    }
+
+    /// Takes the place of each sound that plays, and forgets the others.
+    fn follow(modify self, sounds: Array<Sounding>) {
+        let mut before: Map<Int64, Int64> = [:]
+        for w in 0..self.ways.length { before[self.ways[w].id] = w }
+        let mut ways: Array<Way> = []
+        for s in sounds {
+            if let Some(w) = before[s.id] {
+                let mut way = self.ways[w].copy()
+                way.at = s.at
+                ways.push(way)
+                continue
+            }
+            ways.push(Way {
+                id: s.id,
+                at: s.at,
+                bend: [],
+                free: false,
+                seems: s.at,
+                tones: Vec3.all(1.0),
+                echo: none(),
+                early: 0.0,
+                time: none(),
+                known: false,
+            })
+        }
+        self.ways = ways
+    }
+
+    /// Looks for the ways of all sounds, and listens for their echoes.
+    fn search(modify self, ear: Vec3) {
+        let count = self.ways.length
+        let keep = Float32(exp(-4.0 / Float64(looks())))
+        let mut echo: Array<Vec3> = Array.filled(count, none())
+        let mut time: Array<Vec3> = Array.filled(count, none())
+        let zero: Float32 = 0.0
+        let mut early = Array.filled(count, zero)
+        let mut sides = noSides()
+        let share = 4.0 * Float32(count) / Float32(rayCount())
+        for w in 0..count {
+            self.check(w, ear, false)
+        }
+        self.turns += 1
+        self.was = ear
+        self.explore(ear)
+        if self.fresh > 0 { self.fresh -= 1 }
+        if self.ways.any(w -> !w.free) {
+            self.route(ear)
+            for w in 0..count {
+                if self.due(w) { self.check(w, ear, true) }
+            }
+        }
+        for _ in 0..rayCount() {
+            let start = self.anywhere()
+            let mut way = start
+            let mut from = ear
+            let mut gone: Float32 = 0.0
+            let mut left = Vec3.all(1.0)
+            for turn in 0..40 {
+                let Some(met) = self.walls.near.first(Ray.between(from, from + way), 200.0) else {
+                    break
+                }
+                let out = met.hit.normal
+                if out.dot(way) >= 0.0 { break }
+                let spot = met.hit.at + out * 0.01
+                gone += met.hit.distance
+                left = left.times(Vec3.all(1.0) - self.walls.made[met.index].soak)
+                // Air takes high tones.
+                left.z = left.z * Float32(exp(Float64(met.hit.distance) * -0.008))
+                let w = Int64(self.random() * Float32(count)) % count
+                let to = self.ways[w].at - spot
+                let far = to.length()
+                let slope = out.dot(to) / max(far, 0.01)
+                if slope > 0.0 && self.walls.clear(spot, self.ways[w].at) {
+                    let near = max(far, 0.7)
+                    let come = left * (share * slope / (near * near))
+                    let long = gone + far
+                    echo[w] = echo[w] + come
+                    time[w] = time[w] + come * long
+                    let more = long - (self.ways[w].at - ear).length()
+                    if more < 20.0 {
+                        early[w] += come.y
+                        let side = sideOf(start)
+                        sides[side].energy += come.y
+                        sides[side].late += come.y * more
+                    }
+                }
+                if left.x + left.y < 0.0002 { break }
+                from = spot
+                // Half of it leaves as from a mirror, and half in any direction.
+                let mirror = way - out * (2.0 * out.dot(way))
+                way = if self.random() < 0.5 {
+                    mirror
+                } else {
+                    (out + self.anywhere() * 0.999).unit()
+                }
+            }
+        }
+        for w in 0..count {
+            self.arrive(w, ear)
+            let k: Float32 = if !self.ways[w].known { 1.0 } else { 1.0 - keep }
+            self.ways[w].known = true
+            self.ways[w].echo = self.ways[w].echo.mix(echo[w], k)
+            self.ways[w].time = self.ways[w].time.mix(time[w], k)
+            self.ways[w].early += (early[w] - self.ways[w].early) * k
+        }
+        for s in 0..6 {
+            self.sides[s].energy += (sides[s].energy - self.sides[s].energy) * (1.0 - keep)
+            self.sides[s].late += (sides[s].late - self.sides[s].late) * (1.0 - keep)
+        }
+    }
+
+    fn long(self, ear: Vec3, bend: Array<Vec3>, at: Vec3) -> Float32 {
+        let mut from = ear
+        let mut sum: Float32 = 0.0
+        for p in bend {
+            sum += (p - from).length()
+            from = p
+        }
+        return sum + (at - from).length()
+    }
+
+    /// Finds places a person could stand in, near ones close together and far ones less so, and
+    /// links those that see each other. So a door is found by the places on both of its sides.
+    fn explore(modify self, ear: Vec3) {
+        // Doors and corners stand beside the edges of solids.
+        for _ in 0..16 {
+            let b = self.edged()
+            let size = b.high - b.low
+            let mut p = b.low + [
+                size.x * self.random(), size.y * self.random(), size.z * self.random(),
+            ]
+            let along = Int64(self.random() * 3.0) % 3
+            let off = 0.1 + 0.4 * self.random()
+            if along != 0 { p.x = if self.random() < 0.5 { b.low.x - off } else { b.high.x + off } }
+            if along != 1 { p.y = if self.random() < 0.5 { b.low.y - off } else { b.high.y + off } }
+            if along != 2 { p.z = if self.random() < 0.5 { b.low.z - off } else { b.high.z + off } }
+            if self.within(p) && self.outside(p) { self.stand(p, -1, self.apart(ear, p)) }
+        }
+        for turn in 0..12 {
+            let n = self.places.length
+            let source = if turn == 0 || n == 0 {
+                -1
+            } else if turn <= self.ways.length && turn < 6 {
+                -1
+            } else {
+                self.narrow()
+            }
+            let from = if source >= 0 {
+                self.places[source]
+            } else if turn == 0 || n == 0 {
+                ear
+            } else {
+                self.ways[turn - 1].at
+            }
+            let way = self.anywhere()
+            let mut far: Float32 = 15.0
+            if let Some(met) = self.walls.near.first(Ray.between(from, from + way), far) {
+                far = met.hit.distance
+            } else if self.random() > 0.25 {
+                continue
+            }
+            let p = from + way * (far * self.random() * 0.95)
+            if self.within(p) { self.stand(p, source, self.apart(ear, p)) }
+        }
+    }
+
+    /// The box of a solid to look beside: often of one that moved lately.
+    fn edged(modify self) -> Box<Float32, 3> {
+        if self.fresh > 0 && self.random() < 0.5 {
+            return self.moved[Int64(self.random() * Float32(self.moved.length)) % self.moved.length]
+        }
+        let n = self.walls.bodies.length
+        return self.walls.bodies[Int64(self.random() * Float32(n)) % n].bounds()
+    }
+
+    /// How far from each other places may be: less near the ear and the sounds.
+    fn apart(self, ear: Vec3, p: Vec3) -> Float32 {
+        let mut near = (p - ear).length()
+        for w in self.ways { near = min(near, (w.at - p).length()) }
+        return clamp(near * 0.35, 1.5, 12.0)
+    }
+
+    /// Whether `p` is in no solid: from inside of one, a ray meets the back of its surface.
+    fn outside(modify self, p: Vec3) -> Bool {
+        let way = self.anywhere()
+        return match self.walls.near.first(Ray.between(p, p + way), 200.0) {
+            Some(met) => met.hit.distance > 0.0 && met.hit.normal.dot(way) < 0.0,
+            None => true,
+        }
+    }
+
+    /// Whether it is the turn of this sound: four are looked at closely in each look.
+    fn due(self, w: Int64) -> Bool {
+        return (w + self.turns) % max((self.ways.length + 3) / 4, 1) == 0
+    }
+
+    fn within(self, p: Vec3) -> Bool {
+        let (a, b) = (self.walls.around.low, self.walls.around.high)
+        return p.x > a.x && p.y > a.y && p.z > a.z && p.x < b.x && p.y < b.y + 2.0 && p.z < b.z
+    }
+
+    /// A place to go on from: of a few, the one that sees the fewest others. Rooms and doors see few,
+    /// and the open sky many.
+    fn narrow(modify self) -> Int64 {
+        let n = self.places.length
+        let mut best = Int64(self.random() * Float32(n)) % n
+        for _ in 0..3 {
+            let i = Int64(self.random() * Float32(n)) % n
+            if self.links[i].length < self.links[best].length { best = i }
+        }
+        return best
+    }
+
+    /// Takes `p` in unless a place less than `apart` away sees it. A place that joins two with no short
+    /// way between them is taken in anyway: it stands in a door or at a corner.
+    fn stand(modify self, p: Vec3, from: Int64, apart: Float32) {
+        let reach = max(apart * 3.0, 9.0)
+        let mut around: Array<(Float32, Int64)> = []
+        for i in 0..self.places.length {
+            let d = (self.places[i] - p).length()
+            if d < reach { around.push((d, i)) }
+        }
+        let near = around.sortWith((a, b) -> if a.0 < b.0 { -1 } else if a.0 > b.0 { 1 } else { 0 })
+        let mut links: Array<Link> = []
+        let mut close = false
+        if from >= 0 {
+            let d = (self.places[from] - p).length()
+            close = d < apart
+            links.push(Link { to: from, long: d, open: true })
+        }
+        for k in 0..near.length {
+            if k >= 24 { break }
+            let (d, i) = near[k]
+            if i == from { continue }
+            if self.walls.clear(p, self.places[i]) {
+                if d < apart { close = true }
+                links.push(Link { to: i, long: d, open: true })
+            }
+        }
+        let n = self.places.length
+        if n >= most() || close && !self.joins(links) { return }
+        for l in links { self.links[l.to].push(Link { to: n, long: l.long, open: true }) }
+        self.places.push(p)
+        self.links.push(links)
+    }
+
+    /// Whether two of `links` have no way between them of one or two steps.
+    fn joins(self, links: Array<Link>) -> Bool {
+        if links.length < 2 { return false }
+        let mut near = Array.filled(self.places.length, false)
+        let first = links[0].to
+        near[first] = true
+        for a in self.links[first] {
+            if !a.open { continue }
+            near[a.to] = true
+            for b in self.links[a.to] {
+                if b.open { near[b.to] = true }
+            }
+        }
+        return links.any(l -> !near[l.to])
+    }
+
+    /// The places nearest to `p` that it sees, and how far they are.
+    fn sees(modify self, p: Vec3, most: Int64) -> Array<(Int64, Float32)> {
+        let mut around: Array<(Float32, Int64)> = []
+        for i in 0..self.places.length {
+            let d = (self.places[i] - p).length()
+            if d < 30.0 { around.push((d, i)) }
+        }
+        let near = around.sortWith((a, b) -> if a.0 < b.0 { -1 } else if a.0 > b.0 { 1 } else { 0 })
+        let mut out: Array<(Int64, Float32)> = []
+        for k in 0..near.length {
+            if k >= 60 || out.length >= most { break }
+            let (d, i) = near[k]
+            if self.walls.clear(p, self.places[i]) { out.push((i, d)) }
+        }
+        return out
+    }
+
+    /// The shortest way from place to place, for each sound the ear does not see.
+    fn route(modify self, ear: Vec3) {
+        let n = self.places.length
+        let never: Float32 = 1000000.0
+        let mut long = Array.filled(n, never)
+        let mut back = Array.filled(n, -1)
+        let mut next: Array<Int64> = []
+        for s in self.sees(ear, 12) {
+            long[s.0] = s.1
+            next.push(s.0)
+        }
+        let mut at = 0
+        while at < next.length {
+            let i = next[at]
+            at += 1
+            for l in self.links[i] {
+                if l.open && long[i] + l.long < long[l.to] - 0.001 {
+                    long[l.to] = long[i] + l.long
+                    back[l.to] = i
+                    next.push(l.to)
+                }
+            }
+        }
+        for w in 0..self.ways.length {
+            if self.ways[w].free || !self.due(w) { continue }
+            let goal = self.ways[w].at
+            let mut best = if self.ways[w].bend.length > 0 {
+                self.long(ear, self.ways[w].bend, goal) - 0.05
+            } else {
+                never
+            }
+            let mut last = -1
+            for s in self.sees(goal, 12) {
+                if long[s.0] + s.1 < best {
+                    best = long[s.0] + s.1
+                    last = s.0
+                }
+            }
+            if last < 0 { continue }
+            let mut bend: Array<Vec3> = []
+            while last >= 0 {
+                bend.push(self.places[last])
+                last = back[last]
+            }
+            let mut ordered: Array<Vec3> = []
+            while let Some(p) = bend.pop() { ordered.push(p) }
+            self.ways[w].bend = ordered
+        }
+    }
+
+    fn open(modify self, a: Vec3, p: Vec3, b: Vec3) -> Bool {
+        return self.walls.clear(a, p) && self.walls.clear(p, b)
+    }
+
+    /// Keeps the way it knows if it is still open, and pulls it tight around the corners.
+    fn check(modify self, w: Int64, ear: Vec3, pull: Bool) {
+        let at = self.ways[w].at
+        self.ways[w].free = self.walls.clear(ear, at)
+        if self.ways[w].free {
+            self.ways[w].bend = []
+            return
+        }
+        let mut bend = self.ways[w].bend.copy()
+        // Around a corner that the ear just passed, its last place is on the way.
+        let before = if bend.length > 0 { bend[0] } else { at }
+        if !self.walls.clear(ear, before)
+                && bend.length < 30
+                && self.walls.clear(self.was, before) {
+            bend = after(self.was, bend)
+        }
+        let mut from = ear
+        for p in bend {
+            if !self.walls.clear(from, p) {
+                bend = []
+                break
+            }
+            from = p
+        }
+        if bend.length > 0 && !self.walls.clear(from, at) { bend = [] }
+        if !pull {
+            self.ways[w].bend = bend
+            return
+        }
+        for _ in 0..3 {
+            let mut i = 0
+            while i < bend.length {
+                let a = if i == 0 { ear } else { bend[i - 1] }
+                let b = if i + 1 < bend.length { bend[i + 1] } else { at }
+                // A corner that is none any more.
+                if self.walls.clear(a, b) {
+                    bend.removeAt(i)
+                    continue
+                }
+                let line = b - a
+                let t = clamp((bend[i] - a).dot(line) / line.dot(line), 0.0, 1.0)
+                // Toward the straight line as far as the walls let it, in all three directions and in each.
+                for axis in 0..4 {
+                    let p = bend[i]
+                    let to = a + line * t - p
+                    let by = if axis == 0 {
+                        to
+                    } else if axis == 1 {
+                        [0.0, to.y, 0.0]
+                    } else if axis == 2 {
+                        [to.x, 0.0, 0.0]
+                    } else {
+                        [0.0, 0.0, to.z]
+                    }
+                    let mut step: Float32 = 1.0
+                    for _ in 0..6 {
+                        let q = p + by * step
+                        if shorter(a, q, p, b) && self.open(a, q, b) {
+                            bend[i] = q
+                            break
+                        }
+                        step = step * 0.5
+                    }
+                }
+                let q = bend[i] + self.anywhere() * (0.4 * self.random())
+                if shorter(a, q, bend[i], b) && self.open(a, q, b) { bend[i] = q }
+                i += 1
+            }
+        }
+        // One corner may do for two that hold each other in place.
+        for i in 0..bend.length - 1 {
+            let a = if i == 0 { ear } else { bend[i - 1] }
+            let b = if i + 2 < bend.length { bend[i + 2] } else { at }
+            let whole = (bend[i] - a).length() + (bend[i + 1] - bend[i]).length()
+                + (b - bend[i + 1]).length()
+            for k in 0..6 {
+                let q = bend[i + k % 2] + self.anywhere() * (1.2 * self.random())
+                if (q - a).length() + (b - q).length() < whole && self.open(a, q, b) {
+                    bend[i] = q
+                    bend.removeAt(i + 1)
+                    break
+                }
+            }
+            if i + 2 >= bend.length { break }
+        }
+        self.ways[w].bend = bend
+    }
+
+    /// What comes straight, around and through, as one sound from one place.
+    fn arrive(modify self, w: Int64, ear: Vec3) {
+        let at = self.ways[w].at
+        let d = (at - ear).length()
+        let free = d < 0.02 || self.ways[w].free
+        if free {
+            self.ways[w].seems = at
+            self.ways[w].tones = Vec3.all(1.0)
+            return
+        }
+        let near = max(d, 0.5)
+        let wall = self.walls.through(ear, at) * (1.0 / (near * near))
+        if self.ways[w].bend.length == 0 {
+            self.ways[w].seems = at
+            self.ways[w].tones = wall * (near * near)
+            return
+        }
+        let long = self.long(ear, self.ways[w].bend, at)
+        let more = Float64(long - d)
+        let bent = bends(more) * (1.0 / (long * long))
+        // A corner close to the ear says little of where the sound comes from: what counts is where the
+        // way is after 1.5 m.
+        let mut ahead = at
+        let mut from1 = ear
+        let mut left: Float32 = 1.5
+        for p in after(ear, self.ways[w].bend) {
+            let d1 = (p - from1).length()
+            if d1 >= left {
+                ahead = from1 + (p - from1) * (left / d1)
+                left = -1.0
+                break
+            }
+            left -= d1
+            from1 = p
+        }
+        if left > 0.0 { ahead = from1 + (at - from1).unit() * left }
+        let (a, b) = ((ahead - ear).unit(), (at - ear).unit())
+        let (ea, eb) = (bent.x + bent.y + bent.z, wall.x + wall.y + wall.z)
+        let from = (a * ea + b * eb).unit()
+        self.ways[w].seems = ear + from * long
+        self.ways[w].tones = (bent + wall) * (long * long)
+    }
+}
+
+impl Scout for Rays {
+    /// Moves solids, and opens or shuts the ways of the map that pass them.
+    fn shift(modify self, shifts: Array<Shift>) {
+        let changed = self.walls.shift(shifts)
+        if changed.length == 0 { return }
+        let boxes = changed.map(b -> b.grown(0.02))
+        for i in 0..self.places.length {
+            for k in 0..self.links[i].length {
+                let to = self.links[i][k].to
+                let (a, b) = (self.places[i], self.places[to])
+                // Each way stands in the map twice.
+                if to > i && boxes.any(box -> crosses(box, a, b)) {
+                    let open = self.walls.clear(a, b)
+                    self.links[i][k].open = open
+                    for back in 0..self.links[to].length {
+                        if self.links[to][back].to == i { self.links[to][back].open = open }
+                    }
+                }
+            }
+        }
+        self.moved = changed
+        self.fresh = looks()
+    }
+
+    fn straight(self, at: Vec3, ear: Vec3) -> Vec3 {
+        return if self.walls.clear(at, ear) { Vec3.all(1.0) } else { self.walls.through(ear, at) }
+    }
+
+    fn look(modify self, asked: consume Glance) -> Seen {
+        self.shift(asked.shifts)
+        self.follow(asked.sounds)
+        let ear = asked.ear
+        if self.walls.any() && self.ways.length > 0 {
+            self.search(ear)
+        } else {
+            for w in 0..self.ways.length {
+                self.ways[w].seems = self.ways[w].at
+                self.ways[w].tones = Vec3.all(1.0)
+                self.ways[w].echo = none()
+                self.ways[w].early = 0.0
+            }
+        }
+        return Seen {
+            sounds: self.ways.map(w -> found(w, ear)),
+            sides: self.sides.copy(),
+        }
+    }
+}
+
+/// What is told of a sound.
+fn found(w: Way, ear: Vec3) -> Found {
+    let d = (w.at - ear).length()
+    return Found {
+        id: w.id,
+        at: w.at,
+        aside: w.seems - w.at,
+        tones: w.tones,
+        echo: w.echo,
+        early: w.early,
+        rings: [
+            ring(w.time.x, w.echo.x, d),
+            ring(w.time.y, w.echo.y, d),
+            ring(w.time.z, w.echo.z, d),
+        ],
+    }
+}
+
+/// Whether the line from `a` to `b` passes `box`.
+fn crosses(box: Box<Float32, 3>, a: Vec3, b: Vec3) -> Bool {
+    if box.holds(a) || box.holds(b) { return true }
+    let long = (b - a).length()
+    if long < 0.0001 { return false }
+    return match box.hit(Ray.between(a, b)) {
+        Some(met) => met.distance <= long,
+        None => false,
+    }
+}
+
+/// The mean time of an echo that fades evenly is a 13.8th of the time to a millionth.
+fn ring(time: Float32, energy: Float32, d: Float32) -> Float32 {
+    if energy < 0.0000001 { return 0.0 }
+    return (time / energy - d) / 343.0 * 13.8
+}
+
+fn sideOf(v: Vec3) -> Int64 {
+    let (x, y, z) = (v.x * v.x, v.y * v.y, v.z * v.z)
+    if x >= y && x >= z { return if v.x > 0.0 { 0 } else { 1 } }
+    if z >= y { return if v.z > 0.0 { 2 } else { 3 } }
+    return if v.y > 0.0 { 4 } else { 5 }
+}
+
+fn shorter(a: Vec3, q: Vec3, p: Vec3, b: Vec3) -> Bool {
+    return (q - a).length() + (b - q).length() < (p - a).length() + (b - p).length() - 0.0001
+}
+
+fn bends(more: Float64) -> Vec3 {
+    return [around(more, 250.0), around(more, 1000.0), around(more, 4000.0)]
+}
+
+/// The energy of a tone that goes `more` meters further around an edge (Kurze and Anderson 1971).
+fn around(more: Float64, hertz: Float64) -> Float32 {
+    let n = 2.0 * (if more > 0.0 { more } else { 0.0 }) * hertz / 343.0
+    let x = (2.0 * pi() * n).sqrt()
+    let less = if x < 0.01 { 5.0 } else { 5.0 + 20.0 * log10(x / tanh(x)) }
+    return Float32(exp((if less > 30.0 { 30.0 } else { less }) * -0.2302585))
+}
+
+fn after(p: Vec3, rest: Array<Vec3>) -> Array<Vec3> {
+    let mut out: Array<Vec3> = [p]
+    for q in rest { out.push(q) }
+    return out
+}

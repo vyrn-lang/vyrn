@@ -103,6 +103,7 @@ fn siteAssets() -> Array<StaticFile> {
     let mut out: Array<StaticFile> = [
         copied("wasi-min.js", "web/wasi-min.js"),
         copied("vyrn-gpu.js", "web/vyrn-gpu.js"),
+        copied("vyrn-microphone.js", "web/vyrn-microphone.js"),
         copied("vyrn-sound.js", "web/vyrn-sound.js"),
         copied("vyrn-nav.js", "web/vyrn-nav.js"),
         copied("vyrn-dom.js", "web/vyrn-dom.js"),

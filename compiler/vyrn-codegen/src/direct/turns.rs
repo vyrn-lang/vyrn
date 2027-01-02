@@ -316,6 +316,18 @@ impl<'p> Fn_<'_, 'p> {
         .ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
         for (n, p) in out.body.params.iter().zip(&params) {
+            // A value in locals gets an address for the call.
+            if let (Some((Place::Words(_), _)), Some(l)) = (
+                self.core_place(*n),
+                self.cx.flat(&p.ty).map(|f| f.layout.clone()),
+            ) {
+                let a = b.addr_local();
+                let at = b.alloc(l.size, l.align);
+                b.slot(at).ins(&Instruction::LocalSet(a));
+                self.core_words_into(b, *n, a, line)?;
+                b.ins(&Instruction::LocalGet(a));
+                continue;
+            }
             self.core_val(m, b, &Val::Name(*n), &p.ty, line)?;
         }
         for p in out.parts.iter().flat_map(|p| &p.spans) {
@@ -552,9 +564,9 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     /// Pushes the address of, or for a word the word at, the fields `path` of the value of type
-    /// `ty` in local `v`.
+    /// `ty` in local `v`. The last may be the length of an array or a text.
     fn project(
-        &self,
+        &mut self,
         b: &mut Frame,
         v: u32,
         ty: &Type,
@@ -563,7 +575,16 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         b.ins(&Instruction::LocalGet(v));
         let (mut ty, mut off) = (ty.clone(), 0);
-        for f in path {
+        for (k, f) in path.iter().enumerate() {
+            if length_ty(f, &self.cx.resolve(&ty)).is_some() {
+                match self.cx.repr(&ty, line)? {
+                    Repr::Scalar(_) if k == 0 => {}
+                    Repr::Scalar(_) => _ = b.ins(&self.cx.load(&ty, off)),
+                    _ => self.core_step(b, Some(off)),
+                }
+                self.length_of(b, &ty, f, line)?;
+                return Ok(());
+            }
             let (at, fty) = self.field_of(&ty, f, line)?;
             (ty, off) = (fty, off + at);
         }

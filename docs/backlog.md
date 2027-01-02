@@ -37,8 +37,11 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 
 - A difference with a lower bound is not exact for `Int64`. Open: `fn f(n: Pos) -> Nat { return Nat(n - 1) }`, with `Pos` `value > 0` and `Nat` `value >= 0`, keeps the check: `vyrn why --cost` says "`n` is a parameter, so the function cannot know what its callers pass". `x - c`, with `c > 0`, is exact where the lower bound shows `x >= MIN + c`; no upper bound is needed. `x + c` is symmetric.
 
+- The proofs of a long function take seconds. Open: `compiler/vyrn-cli/tests/fuzzing` writes a `main` of about 100 lines with nested `if`, `for` and `while` over one array that takes up to 3.4 s to compile, in `bodyproof::Walk::path`, and 0.1 s with `VYRN_CHECKS=keep`.
+
 ## Lowering
 
+- A binding of a union of values with rules cannot start from a call that returns one member. Open: with `type Soft = "soft"`, `type Solid = "solid"`, `type Kind = Soft | Solid` and `fn one() -> Soft`, `let x: Kind = one()` in a `match` arm passes `vyrn check`, and `vyrn run` says "direct backend: no lowering for the body". `let x: String = one()` runs.
 - A generic refinement type. Open: `type NonEmpty<T> = Array<T> where value.length > 0` is refused with "`NonEmpty` is a refinement type, so it takes no type parameter `T`". `ctor::constructors` writes the check of a generic record alone.
 - A plain record as a field of a generic record with a rule. Open: with `type Two<T> = { a: T, n: Int64 } where n <= 3`, `type Plain = { a: String, n: Int64 }` and `type Box = { two: Two<String> }`, `Box { two: p }` for a `p: Plain` is refused with "expected Two<String>, found Plain". It is accepted, and its rule checked at run time, where `Two` takes no parameter, and `f(p)` for a `Two<String>` parameter is accepted in both.
 - An operator coerces no variable into a refinement operand. Open: with `type Pos = Int64 where value > 0` and `impl Mul for M { fn mul(self, k: Pos) -> M { .. } }` as `M`'s one impl, `m.mul(n)` for an `n: Int64` checks `n` at run time as any argument, and `m * n` is refused with "no `impl Mul for M` takes Int64". A literal works in both. `Checker::read_literal` is where the operand would be read; the core then has to check it where it lowers the operator.
@@ -99,7 +102,6 @@ The rewrite of map keys above has a speed or size reason behind it today, so it 
 
 - Std checked once, the stored core (row 1, slice 4b). A warm build still parses, types and places every reached std body: no core body is stored (`git grep -n -i 'core bod' compiler/vyrn-frontend/src/artifacts.rs` prints nothing). Estimated warm build 0.95 to 0.99 (BC, #261), a guess until 4b measures its own codec. The probe of a binary codec on site/export's rows decides it.
 - Cost per reached std function (row 1a). 5.3 allocations per `vyrn check` after #430. Left, each a type change: `Function.params` inline (it is `Vec<Param>`, `compiler/vyrn-frontend/src/ast.rs`), `Judgment.frames` and its state vectors (`compiler/vyrn-frontend/src/movecheck.rs`), the placer's effects. Measure with `compiler_scaling` and `check-allocs.sh`.
-- Eisel-Lemire for large exponents (row 6). `pow5` covers `k` in 0 to 27 only (`std/numbers.vyrn`), so 1,421 of 12,416 random-bit doubles take the digit path, about 6.0G fuel on FJ's input. Needs a 1,302-word power table, which Vyrn spells only as a constant-table form (a user decision) or a homed `pow5x128` intrinsic.
 - Regex literal prefilter (row 14). `nextMatch` runs the DFA from every start with no literal scan first (`std/regex.vyrn`). Rust `regex` and Hyperscan get most of their lead from memchr, memmem and Teddy. Needs a bench first: regexredux plus a rebar slice, with Bun and Node beside.
 
 ## Const generics, higher-kinded and value types (`docs/design/hkt.md`)
@@ -122,7 +124,6 @@ Steps 1, 2 and 4 have landed: `std-names.tsv` and `postulates.tsv` pin the count
 
 Prep tracks 3 to 7 have landed: `free` tells a literal and an arena block by the class word (`std/runtime.vyrn`); layout lives in `compiler/vyrn-frontend/src/layout.rs`; builtin rows state length effects (`prelude/resizes.rs`); the heap starts at `STATICS_LIMIT` (`compiler/vyrn-codegen/src/wasm.rs`); Winch was measured and declined (`docs/decisions.md`, "No Winch for `vyrn run` or `vyrn test`").
 
-- The awaiting arena as two words (prep track 2). `arenaSwap` packs the chunk in the low half of an `Int64` and the next free byte in the high half (`std/runtime.vyrn`). Licence: manifest rows explained, residue, fuel.
 - Arenas from Goose (section 3, stages 2 to 4). `arrGrow` grows by copying into a new block with no arena-top test (`std/runtime.vyrn`), and `arena_route` serves only a written `region` (`direct.rs`). Arena-top growth, placer-assigned scope arenas, then destination arenas, each licensed by allocs, fuel, the residue ratchet on both engines, shapesweep and the bench table.
 - The native route and the pointer-width `Addr` type (prep track 1). No `type Addr` in std (`git grep -n 'type Addr' std` prints nothing). Max decided on 2026-12-09: LLVM textual IR through clang, replacing wasm2c when it wins, and no LLVM work yet. Track 1 waits for that work to start.
 - Live reload for `vyrn dev` (section 4). Append-only data addresses and a layout fingerprint; today a rebuild restarts the instance (`docs/decisions.md`, "A `vyrn dev` rebuild restarts the server instance").

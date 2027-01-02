@@ -516,6 +516,9 @@ fn wants_space(
 
 fn print(text: &Text, style: &Style) -> String {
     let n = text.items.len();
+    if n == 0 {
+        return String::new();
+    }
     let roles = compute_roles(text);
     // Whether a space goes before an item on the line of the one before it, whether a `;`
     // goes, and whether an item is in the `<..>` of a type.

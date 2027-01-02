@@ -2157,6 +2157,10 @@ rules! {
         fix "write a record of what `{p}` answers"
         fix "declare a union of the types, `type U = A | B`, whose JSON names each";
     NotCodable { shown, off } "`{shown}` cannot decode into `{off}` (not a codable type)";
+    NotMakeable { name, off }
+        "`{name}` cannot make a value of `{off}`: it makes numbers, `Bool`, `String`, and \
+        records, tuples, unions, `Option`, `Result`, arrays and maps of them"
+        fix "write a function that calls `{name}` for each part and builds the value";
     LambdaArgArity { got, callee, n, want }
         "this lambda takes {got} parameter(s), but `{callee}` argument {n} expects {want}";
     LambdaReturns { t, callee, r }

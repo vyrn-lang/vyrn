@@ -1058,6 +1058,7 @@ fn exported_only_to(
 ) -> Rule {
     let importers = importers(to, exporter, importer, opts);
     let target = spoken(importer, exporter, opts);
+    let name = unprefixed(name);
     rule!(ExportedOnlyTo, name, target, importers)
 }
 
@@ -1277,6 +1278,29 @@ pub const VALIDATORS: &[(&str, &str)] = &[
     ("checkRules", "validation$ruleChecks"),
     ("rulesOf", "validation$ruleLists"),
 ];
+
+/// The reserved prefix of `std/test/values`' declarations.
+pub const VALUES_PREFIX: &str = "values$";
+
+/// The `std/test/values` generator that writes `anyValue`, under its reserved name.
+pub const VALUE_MAKERS: &str = "values$valueMakers";
+
+/// The functions of `std/test/values` that `vyrn test` calls around each run of a test,
+/// which a test host exports ([`crate::bodies::lift`]).
+pub const CASE_CALLS: &[&str] = &[
+    CASE_BEGIN,
+    CASE_GIVE,
+    CASE_RENEW,
+    CASE_FORGET,
+    CASE_WORD,
+    CASE_TEXT,
+];
+pub const CASE_BEGIN: &str = "values$caseBegin";
+pub const CASE_GIVE: &str = "values$caseGive";
+pub const CASE_RENEW: &str = "values$caseRenew";
+pub const CASE_FORGET: &str = "values$caseForget";
+pub const CASE_WORD: &str = "values$caseWord";
+pub const CASE_TEXT: &str = "values$caseText";
 
 /// The calls that need `std/validation`: each of [`VALIDATORS`], and `fromJson`, whose
 /// decoders report failed rules with it.
@@ -2038,6 +2062,16 @@ pub const RT_MODULES: &[RtModule] = &[
         global: true,
         entries: Entries::Named(&[PLANNING, PLAN_WITH, PLAN_BEGIN, PLAN_TEXT]),
     },
+    // The values of a property test. What its generator writes calls it, and so does
+    // `vyrn test`.
+    RtModule {
+        spec: "std/test/values",
+        prefix: VALUES_PREFIX,
+        desugared: &[],
+        always: false,
+        global: true,
+        entries: Entries::Every,
+    },
     // The file system, in a program that imports it.
     RtModule {
         spec: "std/files",
@@ -2182,13 +2216,21 @@ pub fn routed_builtin(name: &str, gen_host: bool) -> Option<&'static str> {
         .filter(|_| gen_host)
 }
 
+/// The generator that writes the intrinsic `name` for each type argument.
+pub fn written_by(name: &str) -> Option<&'static str> {
+    match crate::prelude::intrinsic_op(name)?.spec {
+        crate::prelude::Spec::Written(g) => Some(g),
+        _ => None,
+    }
+}
+
 /// Returns the function a builtin call calls where its argument's type or name
 /// names the callee, and the arguments it hands on; `None` for any other call.
 /// `ty_of` answers an argument's static type.
 ///
 /// `contractOf(C)` calls the entry `vyrn-genwasm` appends for `C` and hands on
 /// nothing. `toJson(x)` calls what [`JSON_ENCODERS`] wrote for `x`'s type, and
-/// `fromJson<T>(s)` what [`JSON_DECODERS`] wrote for `T`; so do [`VALIDATORS`]. The builder and the
+/// `fromJson<T>(s)` what [`JSON_DECODERS`] wrote for `T`; so do [`VALIDATORS`] and [`written_by`]. The builder and the
 /// emitter treat it as a call only where the program declares it.
 pub fn routed_callee<'e>(
     name: &str,
@@ -2205,7 +2247,10 @@ pub fn routed_callee<'e>(
             Some((crate::gen::derived_name(JSON_DECODERS, t), args))
         }
         (_, [Arg::Type(t)], _) => {
-            let (_, g) = VALIDATORS.iter().find(|(n, _)| *n == name)?;
+            let g = match VALIDATORS.iter().find(|(n, _)| *n == name) {
+                Some((_, g)) => g,
+                None => written_by(name)?,
+            };
             Some((crate::gen::derived_name(g, t), args))
         }
         _ => None,

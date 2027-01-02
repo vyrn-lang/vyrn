@@ -1,5 +1,6 @@
 /* An SDL 3 whose speakers write what they play to the file $HEARD. They take 1024 frames every
-   60 ms, which is a third of the real speed, so a busy machine does not miss one. */
+   60 ms, which is a third of the real speed, so a busy machine does not miss one. Its microphone has
+   heard 600,000 samples as it opens, and sample n is n % 1024 / 1024. */
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdbool.h>
@@ -17,6 +18,7 @@ static pthread_t g_plays;
 static volatile bool g_open;
 static pthread_mutex_t g_lock;
 static sem_t g_semaphore;
+static int g_taken;
 
 static void* plays(void* stream) {
     while (g_open) {
@@ -37,6 +39,7 @@ uint64_t SDL_GetTicksNS(void) {
 }
 void* SDL_OpenAudioDeviceStream(uint32_t device, const int* spec, Callback give, void* none) {
     (void)none;
+    if (device == 0xfffffffeu) return spec[0] == 0x8120 && spec[1] == 1 && spec[2] == 48000 ? &g_taken : NULL;
     if (device != 0xffffffffu || spec[0] != 0x8120 || spec[1] != 2 || spec[2] != 48000) return NULL;
     pthread_mutexattr_t again;
     pthread_mutexattr_init(&again);
@@ -47,11 +50,12 @@ void* SDL_OpenAudioDeviceStream(uint32_t device, const int* spec, Callback give,
     return &g_lock;
 }
 bool SDL_ResumeAudioStreamDevice(void* stream) {
+    if (stream == &g_taken) return true;
     g_open = true;
     return pthread_create(&g_plays, NULL, plays, stream) == 0;
 }
 void SDL_DestroyAudioStream(void* stream) {
-    (void)stream;
+    if (stream == &g_taken) return;
     g_open = false;
     pthread_join(g_plays, NULL);
     fclose(g_heard);
@@ -59,6 +63,15 @@ void SDL_DestroyAudioStream(void* stream) {
 bool SDL_PutAudioStreamData(void* stream, const void* samples, int n) {
     (void)stream;
     return fwrite(samples, 1, (size_t)n, g_heard) == (size_t)n;
+}
+int SDL_GetAudioStreamAvailable(void* stream) {
+    (void)stream;
+    return (600000 - g_taken) * 4;
+}
+int SDL_GetAudioStreamData(void* stream, float* samples, int n) {
+    (void)stream;
+    for (int i = 0; i < n / 4; i++) samples[i] = (float)(g_taken++ % 1024) / 1024;
+    return n;
 }
 bool SDL_LockAudioStream(void* stream) { return pthread_mutex_lock(stream) == 0; }
 bool SDL_UnlockAudioStream(void* stream) { return pthread_mutex_unlock(stream) == 0; }

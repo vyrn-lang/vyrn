@@ -35,6 +35,11 @@ export fn newGame(count: Int64) -> Game {
     return Game { ship: 0.0, move: 0.0, rocks: rocks, passed: 0, over: false }
 }
 
+impl Game {
+    /// How fast the rocks come, in meters a second.
+    fn speed(self) -> Float32 { return 6.0 + Float32(self.passed) * 0.05 }
+}
+
 /// Moves the game on by `seconds`. A rock behind the ship starts again far ahead.
 export fn step(game: modify Game, seconds: Float32) {
     if game.over {
@@ -44,7 +49,7 @@ export fn step(game: modify Game, seconds: Float32) {
     game.ship = if to < 0.0 - side() { 0.0 - side() } else if to > side() { side() } else { to }
     let count = game.rocks.length
     for i in 0..count {
-        game.rocks[i].at.y -= (6.0 + Float32(game.passed) * 0.05) * seconds
+        game.rocks[i].at.y -= game.speed() * seconds
         let gone = game.rocks[i].at - [game.ship, 0.0]
         if gone.length() < game.rocks[i].size + 0.4 {
             game.over = true
