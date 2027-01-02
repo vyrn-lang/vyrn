@@ -10,7 +10,7 @@ let mut benchSlab: Slots<Row> = Slots.new()
 let mut benchHandle: Handle<Row> = Handle { slot: 0 - 1, gen: 0 - 1, owner: 0 - 1 }
 
 fn ensureSlab() {
-    if benchSlab.vals.length == 0 {
+    if benchSlab.length == 0 {
         let mut i = 0
         while i < 64 {
             let h = benchSlab.insert(Row { label: "row \{i} with a heap label", n: i })

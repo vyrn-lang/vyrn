@@ -100,3 +100,34 @@ fn main() -> Int64 {
         "handle is not alive",
     );
 }
+
+/// What `vyrn check` says against `src`.
+fn refused(src: &str) -> String {
+    let dir = scratch("collections");
+    std::fs::write(dir.join("main.vyrn"), src).expect("write the program");
+    let out = vyrn()
+        .args(["check", "main.vyrn"])
+        .current_dir(&dir)
+        .output();
+    let out = out.expect("run vyrn");
+    assert!(!out.status.success(), "{}", norm(&out.stdout));
+    norm(&out.stderr)
+}
+
+/// `vals` and `dense` keep one order, and a push into one alone makes `get` answer another
+/// element than the handle names.
+#[test]
+fn a_slab_is_changed_by_its_members_alone() {
+    let said = refused(
+        r#"import { Slots } from "std/collections/slots"
+
+fn main() -> Int64 {
+    let mut s: Slots<Int64> = Slots.new()
+    s.vals.push(5)
+    let h = s.insert(7)
+    return s.get(h) ?? 0
+}
+"#,
+    );
+    assert!(said.contains("field `vals` is private"), "{said}");
+}

@@ -9,7 +9,7 @@
 /// stream traps as a dead handle. There is no merge-by-arrival and no `channel`:
 /// both need to know which source is ready, and streams have no concurrency.
 
-import { Slots, Handle } from "std/collections/slots"
+import { Handle, Slots, identityOf } from "std/collections/slots"
 import { assert, assertEq } from "std/assert"
 
 /// Moves the elements of `xs` into a stream.
@@ -45,8 +45,10 @@ type CursorCell = { pos: Int64, src: Int64 }
 
 let mut cells: Slots<CursorCell> = Slots.new()
 
+let cellsIdentity: Int64 = identityOf(cells)
+
 fn handleOf(c: Cursor) -> Handle<CursorCell> {
-    return Handle { slot: c.slot, gen: c.gen, owner: cells.owner }
+    return Handle { slot: c.slot, gen: c.gen, owner: cellsIdentity }
 }
 
 fn newCursor(pos: Int64, src: Int64) -> Cursor {
