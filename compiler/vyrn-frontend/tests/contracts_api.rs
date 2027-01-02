@@ -9,6 +9,7 @@ use vyrn_frontend::contracts::{
     contract_completions, contract_fixes, contract_member_hover, edit_distance, load_contract,
     role_for, roles_from_manifest, RoleScope,
 };
+use vyrn_frontend::document::Value;
 use vyrn_frontend::loader::{DiskResolver, LoadOptions};
 
 fn repo(rel: &str) -> String {
@@ -140,17 +141,45 @@ fn members_carry_their_declaration_position() {
     }
 }
 
-/// `roles_from_manifest` takes a parsed document: a parse failure is not its
-/// business.
-fn roles_from_text(json: &str) -> Vec<vyrn_frontend::contracts::Role> {
-    roles_from_manifest(&vyrn_frontend::schema::parse_json(json).unwrap())
+/// The roles of a project file whose `roles` are `of`: a scope, a module and a contract each.
+fn roles(of: &[(&str, &str, &str)]) -> Vec<vyrn_frontend::contracts::Role> {
+    roles_but(of, None)
+}
+
+/// [`roles`], each with the exceptions `except`.
+fn roles_but(
+    of: &[(&str, &str, &str)],
+    except: Option<&[&str]>,
+) -> Vec<vyrn_frontend::contracts::Role> {
+    let text = |s: &str| Value::Text(s.to_string());
+    let role = |module: &str, contract: &str| Value::Record {
+        ty: "Role".into(),
+        module: "std/project".into(),
+        fields: vec![
+            ("module".into(), text(module)),
+            ("contract".into(), text(contract)),
+            (
+                "except".into(),
+                except.map_or(Value::None, |of| {
+                    Value::List(of.iter().map(|s| text(s)).collect())
+                }),
+            ),
+        ],
+    };
+    let of =
+        (of.iter()).map(|(scope, module, contract)| (scope.to_string(), role(module, contract)));
+    roles_from_manifest(&Value::Map(vec![(
+        "roles".into(),
+        Value::Map(of.collect()),
+    )]))
 }
 
 #[test]
 fn roles_come_from_the_manifest() {
-    let roles = roles_from_text(
-        r#"{ "name": "app", "roles": { "routes": "std/web/pages:Page", "widgets": "std/vyx:Component" } }"#,
-    );
+    let roles = roles(&[
+        ("routes", "std/web/pages", "Page"),
+        ("widgets", "std/vyx", "Component"),
+    ]);
     assert_eq!(roles.len(), 2);
     let page = roles.iter().find(|r| r.contract == "Page").unwrap();
     assert_eq!(page.scope, RoleScope::Segment("routes".into()));
@@ -174,9 +203,10 @@ fn roles_come_from_the_manifest() {
 /// in one scope instead of one silently winning.
 #[test]
 fn a_role_scope_may_span_the_audience_segment() {
-    let roles = roles_from_text(
-        r#"{ "roles": { "server/api": "std/web/rpc:Api", "client/api": "std/web/pages:Page" } }"#,
-    );
+    let roles = roles(&[
+        ("server/api", "std/web/rpc", "Api"),
+        ("client/api", "std/web/pages", "Page"),
+    ]);
     assert_eq!(
         role_for("/app/server/api/pastes.vyrn", &roles).map(|r| r.contract.as_str()),
         Some("Api")
@@ -206,9 +236,10 @@ fn a_role_scope_may_span_the_audience_segment() {
 /// agree on "more specific".
 #[test]
 fn the_nearest_scope_wins() {
-    let roles = roles_from_text(
-        r#"{ "roles": { "routes": "std/web/pages:Page", "widgets": "std/vyx:Component" } }"#,
-    );
+    let roles = roles(&[
+        ("routes", "std/web/pages", "Page"),
+        ("widgets", "std/vyx", "Component"),
+    ]);
     assert_eq!(
         role_for("/app/routes/admin/widgets/Panel.vyx", &roles).map(|r| r.contract.as_str()),
         Some("Component"),
@@ -222,9 +253,7 @@ fn the_nearest_scope_wins() {
 
 #[test]
 fn a_role_may_declare_its_own_exceptions() {
-    let roles = roles_from_text(
-        r#"{ "roles": { "routes": { "contract": "std/web/pages:Page", "except": ["_shell"] } } }"#,
-    );
+    let roles = roles_but(&[("routes", "std/web/pages", "Page")], Some(&["_shell"]));
     assert!(role_for("/app/routes/_shell.vyx", &roles).is_none());
     assert!(
         role_for("/app/routes/layout.vyx", &roles).is_some(),

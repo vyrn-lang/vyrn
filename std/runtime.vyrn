@@ -198,8 +198,10 @@ export fn regexRun(s: Addr, table: Addr, start: Addr, accept: Addr) -> Bool {
 // for each, so nothing initializes them. A freed block's list link lives in its
 // payload.
 //
+// A block of class 116 is a library's (`std/runtime/foreign`), which gives it back.
+//
 // `free` silently ignores a null pointer (an empty
-// buffer) and a header class outside 3-115. Both leak rather than corrupt. An
+// buffer) and a header class outside 3-116. Both leak rather than corrupt. An
 // arena block carries class 0, so `free` ignores it and only `regionExit`
 // reclaims it; a literal in the data segment carries class 0 too.
 //
@@ -215,7 +217,7 @@ export fn regexRun(s: Addr, table: Addr, start: Addr, accept: Addr) -> Bool {
 intrinsic type Heap {
     // One head per class. No block has class 0, 1 or 2, so those three words are the
     // audit's block (`auditInit`), and the environment `envGet` read and its length.
-    audit: Addr, env: Addr, envs: Addr, heads: Array<Addr, 113>,
+    audit: Addr, env: Addr, envs: Addr, heads: Array<Addr, 114>,
     // How far the bump region reaches past `blocks`.
     top: Addr,
     // The arena: the chunk being bumped, 0 when it has none, the next free byte in
@@ -293,13 +295,28 @@ export fn malloc(n: Int64) -> Addr {
     return c + 4
 }
 
+/// Takes a library's block that the program has freed, or 0.
+export to "std/runtime/foreign" fn leftBlock() -> Addr {
+    let h = heapBase() + (Addr(116) << addrShift())
+    let p = loadAddr(h)
+    if p != 0 {
+        storeAddr(h, loadAddr(p))
+    }
+    return p
+}
+
+/// Whether the audit counts the blocks. It knows no library's.
+export to "std/runtime/foreign" fn audited() -> Bool {
+    return loadAddrAt(heapBase(), "Heap.audit") != 0
+}
+
 /// `free`: pushes `p`'s block on its class's list. See the refusals above.
 export fn free(p: Addr) {
     if p == 0 {
         return
     }
     let cls = Int32(load32(p - 4))
-    if cls < 3 || cls > 115 {
+    if cls < 3 || cls > 116 {
         return
     }
     auditDeath(p, cls)

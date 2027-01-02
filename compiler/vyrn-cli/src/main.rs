@@ -4,7 +4,7 @@
 //! failure. Without it, warnings go to stderr and change no exit code and no
 //! byte of the program's output.
 //!
-//! The file argument is optional when a `vyrn.json` found by walking up from
+//! The file argument is optional when a `vyrn.von` found by walking up from
 //! the current directory declares a `"main"`.
 
 use std::path::{Component, Path, PathBuf};
@@ -67,7 +67,7 @@ struct GlobalFlags {
     /// fails.
     deny_warnings: bool,
     /// `--native-target` or `VYRN_NATIVE_TARGET`; `None` defers to the
-    /// manifest's `nativeTarget`.
+    /// manifest's `processor`.
     native_target: Option<NativeTarget>,
     /// `--profile` or `--profile=time`; of `run`, before the file.
     profile: Option<Instrument>,
@@ -189,8 +189,8 @@ enum NativeTarget {
 }
 
 impl NativeTarget {
-    /// Each target and its spelling in `--native-target` and `vyrn.json`'s
-    /// `nativeTarget`.
+    /// Each target and its spelling in `--native-target` and `vyrn.von`'s
+    /// `processor`.
     const ALL: [(NativeTarget, &'static str); 5] = [
         (NativeTarget::V1, "v1"),
         (NativeTarget::V2, "v2"),
@@ -328,6 +328,7 @@ fn main() -> ExitCode {
         .spawn(|| {
             #[cfg(feature = "allocs")]
             vyrn_frontend::prof::start_allocs();
+            vyrn_lower::read_documents();
             let code = real_main();
             // The phases are thread-local, so the table prints on the thread
             // that did the build.
@@ -452,7 +453,7 @@ struct Flag(&'static str, Option<&'static str>, &'static str);
 const GLOBAL_FLAGS: &[Flag] = &[
     Flag("--offline", None, "never touch the network; a lock or cache miss is an error (also VYRN_OFFLINE=1)"),
     Flag("--deny-warnings", None, "a load warning fails the command (also VYRN_DENY_WARNINGS=1)"),
-    Flag("--native-target", Some("target"), "the native build's microarchitecture, over vyrn.json's `nativeTarget` (also VYRN_NATIVE_TARGET)"),
+    Flag("--native-target", Some("target"), "the native build's microarchitecture, over `processor` of `build` in vyrn.von (also VYRN_NATIVE_TARGET)"),
     Flag("--profile", None, "what `run`, `test`, `serve` or `dev` executed and allocated, per function, line and call path, for `vyrn profile`; elsewhere, the time of each compile phase. Under `run` it counts only before the file, so a program can take its own"),
     Flag("--profile=time", None, "the same report of wall time, sampled on the module a plain run executes"),
     Flag("--set", Some("module.name=value"), "gives a build setting its value, such as std/log.lowest=Warn; of `run`, before the file"),
@@ -532,7 +533,7 @@ const COMMANDS: &[Cmd] = &[
         Flag("--ungate", Some("file"), "bench names, one per line, whose regressions --compare reports and does not fail"),
     ]),
     cmd("serve", Host::Emit, Pos::File, serve_cmd, "an HTTP host for `fn handle(req: Request) -> Response`", &[PORT, WORKERS]).profiled(),
-    cmd("dev", Host::Emit, Pos::None, dev_cmd, "fullstack: builds vyrn.json's `client` to wasm, then serves its `server`, static files and the runtimes", &[PORT, WORKERS]).profiled(),
+    cmd("dev", Host::Emit, Pos::None, dev_cmd, "fullstack: builds vyrn.von's `client` to wasm, then serves its `server`, static files and the runtimes", &[PORT, WORKERS]).profiled(),
     cmd("profile", Host::Report, Pos::File, profile_cmd, "reports the last `--profile` run of the file without running it", &[
         Flag("--by", Some("metric"), "the metric to rank by: time, operations, calls, blocks or bytes"),
         Flag("--function", Some("name"), "one function: its callers, its callees and its lines"),
@@ -572,7 +573,7 @@ const COMMANDS: &[Cmd] = &[
     cmd("emit-gen", Host::Report, Pos::File, emit_gen, "the source of every generated module, each under a banner naming its call site", &[
         Flag("--maps", None, "each generated module's symbol map instead, one JSON document per line"),
     ]),
-    cmd("new", Host::Report, Pos::One("name"), scaffold, "scaffolds vyrn.json, src/main.vyrn and .gitignore", &[]),
+    cmd("new", Host::Report, Pos::One("name"), scaffold, "scaffolds vyrn.von, src/main.vyrn and .gitignore", &[]),
     cmd("add", Host::Report, Pos::One("github:|gist:|https: specifier"), add, "fetches and pins a remote module and adds it to `dependencies`", &[
         Flag("--name", Some("alias"), ""),
     ]),
@@ -772,7 +773,7 @@ impl Call {
         let p = Project::of(self.file.as_deref(), self.flags.clone())?;
         match self.file.clone().or_else(|| p.main()) {
             Some(path) => Ok((p, path)),
-            None => Err(self.refuse("no input file, and no vyrn.json with a `main` found")),
+            None => Err(self.refuse("no input file, and no vyrn.von with a `main` found")),
         }
     }
 }
@@ -989,7 +990,7 @@ use vyrn_frontend::manifest::{
     dos_to_slash, find as find_manifest, real_path, std_root, web_root, Manifest,
 };
 
-/// One command's project, read once: the nearest `vyrn.json` above the start
+/// One command's project, read once: the nearest `vyrn.von` above the start
 /// directory, the load options and the lock-aware resolver it implies, and the
 /// global flags. Every load reports through [`Project::report`], so each one
 /// saves the lock and prints its diagnostics and warnings the same way.
@@ -1078,8 +1079,8 @@ impl Project {
         bytes: Vec<u8>,
         use_: vyrn_cli::foreign::Use,
     ) -> Result<Vec<u8>, String> {
-        // A page has the functions in JavaScript.
-        if self.opts.runs == Runs::Page {
+        // A module that only runs here as a page would.
+        if self.opts.runs == Runs::Page && use_ != vyrn_cli::foreign::Use::Module {
             return Ok(bytes);
         }
         let (engine, file) = (engine(), dos_to_slash(root));
@@ -1092,9 +1093,32 @@ impl Project {
         let from = (root, project, own);
         vyrn_cli::foreign::with_built(bytes, program, from, use_, |lib, lit| {
             let linker = (file.as_str(), &self.opts, &self.resolver as _);
-            let by = (lib.by.0.as_str(), &*format!("{}/vyrn.json", lib.by.1));
+            let by = (
+                lib.by.0.as_str(),
+                "library",
+                &*format!("{}/vyrn.von", lib.by.1),
+            );
             vyrn_frontend::gen::foreign_library(program, by, lit, Some(&*engine), linker)
         })
+    }
+
+    /// The WebAssembly module of `program` for a host of its own, with each library in it that can
+    /// be. `given` are those that the host has.
+    fn whole(
+        &self,
+        root: &str,
+        program: &vyrn_frontend::ast::Program,
+        world: std::sync::Arc<vyrn_lower::World>,
+        given: &[String],
+    ) -> Result<Vec<u8>, String> {
+        let bytes = self.bare(root, program, world)?;
+        never_waits(&bytes)?;
+        calls_only(&bytes, &self.page_libraries()?)?;
+        let use_ = vyrn_cli::foreign::Use::Module;
+        let built = self.with_libraries(root, program, bytes.clone(), use_)?;
+        let bytes = vyrn_cli::foreign::joined(&built)?.unwrap_or(bytes);
+        calls_only(&bytes, given)?;
+        Ok(bytes)
     }
 
     /// Refuses each `where` clause of `program` about its own function that does not hold.
@@ -1239,7 +1263,7 @@ impl Project {
     fn unchecked(&self, file: &str) -> String {
         match self.language(file).flatten() {
             Some(m) => format!("`{m}` reads this file, and it states no grammar and no check"),
-            None => "`languages` in vyrn.json leaves this file as plain text".to_string(),
+            None => "`languages` in vyrn.von leaves this file as plain text".to_string(),
         }
     }
 
@@ -1371,6 +1395,17 @@ impl Project {
         admitted: &dyn Fn(&Diagnostic) -> bool,
     ) -> Result<Loaded, String> {
         self.is_program(root)?;
+        self.reported(root, self.load(root, source, host, admitted))
+    }
+
+    /// [`Project::loaded`], whose diagnostics nobody has printed yet.
+    fn load(
+        &self,
+        root: &str,
+        source: &str,
+        host: impl FnOnce(&mut loader::LoadOptions),
+        admitted: &dyn Fn(&Diagnostic) -> bool,
+    ) -> (Result<Loaded, Vec<Diagnostic>>, loader::Warnings) {
         let mut opts = loader::LoadOptions {
             expansions: Expansions::shared(),
             ..self.opts.clone()
@@ -1379,9 +1414,7 @@ impl Project {
         let key = dos_to_slash(root);
         let source = self.resolver.settings.apply(&key, source.to_string());
         let engine = Some(&*engine());
-        let loaded =
-            vyrn_lower::load_admitting(&source, &key, &opts, &self.resolver, engine, admitted);
-        self.reported(root, loaded)
+        vyrn_lower::load_admitting(&source, &key, &opts, &self.resolver, engine, admitted)
     }
 
     /// Every module `root` reaches, loaded and not checked.
@@ -1393,28 +1426,11 @@ impl Project {
         self.report(root, graph)
     }
 
-    /// The native target: the global flag, then the manifest's
-    /// `nativeTarget`, then the default.
-    ///
-    /// # Errors
-    ///
-    /// A misspelled `nativeTarget`: printed, exit 2. It must not fall back to
-    /// the default, or the binary is built for something the user did not
-    /// write.
-    fn native_target(&self) -> Result<NativeTarget, ExitCode> {
-        let written =
-            (self.manifest.as_ref()).and_then(|m| Some((&m.dir, m.native_target.as_ref()?)));
-        match (self.flags.native_target, written) {
-            (Some(t), _) => Ok(t),
-            (None, None) => Ok(DEFAULT_NATIVE_TARGET),
-            (None, Some((dir, v))) => NativeTarget::parse(v).ok_or_else(|| {
-                eprintln!(
-                    "error: unknown `nativeTarget` `{v}` in {dir}/vyrn.json (expected one of: {})",
-                    NativeTarget::names()
-                );
-                ExitCode::from(2)
-            }),
-        }
+    /// The processor to build for: the global flag, then `build.processor` of the project file,
+    /// whose type refuses a word that [`NativeTarget::parse`] does not know, then the default.
+    fn native_target(&self) -> NativeTarget {
+        let written = (self.manifest.as_ref()).and_then(|m| NativeTarget::parse(&m.processor));
+        (self.flags.native_target.or(written)).unwrap_or(DEFAULT_NATIVE_TARGET)
     }
 
     /// Who writes the native program of `path`: Vyrn's own generator, or clang where
@@ -1425,7 +1441,7 @@ impl Project {
     ///
     /// As [`Project::native_target`].
     fn tools(&self, path: &str) -> Result<Tools, ExitCode> {
-        let target = self.native_target()?;
+        let target = self.native_target();
         let known = target == DEFAULT_NATIVE_TARGET || !cfg!(target_arch = "x86_64");
         let symbols = std::env::var_os("VYRN_DEBUG_SYMBOLS").is_some();
         let here = vyrn_x64::target::Arch::HERE.is_some();
@@ -1444,12 +1460,11 @@ fn read_source(path: &str) -> Result<String, ExitCode> {
     })
 }
 
-/// `vyrn new <name>`: scaffolds vyrn.json, src/main.vyrn and .gitignore.
+/// `vyrn new <name>`: scaffolds vyrn.von, src/main.vyrn and .gitignore.
 fn scaffold(call: &Call) -> Outcome {
     let name = call.arg().unwrap_or_default();
-    // The name is interpolated raw into vyrn.json and src/main.vyrn; a quote,
-    // a backslash or a control character would write a manifest no later
-    // command can parse.
+    // The name is interpolated raw into src/main.vyrn, where a quote, a backslash or a
+    // control character would end the text.
     if name.contains('"') || name.contains('\\') || name.chars().any(char::is_control) {
         eprintln!("error: project name cannot contain `\"`, `\\`, or control characters");
         return Err(ExitCode::FAILURE);
@@ -1471,13 +1486,12 @@ fn scaffold(call: &Call) -> Outcome {
             return Err(ExitCode::FAILURE);
         }
     }
-    let manifest = format!(
-        "{{\n    \"name\": \"{name}\",\n    \"main\": \"src/main.vyrn\",\n    \"dependencies\": {{}}\n}}\n"
-    );
+    let manifest = "import type { Project } from \"std/project\"\n\n\
+                    Project {\n    main: \"src/main.vyrn\",\n}\n";
     let main_vyrn =
         format!("import {{ print }} from \"std/io\"\n\nfn main() -> Int64 {{\n    print(\"hello from {name}\")\n    return 0\n}}\n");
     let files: &[(&str, &str)] = &[
-        ("vyrn.json", &manifest),
+        ("vyrn.von", manifest),
         ("src/main.vyrn", &main_vyrn),
         (".gitignore", "*.exe\n*.ll\n*.wasm\n*.shim.c\n"),
     ];
@@ -1494,7 +1508,7 @@ fn scaffold(call: &Call) -> Outcome {
             return Err(ExitCode::FAILURE);
         }
     }
-    println!("created {name}/ (vyrn.json, src/main.vyrn) \u{2014} try: cd {name} && vyrn run");
+    println!("created {name}/ (vyrn.von, src/main.vyrn) \u{2014} try: cd {name} && vyrn run");
     Ok(ExitCode::SUCCESS)
 }
 
@@ -1542,10 +1556,10 @@ fn why_cmd(call: &Call) -> Outcome {
         vyrn_frontend::manifest::app_root(Path::new(path.rsplit_once('/').map_or(".", |(d, _)| d)));
     // The manifest already read is passed in, never re-read: two readers of one
     // file are two policies when one of them fails.
-    let doc = p.manifest.as_ref().map(|m| &m.doc);
-    let roots = vyrn_frontend::manifest::role_roots(&app_dir, doc);
+    let manifest = p.manifest.as_ref();
+    let roots = vyrn_frontend::manifest::role_roots(&app_dir, manifest);
     let roles = vyrn_frontend::contracts::roles_for_project(
-        doc,
+        manifest,
         &roots,
         &p.opts,
         &p.resolver,
@@ -1562,7 +1576,7 @@ fn why_cmd(call: &Call) -> Outcome {
             );
         }
         if roles.is_empty() {
-            println!("  (the project declares no `roles` in vyrn.json, and no generator call site names a directory containing it)");
+            println!("  (the project declares no `roles` in vyrn.von, and no generator call site names a directory containing it)");
         } else {
             for r in &roles {
                 println!("  role: {} -> {}:{}", r.scope, r.module, r.contract);
@@ -1570,7 +1584,7 @@ fn why_cmd(call: &Call) -> Outcome {
         }
         return Ok(ExitCode::FAILURE);
     };
-    let manifest = dos_to_slash(&app_dir.join("vyrn.json").to_string_lossy());
+    let manifest = dos_to_slash(&app_dir.join("vyrn.von").to_string_lossy());
     let view = vyrn_frontend::contracts::load_role_contract(role, &manifest, &p.opts, &p.resolver);
     p.save_lock()?;
     let Some(view) = view else {
@@ -2542,7 +2556,7 @@ fn why_audience(flags: GlobalFlags, file: &str) -> Outcome {
         }
         (None, None) => {
             println!(
-                "  audience: universal \u{2014} this project declares no `audience` in vyrn.json, \
+                "  audience: universal \u{2014} this project declares no `audience` in vyrn.von, \
                  so every module is universal and no import is rejected"
             );
         }
@@ -2585,12 +2599,12 @@ fn why_capability(flags: GlobalFlags, cap: &str, name: &str) -> Outcome {
     let path = real_path(name);
     let p = Project::of(path.as_deref(), flags)?;
     let Some(manifest) = &p.manifest else {
-        eprintln!("error: no vyrn.json found upward from `{name}`");
+        eprintln!("error: no vyrn.von found upward from `{name}`");
         return Err(ExitCode::from(2));
     };
     let Some(map) = manifest.artifacts.as_ref() else {
         eprintln!(
-            "error: {}/vyrn.json declares no artifacts, so nothing in this project has a target",
+            "error: {}/vyrn.von declares no artifacts, so nothing in this project has a target",
             manifest.dir
         );
         return Err(ExitCode::from(2));
@@ -2603,7 +2617,7 @@ fn why_capability(flags: GlobalFlags, cap: &str, name: &str) -> Outcome {
         let declared: Vec<&str> = map.list.iter().map(|a| a.name.as_str()).collect();
         eprintln!(
             "error: `{name}` is neither an artifact entry point nor an artifact name in \
-             {}/vyrn.json (declared: {})",
+             {}/vyrn.von (declared: {})",
             manifest.dir,
             declared.join(", ")
         );
@@ -3030,7 +3044,7 @@ fn deps(call: &Call) -> Outcome {
     let name = call.arg();
     let p = Project::of(None, call.flags.clone())?;
     let Some(manifest) = &p.manifest else {
-        eprintln!("error: no vyrn.json found upward from here");
+        eprintln!("error: no vyrn.von found upward from here");
         return Err(ExitCode::FAILURE);
     };
     let dir = PathBuf::from(&manifest.dir);
@@ -3042,7 +3056,7 @@ fn deps(call: &Call) -> Outcome {
             None => {
                 let declared: Vec<&str> = map.list.iter().map(|a| a.name.as_str()).collect();
                 eprintln!(
-                    "error: {}/vyrn.json declares no artifact `{want}` (declared: {})",
+                    "error: {}/vyrn.von declares no artifact `{want}` (declared: {})",
                     manifest.dir,
                     declared.join(", ")
                 );
@@ -3052,7 +3066,7 @@ fn deps(call: &Call) -> Outcome {
         (Some(map), None) => map.list.iter().collect(),
         (None, Some(want)) => {
             eprintln!(
-                "error: {}/vyrn.json declares no artifacts, so it declares no `{want}`",
+                "error: {}/vyrn.von declares no artifacts, so it declares no `{want}`",
                 manifest.dir
             );
             return Err(ExitCode::from(2));
@@ -3061,7 +3075,7 @@ fn deps(call: &Call) -> Outcome {
     };
     if list.is_empty() {
         println!(
-            "{}/vyrn.json declares no artifacts, so there is no module graph to report",
+            "{}/vyrn.von declares no artifacts, so there is no module graph to report",
             manifest.dir
         );
         print_toolchain(&dir, &manifest.toolchain);
@@ -3200,7 +3214,7 @@ fn fmt_cmd(call: &Call) -> Outcome {
         }
     }
     if targets.is_empty() {
-        return Err(call.refuse("no input files, and no vyrn.json with a `main` found"));
+        return Err(call.refuse("no input files, and no vyrn.von with a `main` found"));
     }
 
     // A file named twice is one file.
@@ -3399,7 +3413,7 @@ fn discover_doc_modules(
         return closure_doc_modules(&p, &root, with_std);
     }
     if !with_std {
-        return Err(call.refuse("no input file or directory, and no vyrn.json with a `main` found"));
+        return Err(call.refuse("no input file or directory, and no vyrn.von with a `main` found"));
     }
     match std_root() {
         Some(root) => scan_doc_dir(&root, "std/"),
@@ -3907,7 +3921,7 @@ fn diagnostic_json(d: &Diagnostic, root_key: &str, opts: &loader::LoadOptions) -
 const SEE_TERMINAL: &str = "error: the build failed; the terminal shows why\n";
 
 /// `vyrn add <specifier> [--name alias]`: fetches and pins a remote module and
-/// records it in vyrn.json's dependencies.
+/// records it in vyrn.von's dependencies.
 fn add(call: &Call) -> Outcome {
     let spec = call.arg().unwrap_or_default();
     let spec = if spec.ends_with(".vyrn") || spec.ends_with(".json") {
@@ -3929,7 +3943,7 @@ fn add(call: &Call) -> Outcome {
 
     let p = Project::of(None, call.flags.clone())?;
     let Some(manifest) = &p.manifest else {
-        eprintln!("error: no vyrn.json found \u{2014} run `vyrn new` or create one first");
+        eprintln!("error: no vyrn.von found \u{2014} run `vyrn new` or create one first");
         return Err(ExitCode::FAILURE);
     };
 
@@ -3940,26 +3954,20 @@ fn add(call: &Call) -> Outcome {
     ))?;
     p.save_lock()?;
 
-    // Rewrites the file as it is under the project lock, so an edit made since
-    // the read above survives; key order stays stable.
+    // Adds to the file as it is under the project lock, so an edit made since the read above
+    // survives, and so does all that the file holds.
     let dir = Path::new(&manifest.dir);
-    let manifest_path = dir.join("vyrn.json");
+    let manifest_path = dir.join("vyrn.von");
     let _held = failed(vyrn_frontend::manifest::lock_project_files(dir))?;
-    use vyrn_frontend::schema::Json;
-    let mut fields = match failed(vyrn_frontend::manifest::find(dir))?.map(|m| m.doc) {
-        Some(Json::Obj(f)) => f,
-        _ => Vec::new(),
+    let text = read_source(&manifest_path.to_string_lossy())?;
+    let Some(text) = vyrn_frontend::document::with_entry(&text, "dependencies", &alias, &spec)
+    else {
+        eprintln!(
+            "error: {} holds no `Project {{ .. }}`",
+            manifest_path.display()
+        );
+        return Err(ExitCode::FAILURE);
     };
-    let dep_entry = (alias.clone(), Json::Str(spec.clone()));
-    match fields.iter_mut().find(|(k, _)| k == "dependencies") {
-        Some((_, Json::Obj(deps))) => {
-            deps.retain(|(k, _)| k != &alias);
-            deps.push(dep_entry);
-        }
-        Some((_, other)) => *other = Json::Obj(vec![dep_entry]),
-        None => fields.push(("dependencies".into(), Json::Obj(vec![dep_entry]))),
-    }
-    let text = json_pretty(&Json::Obj(fields), 0);
     if let Err(e) = vyrn_frontend::manifest::write_whole(&manifest_path, text.as_bytes()) {
         eprintln!("error: cannot write {}: {e}", manifest_path.display());
         return Err(ExitCode::FAILURE);
@@ -4109,7 +4117,7 @@ fn update(call: &Call) -> Outcome {
     let (flags, alias, locked) = (call.flags.clone(), call.arg(), call.has("--locked"));
     let p = Project::of(None, flags.clone())?;
     let Some(manifest) = &p.manifest else {
-        eprintln!("error: no vyrn.json found");
+        eprintln!("error: no vyrn.von found");
         return Err(ExitCode::FAILURE);
     };
     let tools: Vec<(String, String)> = manifest
@@ -4143,7 +4151,7 @@ fn update(call: &Call) -> Outcome {
         // would read as "up to date".
         if let Some(a) = alias.filter(|a| vyrn_frontend::toolpin::KNOWN_TOOLS.contains(a)) {
             eprintln!(
-                "error: vyrn.json declares no `toolchain.{a}` \u{2014} add it, then run \
+                "error: vyrn.von declares no `toolchain.{a}` \u{2014} add it, then run \
                  `vyrn update {a}` to pin it"
             );
             return Err(ExitCode::FAILURE);
@@ -4234,7 +4242,7 @@ fn vendor(call: &Call) -> Outcome {
     let check = call.has("--check");
     let p = Project::of(None, call.flags.clone())?;
     let Some(manifest) = &p.manifest else {
-        eprintln!("error: no vyrn.json found");
+        eprintln!("error: no vyrn.von found");
         return Err(ExitCode::FAILURE);
     };
     let lock = remote::held(&p.resolver.lock);
@@ -5158,23 +5166,15 @@ fn refuse_workers_if_stateful(
 fn dev_cmd(call: &Call) -> Outcome {
     let p = Project::of(None, call.flags.clone())?;
     let Some(manifest) = &p.manifest else {
-        eprintln!("error: `vyrn dev` needs a vyrn.json with `server` and `client` keys");
+        eprintln!("error: `vyrn dev` needs a vyrn.von with `server` and `client` keys");
         return Err(ExitCode::FAILURE);
     };
-    let doc = &manifest.doc;
-    use vyrn_frontend::schema::Json;
-    let get_str = |key: &str| -> Option<String> {
-        match doc.get(key) {
-            Some(Json::Str(s)) => Some(s.clone()),
-            _ => None,
-        }
-    };
-    let Some(server_rel) = get_str("server") else {
-        eprintln!("error: vyrn.json is missing a `\"server\"` entry (the module with `handle`)");
+    let Some(server_rel) = &manifest.server else {
+        eprintln!("error: vyrn.von names no `server`, the module with `handle`");
         return Err(ExitCode::FAILURE);
     };
-    let Some(client_rel) = get_str("client") else {
-        eprintln!("error: vyrn.json is missing a `\"client\"` entry (the wasm module to build)");
+    let Some(client_rel) = &manifest.client else {
+        eprintln!("error: vyrn.von names no `client`, the module to build for the page");
         return Err(ExitCode::FAILURE);
     };
     // Two servers of one project would share `.vyrn-dev`; the second refuses.
@@ -5191,10 +5191,9 @@ fn dev_cmd(call: &Call) -> Outcome {
         return Err(ExitCode::FAILURE);
     };
     let _ = std::fs::remove_file(&port_file);
-    let public_rel = get_str("public").unwrap_or_else(|| "public".to_string());
     let server_path = format!("{}/{server_rel}", manifest.dir);
     let client_path = format!("{}/{client_rel}", manifest.dir);
-    let public_dir = PathBuf::from(format!("{}/{public_rel}", manifest.dir));
+    let public_dir = PathBuf::from(format!("{}/{}", manifest.dir, manifest.public));
 
     let Some(web_dir) = web_root() else {
         eprintln!("error: could not find the `web/` runtime directory (set VYRN_WEB)");
@@ -5280,7 +5279,7 @@ impl Watch {
     fn build(&self) -> (Result<Served, String>, remote::Stamps) {
         let dir = self.dir.to_string_lossy();
         let roots = [
-            format!("{dir}/vyrn.json"),
+            format!("{dir}/vyrn.von"),
             format!("{dir}/vyrn.lock"),
             self.server.clone(),
             self.client.clone(),
@@ -5309,9 +5308,7 @@ impl Watch {
                     let (mut program, world) = p.checked_said(&self.client, &client, |_| {})?;
                     let given = p.page_libraries().map_err(said)?;
                     vyrn_lower::sends::place_in_page(&mut program, &given);
-                    let bytes = p.compile(&self.client, &program, world).map_err(said)?;
-                    let only = calls_only(&bytes, &given).map(|()| bytes);
-                    only.map_err(said)
+                    p.whole(&self.client, &program, world, &given).map_err(said)
                 })?;
                 place_wasm(&p, &self.client, bytes, &self.out)
                     .map_err(|()| SEE_TERMINAL.to_string())?;
@@ -5654,7 +5651,7 @@ fn debugged(launch: &debugger::Launch, flags: GlobalFlags) -> Result<debugger::L
     let path = (launch.program.clone())
         .or_else(|| p.main())
         .ok_or_else(|| {
-            said("the launch names no `program`, and there is no vyrn.json with a `main`")
+            said("the launch names no `program`, and there is no vyrn.von with a `main`")
         })?;
     let source = std::fs::read_to_string(&path).map_err(|e| read(&path, e))?;
     let (program, world) = p.checked_said(&path, &with_server_main(source), |_| {})?;
@@ -5919,7 +5916,136 @@ fn build(call: &Call) -> Outcome {
     };
     (p.clang, p.quick) = (call.has("--clang"), call.has("--quick"));
     p.builds = true;
+    let library = artifact
+        .filter(|a| a.target == vyrn_frontend::artifacts::Target::Library)
+        .cloned();
+    if let Some(of) = library {
+        if wasm || p.clang {
+            return Err(call.refuse("a library has no `--target` and no `--clang`"));
+        }
+        return build_library(&p, &path, &of, call.value("-o"));
+    }
     build_to(&p, &path, call.value("-o"), wasm)
+}
+
+/// The machines a library has code for, as `MachineCode` of `std/foreign` names them.
+const MACHINES: [(&str, &str, vyrn_x64::target::Arch, vyrn_x64::target::Abi); 6] = {
+    use vyrn_x64::target::{Abi, Arch};
+    [
+        ("x86_64", "unix", Arch::X64, Abi::SysV),
+        ("x86_64", "windows", Arch::X64, Abi::Windows),
+        ("x86_64", "apple", Arch::X64, Abi::Apple),
+        ("aarch64", "unix", Arch::A64, Abi::SysV),
+        ("aarch64", "windows", Arch::A64, Abi::Windows),
+        ("aarch64", "apple", Arch::A64, Abi::Apple),
+    ]
+};
+
+/// Builds the entry `path` of the artifact `of` as a package of another language, by default in the
+/// folder of the artifact's name in the working directory.
+fn build_library(
+    p: &Project,
+    path: &str,
+    of: &vyrn_frontend::artifacts::Artifact,
+    out: Option<&str>,
+) -> Outcome {
+    let (entry, _) = p.checked(path, &read_source(path)?)?;
+    // The module that calls the entry stands beside it, under a name no file has.
+    let root = format!("{}.exports", dos_to_slash(path));
+    let exports = vyrn_frontend::exports::of(&entry, &root, &p.opts).map_err(|refused| {
+        p.say(&refused, &dos_to_slash(path), "");
+        ExitCode::FAILURE
+    })?;
+    let own = Some(root.clone());
+    let (loaded, warnings) = p.load(&root, &exports.root, |o| o.exports = own, &|_| false);
+    // Whether a function waits shows at the call that the written module makes of it.
+    if let Err(diags) = &loaded {
+        let waits = vyrn_frontend::exports::waiting(&entry, diags);
+        if !waits.is_empty() {
+            p.say(&waits, &dos_to_slash(path), "");
+            return Err(ExitCode::FAILURE);
+        }
+    }
+    let (program, world) =
+        (p.reported(&root, (loaded, warnings))).map_err(|_| ExitCode::FAILURE)?;
+    let state = vyrn_frontend::exports::keeps_state(&program);
+    let module = failed(p.bare(&root, &program, world))?;
+    let threads = vyrn_frontend::par::threads();
+    let missing = vyrn_frontend::trap::extern_unavailable;
+    let mut code = Vec::new();
+    for (processor, system, arch, abi) in MACHINES {
+        let piece = vyrn_x64::program::piece(&module, arch, abi, threads, missing);
+        let piece = failed(piece.map_err(|e| format!("a library cannot have {e}")))?;
+        code.push(vyrn_codegen::foreign::Machine {
+            processor,
+            system,
+            code: piece.bytes,
+            calls: piece.calls,
+        });
+    }
+    let shown = p
+        .opts
+        .artifacts
+        .as_ref()
+        .map(|m| m.display_path(&dos_to_slash(path)));
+    let shown = shown.unwrap_or_else(|| path.to_string());
+    let lit =
+        vyrn_codegen::foreign::exported_expr((&of.name, &shown), (&entry, state), &exports, &code);
+    let (engine, file) = (engine(), dos_to_slash(path));
+    let by = of.by.as_deref().unwrap_or_default();
+    let project = p.manifest.as_ref().map_or("", |m| m.dir.as_str());
+    let by = (by, "exports", &*format!("{project}/vyrn.von"));
+    let linker = (file.as_str(), &p.opts, &p.resolver as _);
+    let answer = vyrn_frontend::gen::foreign_library(&entry, by, &lit, Some(&*engine), linker);
+    let files = answer.and_then(|a| vyrn_codegen::foreign::written(&a));
+    let files = failed(files.map_err(|why| format!("artifact `{}`: {why}", of.name)))?;
+    let out = Path::new(out.unwrap_or(&of.name));
+    failed(write_package(out, &files))?;
+    println!("wrote {}", out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Writes `files` to the folder `out`. A file that a build did not write, as its first line says,
+/// stays as it is, and none is written then.
+fn write_package(out: &Path, files: &[(String, String)]) -> Result<(), String> {
+    const MARK: &str = "vyrn build";
+    let marked = |text: &str| text.lines().next().is_some_and(|l| l.contains(MARK));
+    let mut old = Vec::new();
+    for (name, text) in files {
+        let path = out.join(name);
+        let plain = Path::new(name)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !plain || !marked(text) {
+            return Err(format!(
+                "its module writes `{name}`, whose first line has to name `{MARK}`"
+            ));
+        }
+        let there = match std::fs::read(&path) {
+            Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        };
+        if there.as_deref().is_some_and(|t| !marked(t)) {
+            return Err(format!(
+                "{} is a file of yours, which the build would write over: name another folder with `-o`",
+                path.display()
+            ));
+        }
+        old.push(there);
+    }
+    for ((name, text), old) in files.iter().zip(old) {
+        // A file that stays the same keeps its time, so Cargo builds nothing again.
+        if old.as_deref() == Some(text) {
+            continue;
+        }
+        let path = out.join(name);
+        let dir = path.parent().unwrap_or(out);
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&path, text))
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// The file name of `path` without its extension, which names a build.
@@ -5931,8 +6057,7 @@ fn stem(path: &str) -> &str {
 /// Builds `path` to `out`, by default its stem in the working directory: the
 /// module itself under `wasm`, else a native executable.
 fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
-    // Before the compile, so a misspelled `nativeTarget` fails first. A wasm
-    // build ignores it.
+    // Before the compile, so a missing tool fails first. A wasm build takes none.
     let tools = match wasm {
         true => None,
         false => Some(p.tools(path)?),
@@ -5960,31 +6085,36 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
             _ => Vec::new(),
         };
         vyrn_lower::sends::place_in_page(&mut program, &given);
-        let bytes = failed(p.compile(path, &program, world))?;
-        failed(calls_only(&bytes, &given))?;
+        let bytes = failed(p.whole(path, &program, world, &given))?;
         place_wasm(p, path, bytes, Path::new(&out_path)).map_err(|()| ExitCode::FAILURE)?;
     }
     println!("wrote {out_path}");
     Ok(ExitCode::SUCCESS)
 }
 
-/// Refuses a wasm module that calls a library its host has not, or has not in this form. `given` are
-/// the libraries of a page.
+/// Refuses a wasm module that calls a library which neither it nor its host has. `given` are the
+/// libraries of a page.
 fn calls_only(bytes: &[u8], given: &[String]) -> Result<(), String> {
     for r in vyrn_cli::foreign::rows(bytes)? {
         let (name, library) = (vyrn_frontend::foreign::spoken(&r.import), &r.library);
         if library != vyrn_frontend::foreign::HOST && !given.contains(library) {
             return Err(format!(
-                "`{name}` calls the library `{library}`, and a wasm module has none: build it \
-                 without `--target`, or run it with `vyrn run`"
+                "`{name}` calls the library `{library}`, and a wasm module has it only with \
+                 `page: true` in vyrn.von: build it without `--target`, or run it with `vyrn run`"
             ));
         }
-        if r.waits {
-            return Err(format!(
-                "`{name}` of the library `{library}` has `effects waits`, which makes its call on \
-                 another thread, and a page has none for it: leave the clause out"
-            ));
-        }
+    }
+    Ok(())
+}
+
+/// Refuses a wasm module with a call that another thread makes.
+fn never_waits(bytes: &[u8]) -> Result<(), String> {
+    for r in vyrn_cli::foreign::rows(bytes)?.iter().filter(|r| r.waits) {
+        let (name, library) = (vyrn_frontend::foreign::spoken(&r.import), &r.library);
+        return Err(format!(
+            "`{name}` of the library `{library}` has `effects waits`, which makes its call on \
+             another thread, and a page has none for it: leave the clause out"
+        ));
     }
     Ok(())
 }
@@ -6035,7 +6165,7 @@ fn wasm_opt(start: &Path, wasm: &Path) -> Result<(), ()> {
         Ok(Some((exe, _))) => exe,
         Ok(None) => {
             eprintln!(
-                "error: --wasm-opt could not find `wasm-opt`. Pin `binaryen` in vyrn.json's \
+                "error: --wasm-opt could not find `wasm-opt`. Pin `binaryen` in vyrn.von's \
                  `toolchain`, unpack a Binaryen release under tools/ \
                  (tools/binaryen-version_<n>/bin/wasm-opt) or set VYRN_WASM_OPT to the executable."
             );

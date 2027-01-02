@@ -3137,6 +3137,8 @@ an `if` used as an expression takes a single expression in each branch, not stat
 
 artifact `{artifact}` ({target}) cannot include `{module}`: {what}
 
+[Example](../compiler/vyrn-cli/tests/rustcrate/files.vyrn)
+
 ## FormatterInvariant
 
 internal formatter error: output would change the parse (source left unchanged)
@@ -3352,6 +3354,14 @@ a declaration of another language cannot be exported: the module that declares i
 `extern impl` of `{of}`, which is no type of a library: declare `extern "name" type {of}` in this module
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_impl.vyrn)
+
+## ExportForm
+
+`{func}` is exported from a library for another language, and {ty} has no form there (allowed: integers, Float64, Float32, Bool, String, an Option of these, a record whose fields are exported and hold numbers, Bools, fixed arrays of these or such records, an Array of numbers or of such a record, and for a result also an Option or a Result of all these)
+
+## ExportShape
+
+`{func}` is exported from a library for another language, and {what} has no form there: leave out its `export`, or move it into another module
 
 ## ForeignParamType
 

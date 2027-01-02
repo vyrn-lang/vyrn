@@ -2,7 +2,7 @@
 // program, stated once, in Vyrn.
 //
 // This file is not a module. Nothing imports it, nothing resolves it against a
-// std root, and no `vyrn.json` can name it: `prelude.rs` embeds the text at
+// std root, and no `vyrn.von` can name it: `prelude.rs` embeds the text at
 // build time and the parser pushes these declarations into every program it
 // parses. So a bare file still runs, with no import and no std root, which is
 // what the injection has always bought.
@@ -217,7 +217,13 @@ type TypeRule = {
 
 type RuleValue = { name: String, value: Int64 }
 
-type TypeMember = { name: String, args: Array<Int64>, doc: Option<String> }
+// `default` is the JSON text of a field's default, which `fromJson` reads.
+type TypeMember = {
+    name: String,
+    args: Array<Int64>,
+    doc: Option<String>,
+    default: Option<String>,
+}
 
 // One coloured run of `codeRuns`: a byte range of its source and the stylesheet
 // class that colours it.

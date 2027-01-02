@@ -116,11 +116,12 @@ function activate(context) {
   const clientOptions = {
     // `.vyrn` sources, plus `.vyx`, the generator inputs this extension ships a
     // grammar for. The server registers the other inputs a project's
-    // `vyrn.json` lists under `inputs`, and the files its languages map names.
+    // `vyrn.von` lists under `inputs`, and the files its languages map names.
     // A generated module's read-only document is a Vyrn document too.
     documentSelector: [
       { scheme: "file", language: "vyrn" },
       { scheme: "file", language: "vyx" },
+      { scheme: "file", language: "von" },
       { scheme: "vyrn-gen", language: "vyrn" },
     ],
     // A function, so a restart reads the setting as it is then.
@@ -135,8 +136,8 @@ function activate(context) {
     // comes back here and goes to the server. A generator input the server
     // claims through `inputs` keeps its own language.
     middleware: {
-      didOpen: (doc, next) =>
-        OWN_LANGUAGES.has(doc.languageId) || !readByModule(vsc, doc)
+      didOpen: async (doc, next) =>
+        OWN_LANGUAGES.has(doc.languageId) || !(await readByModule(vsc, doc))
           ? next(doc)
           : vsc.languages.setTextDocumentLanguage(doc, "vyrn-dsl").then(
               () => undefined,
@@ -703,7 +704,7 @@ function resolveVyrn(vsc, file) {
 }
 
 /**
- * The nearest ancestor directory of `startDir` that contains a `vyrn.json`, or
+ * The nearest ancestor directory of `startDir` that contains a `vyrn.von`, or
  * null. `vyrn dev` reads its `server`/`client` keys, so this is the directory
  * the command must run in.
  *
@@ -713,7 +714,7 @@ function resolveVyrn(vsc, file) {
 function findManifestDir(startDir) {
   let dir = startDir;
   for (let i = 0; i < 20; i++) {
-    if (fs.existsSync(path.join(dir, "vyrn.json"))) return dir;
+    if (fs.existsSync(path.join(dir, "vyrn.von"))) return dir;
     const parent = path.dirname(dir);
     if (parent === dir) return null; // filesystem root
     dir = parent;
@@ -723,10 +724,10 @@ function findManifestDir(startDir) {
 
 /**
  * "▶ Run dev server". `vyrn dev` is manifest-driven — it reads the
- * project's `server`/`client` keys from `vyrn.json` and takes NO file argument —
+ * project's `server`/`client` keys from `vyrn.von` and takes NO file argument —
  * so this runs `vyrn dev` in the project's manifest directory (the file's
- * nearest `vyrn.json`; falling back to the file's own dir if none is found, so
- * the CLI's own "needs a vyrn.json" error surfaces).
+ * nearest `vyrn.von`; falling back to the file's own dir if none is found, so
+ * the CLI's own "needs a vyrn.von" error surfaces).
  *
  * The command runs in a DEDICATED terminal named `vyrn dev`, with restart
  * semantics: an existing one is disposed and replaced on re-click, so two
@@ -796,29 +797,23 @@ function quote(s) {
 
 /**
  * The `files.associations` that open every file a `languages` entry gives a
- * module as `vyrn-dsl`. `manifests` holds each `vyrn.json`'s text and its
- * directory relative to the workspace folder. VS Code matches a pattern with a
- * `/` against the whole path and one without against the file name, so a glob
- * below the folder's root is written under `**` and a root one as it is. An
- * entry with `"module": null` serves no module and gets no association.
+ * module as `vyrn-dsl`. `projects` holds the `languages` of each `vyrn.von`, as
+ * the server answers them (`vyrn/languages`), and its directory relative to the
+ * workspace folder. VS Code matches a pattern with a `/` against the whole path
+ * and one without against the file name, so a glob below the folder's root is
+ * written under `**` and a root one as it is. An entry no module reads gets no
+ * association.
  *
- * @param {{ dir: string, text: string }[]} manifests
+ * @param {{ dir: string, languages: { files: string, read: boolean }[] }[]} projects
  * @returns {Record<string, string>}
  */
-function languageAssociations(manifests) {
+function languageAssociations(projects) {
   /** @type {Record<string, string>} */
   const out = {};
-  for (const { dir, text } of manifests) {
-    let languages;
-    try {
-      languages = JSON.parse(text).languages;
-    } catch {
-      continue;
-    }
-    if (!Array.isArray(languages)) continue;
+  for (const { dir, languages } of projects) {
     const base = dir.split(path.sep).join("/");
     for (const l of languages) {
-      if (!l || typeof l.files !== "string" || l.module == null) continue;
+      if (!l.read) continue;
       const glob = base ? `${base}/${l.files}` : l.files;
       const key = !glob.includes("/") || glob.startsWith("**/") ? glob : `**/${glob}`;
       out[key] = "vyrn-dsl";
@@ -828,32 +823,38 @@ function languageAssociations(manifests) {
 }
 
 /**
- * Whether a module reads `doc`: the last `languages` entry of its nearest
- * `vyrn.json` whose glob matches it names one. VS Code matches each glob
- * relative to the manifest, as it matches the patterns the server registers.
+ * The project file that governs the file `uri`: its directory and its
+ * `languages` (`vyrn/languages`), or null.
+ *
+ * @param {import("vscode").Uri} uri
+ * @returns {Promise<{ dir: string, languages: { files: string, read: boolean }[] } | null>}
+ */
+async function projectLanguages(uri) {
+  try {
+    return (await lspState.client?.sendRequest("vyrn/languages", { uri: uri.toString() })) || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a module reads `doc`: the last `languages` entry of its project file
+ * whose glob matches it names one. VS Code matches each glob relative to the
+ * project's directory, as it matches the patterns the server registers.
  *
  * @param {typeof import("vscode")} vsc
  * @param {import("vscode").TextDocument} doc
  */
-function readByModule(vsc, doc) {
-  const dir = doc.uri.scheme === "file" ? findManifestDir(path.dirname(doc.uri.fsPath)) : null;
-  if (!dir) return false;
-  let languages;
-  try {
-    languages = JSON.parse(fs.readFileSync(path.join(dir, "vyrn.json"), "utf8")).languages;
-  } catch {
-    return false;
-  }
-  if (!Array.isArray(languages)) return false;
+async function readByModule(vsc, doc) {
+  const project = doc.uri.scheme === "file" ? await projectLanguages(doc.uri) : null;
+  if (!project) return false;
   const matches = (l) =>
-    l && typeof l.files === "string" &&
-    vsc.languages.match({ pattern: new vsc.RelativePattern(dir, l.files) }, doc) > 0;
-  const last = languages.findLast(matches);
-  return Boolean(last && last.module != null);
+    vsc.languages.match({ pattern: new vsc.RelativePattern(project.dir, l.files) }, doc) > 0;
+  return Boolean(project.languages.findLast(matches)?.read);
 }
 
 /**
- * Writes the associations of every `vyrn.json` in each workspace folder into
+ * Writes the associations of every `vyrn.von` in each workspace folder into
  * that folder's `.vscode/settings.json`, beside the ones already there.
  *
  * @param {typeof import("vscode")} vsc
@@ -861,13 +862,16 @@ function readByModule(vsc, doc) {
 async function associateLanguages(vsc) {
   let written = 0;
   for (const folder of vsc.workspace.workspaceFolders || []) {
-    const pattern = new vsc.RelativePattern(folder, "**/vyrn.json");
+    const pattern = new vsc.RelativePattern(folder, "**/vyrn.von");
     const found = await vsc.workspace.findFiles(pattern, "**/node_modules/**");
-    const manifests = found.map((u) => ({
-      dir: path.relative(folder.uri.fsPath, path.dirname(u.fsPath)),
-      text: fs.readFileSync(u.fsPath, "utf8"),
-    }));
-    const add = languageAssociations(manifests);
+    const projects = [];
+    for (const uri of found) {
+      const project = await projectLanguages(uri);
+      if (!project) continue;
+      const dir = path.relative(folder.uri.fsPath, path.dirname(uri.fsPath));
+      projects.push({ dir, languages: project.languages });
+    }
+    const add = languageAssociations(projects);
     if (!Object.keys(add).length) continue;
     const files = vsc.workspace.getConfiguration("files", folder.uri);
     const have = files.inspect("associations")?.workspaceFolderValue || {};

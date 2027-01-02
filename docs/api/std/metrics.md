@@ -64,7 +64,7 @@ The counter `name`; `help` says what it counts.
 ## Counter.add
 
 ```vyrn
-fn Counter.add(self: Counter, n: Float64 = 1, labels: Labels = [..:..]) -> Unit
+fn Counter.add(self: Counter, n: Float64 = 1, labels: Labels = [:]) -> Unit
 ```
 
 Adds `n` to the series with `labels`. An `n` below 0 traps.
@@ -88,7 +88,7 @@ The gauge `name`; `help` says what it measures.
 ## Gauge.set
 
 ```vyrn
-fn Gauge.set(self: Gauge, v: Float64, labels: Labels = [..:..]) -> Unit
+fn Gauge.set(self: Gauge, v: Float64, labels: Labels = [:]) -> Unit
 ```
 
 Makes the series with `labels` be `v`.
@@ -96,7 +96,7 @@ Makes the series with `labels` be `v`.
 ## Gauge.add
 
 ```vyrn
-fn Gauge.add(self: Gauge, n: Float64, labels: Labels = [..:..]) -> Unit
+fn Gauge.add(self: Gauge, n: Float64, labels: Labels = [:]) -> Unit
 ```
 
 Adds `n`, which may be below 0, to the series with `labels`.
@@ -124,7 +124,7 @@ to 10 seconds, as Prometheus's own clients choose them.
 ## Histogram.observe
 
 ```vyrn
-fn Histogram.observe(self: Histogram, v: Float64, labels: Labels = [..:..]) -> Unit
+fn Histogram.observe(self: Histogram, v: Float64, labels: Labels = [:]) -> Unit
 ```
 
 Adds the observation `v` to the series with `labels`. NaN lies above each bound.

@@ -1,0 +1,10 @@
+// A literal over several lines says which line has the field that the type does not.
+type Box = { width: Int64, height: Int64 }
+
+fn main() -> Int64 {
+    let b = Box {
+        width: 1,
+        heigth: 2,
+    }
+    return 0
+}

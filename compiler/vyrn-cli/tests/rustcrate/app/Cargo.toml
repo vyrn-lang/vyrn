@@ -1,0 +1,10 @@
+[package]
+name = "app"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+plain = { path = "../plain" }
+shop-rules = { path = "../shop-rules" }
+
+[workspace]

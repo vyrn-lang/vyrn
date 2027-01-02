@@ -2,7 +2,7 @@
 //!
 //! An artifact is an entry point and a target. The target declares
 //! capabilities, not a build: `wasi` and `browser` run identical wasm under
-//! hosts that answer the WASI imports differently, and no `vyrn.json` edit
+//! hosts that answer the WASI imports differently, and no `vyrn.von` edit
 //! gives a browser a filesystem.
 //!
 //! ```json
@@ -17,7 +17,7 @@
 //! [`crate::floor`] reads the map.
 
 use crate::audience::RealPath;
-use crate::schema::Json;
+use crate::document::Value;
 
 /// Where an artifact runs: the capability set it gets, in the manifest's
 /// vocabulary.
@@ -29,6 +29,9 @@ pub enum Target {
     Wasi,
     /// The same wasm in a page: a clock and a CSPRNG, and no filesystem.
     Browser,
+    /// A package of another language, whose programs call the entry's exported functions
+    /// ([`crate::exports`]).
+    Library,
     /// A host with no network, which no manifest can name: the floor's
     /// witness that `net` is refused where it is missing.
     #[cfg(test)]
@@ -56,6 +59,7 @@ impl std::fmt::Display for Target {
             Target::Native => "native",
             Target::Wasi => "wasi",
             Target::Browser => "browser",
+            Target::Library => "library",
             #[cfg(test)]
             Target::Offline => "offline",
         })
@@ -72,6 +76,9 @@ pub struct Artifact {
     /// as an audience entry point is.
     pub entry: String,
     pub target: Target,
+    /// For [`Target::Library`], the module that writes the package: the one that declares the
+    /// record of the artifact, as an import names it.
+    pub by: Option<String>,
 }
 
 /// What a project builds, with the base directory and file-identity function
@@ -81,6 +88,8 @@ pub struct Artifact {
 pub struct ArtifactMap {
     /// The declared artifacts, sugar first, in manifest order.
     pub list: Vec<Artifact>,
+    /// The libraries of other languages that a page has: those with the key `page`.
+    pub page: Vec<String>,
     /// The project directory as a slash path. Empty means every path is inside.
     pub base: String,
     /// The consumer's file-identity function ([`crate::manifest::real_path`] in
@@ -92,7 +101,7 @@ pub struct ArtifactMap {
 /// consumer's reading of the disk.
 impl PartialEq for ArtifactMap {
     fn eq(&self, other: &Self) -> bool {
-        self.list == other.list && self.base == other.base
+        self.list == other.list && self.page == other.page && self.base == other.base
     }
 }
 
@@ -155,9 +164,9 @@ impl ArtifactMap {
 /// It takes the parsed document, as [`crate::audience::from_manifest`] does.
 /// Entry paths join `base`, the manifest's directory. `Err` is a contradictory
 /// declaration; whether an entry file exists is not checked here.
-pub fn from_manifest(doc: &Json, base: &str) -> Result<Option<ArtifactMap>, String> {
+pub fn from_manifest(doc: &Value, base: &str) -> Result<Option<ArtifactMap>, String> {
     let base = base.replace('\\', "/").trim_end_matches('/').to_string();
-    let at = format!("{base}/vyrn.json");
+    let at = format!("{base}/vyrn.von");
     let entry_path = |rel: &str| -> String {
         crate::loader::normalize(&if base.is_empty() {
             rel.to_string()
@@ -170,6 +179,7 @@ pub fn from_manifest(doc: &Json, base: &str) -> Result<Option<ArtifactMap>, Stri
     // `client` reaches a browser.
     let map = |list: Vec<Artifact>| ArtifactMap {
         list,
+        page: Vec::new(),
         base: base.clone(),
         realpath: None,
     };
@@ -179,59 +189,41 @@ pub fn from_manifest(doc: &Json, base: &str) -> Result<Option<ArtifactMap>, Stri
         ("server", Target::Native),
         ("client", Target::Browser),
     ] {
-        if let Some(Json::Str(rel)) = doc.get(key) {
+        if let Some(rel) = doc.text(key) {
             out.push(Artifact {
                 name: key.to_string(),
                 entry: entry_path(rel),
                 target,
+                by: None,
             });
         }
     }
 
-    // Artifacts before `sugar` came from sugar keys, so the loop can tell a
-    // repeated key from a name written twice.
-    let sugar = out.len();
-    let declared = match doc.get("artifacts") {
-        None => {
-            return Ok(if out.is_empty() { None } else { Some(map(out)) });
-        }
-        Some(Json::Obj(entries)) => entries,
-        Some(_) => return Err(format!("`artifacts` in {at} is not an object")),
-    };
-
-    for (name, value) in declared {
-        let Json::Obj(fields) = value else {
-            return Err(format!("artifact `{name}` in {at} is not an object"));
+    for (name, v) in doc.get("artifacts").map_or(&[][..], Value::entries) {
+        let Some(entry) = v.text("entry") else {
+            return Err(format!("artifact `{name}` in {at} has no `entry`"));
         };
-        let field = |k: &str| match fields.iter().find(|(f, _)| f == k).map(|(_, v)| v) {
-            Some(Json::Str(s)) => Some(s.clone()),
+        // A record of another module is a package of another language, which that module writes.
+        let by = match v {
+            Value::Record { module, .. } if module != "std/project" => Some(module.clone()),
             _ => None,
         };
-        let Some(entry) = field("entry") else {
-            return Err(format!("artifact `{name}` in {at} has no `entry` string"));
-        };
-        let Some(target) = field("target") else {
-            return Err(format!(
-                "artifact `{name}` in {at} has no `target` (expected one of: {TARGETS})"
-            ));
-        };
-        let Some(target) = Target::parse(&target) else {
-            return Err(format!(
-                "unknown target `{target}` for artifact `{name}` in {at} \
-                 (expected one of: {TARGETS})"
-            ));
+        let target = match (&by, v.text("target").unwrap_or_default()) {
+            (Some(_), _) => Target::Library,
+            (None, target) => Target::parse(target).ok_or_else(|| {
+                format!(
+                    "unknown target `{target}` for artifact `{name}` in {at} \
+                     (expected one of: {TARGETS})"
+                )
+            })?,
         };
         let artifact = Artifact {
             name: name.clone(),
-            entry: entry_path(&entry),
+            entry: entry_path(entry),
             target,
+            by,
         };
         if let Some(i) = out.iter().position(|a| a.name == artifact.name) {
-            // Two entries under one name in `artifacts` are refused, even when they
-            // agree: one name, one declaration.
-            if i >= sugar {
-                return Err(format!("artifact `{name}` is declared twice in {at}"));
-            }
             // Against a sugar key, an identical redeclaration is accepted: writing
             // artifacts out in full is how a project leaves the sugar.
             if out[i] == artifact {
@@ -245,7 +237,7 @@ pub fn from_manifest(doc: &Json, base: &str) -> Result<Option<ArtifactMap>, Stri
         }
         out.push(artifact);
     }
-    Ok(Some(map(out)))
+    Ok((!out.is_empty()).then(|| map(out)))
 }
 
 #[cfg(test)]
@@ -253,7 +245,7 @@ mod tests {
     use super::*;
 
     fn from_text(json: &str, base: &str) -> Result<Option<ArtifactMap>, String> {
-        from_manifest(&crate::schema::parse_json(json).unwrap(), base)
+        from_manifest(&Value::of_json(json), base)
     }
 
     fn ok(json: &str) -> Vec<Artifact> {
@@ -329,11 +321,13 @@ mod tests {
                     name: "api".into(),
                     entry: "/p/server/main.vyrn".into(),
                     target: Target::Native,
+                    by: None,
                 },
                 Artifact {
                     name: "app".into(),
                     entry: "/p/client/boot.vyrn".into(),
                     target: Target::Browser,
+                    by: None,
                 },
             ]
         );
@@ -351,11 +345,13 @@ mod tests {
                     name: "server".into(),
                     entry: "/p/server.vyrn".into(),
                     target: Target::Native,
+                    by: None,
                 },
                 Artifact {
                     name: "client".into(),
                     entry: "/p/client/boot.vyrn".into(),
                     target: Target::Browser,
+                    by: None,
                 },
             ]
         );
@@ -392,44 +388,27 @@ mod tests {
         assert!(e.contains("disagrees"), "{e}");
     }
 
-    /// The JSON reader refuses a repeated key first; this covers a document that
-    /// reader did not build.
+    /// The record's own module writes the package, so nothing else names it.
     #[test]
-    fn a_name_declared_twice_is_refused() {
-        let e = crate::schema::parse_json(
-            r#"{"artifacts":{"app":{"entry":"a.vyrn","target":"native"},
-                             "app":{"entry":"b.vyrn","target":"native"}}}"#,
-        )
-        .unwrap_err();
-        assert!(e.contains("`app` is defined twice"), "{e}");
-
-        let one = || {
-            Json::Obj(vec![
-                ("entry".into(), Json::Str("a.vyrn".into())),
-                ("target".into(), Json::Str("native".into())),
-            ])
+    fn a_record_of_another_module_is_a_package() {
+        let of = |module: &str, fields: &[(&str, &str)]| {
+            let text = |(k, v): &(&str, &str)| (k.to_string(), Value::Text(v.to_string()));
+            let record = Value::Record {
+                ty: "Made".to_string(),
+                module: module.to_string(),
+                fields: fields.iter().map(text).collect(),
+            };
+            let all = Value::Map(vec![("a".to_string(), record)]);
+            from_manifest(&Value::Map(vec![("artifacts".to_string(), all)]), "/p")
         };
-        let doc = Json::Obj(vec![(
-            "artifacts".into(),
-            Json::Obj(vec![("app".into(), one()), ("app".into(), one())]),
-        )]);
-        let e = from_manifest(&doc, "/p")
-            .err()
-            .expect("two declarations of one name is not one artifact");
-        assert!(e.contains("artifact `app` is declared twice"), "{e}");
-    }
-
-    #[test]
-    fn a_declaration_that_is_not_one_names_what_is_missing() {
-        for (json, want) in [
-            (r#"{"artifacts":[]}"#, "`artifacts` in /p/vyrn.json"),
-            (r#"{"artifacts":{"app":"x.vyrn"}}"#, "is not an object"),
-            (r#"{"artifacts":{"app":{"target":"native"}}}"#, "`entry`"),
-            (r#"{"artifacts":{"app":{"entry":"x.vyrn"}}}"#, "`target`"),
-        ] {
-            let e = from_text(json, "/p").unwrap_err();
-            assert!(e.contains(want), "missing {want:?} in: {e}");
-        }
+        let made = of("./zig", &[("entry", "x.vyrn")]).unwrap().unwrap().list;
+        assert_eq!(made[0].target, Target::Library);
+        assert_eq!(made[0].by.as_deref(), Some("./zig"));
+        let program = of("std/project", &[("entry", "x.vyrn"), ("target", "wasi")]);
+        let program = program.unwrap().unwrap().list;
+        assert_eq!((program[0].target, &program[0].by), (Target::Wasi, &None));
+        let e = of("./zig", &[]).unwrap_err();
+        assert!(e.contains("`a` in /p/vyrn.von has no `entry`"), "{e}");
     }
 
     #[test]
@@ -441,7 +420,7 @@ mod tests {
         .unwrap_err();
         assert!(e.contains("unknown target `wasm`"), "{e}");
         assert!(e.contains("artifact `app`"), "{e}");
-        assert!(e.contains("/p/vyrn.json"), "{e}");
+        assert!(e.contains("/p/vyrn.von"), "{e}");
         assert!(e.contains("native, wasi, browser"), "{e}");
     }
 

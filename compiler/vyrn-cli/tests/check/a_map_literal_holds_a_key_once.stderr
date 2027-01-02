@@ -1,0 +1,1 @@
+a_map_literal_holds_a_key_once.vyrn:6:9: the key `"a"` stands twice in this map, and a map holds one value for it

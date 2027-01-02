@@ -67,8 +67,10 @@ fn run_err(dir: &Path, args: &[&str]) -> String {
 fn a_generator_reads_a_manifest_aliased_collection() {
     let dir = scratch("alias-read");
     write(
-        &dir.join("vyrn.json"),
-        r#"{"name":"t","main":"src/main.vyrn","dependencies":{"coll":"./data/toy.json"}}"#,
+        &dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "src/main.vyrn", dependencies: ["coll": "./data/toy.json"] }
+"#,
     );
     write(&dir.join("data/toy.json"), &collection("toy", "<g/>"));
     write(
@@ -91,7 +93,12 @@ fn a_generator_reads_a_manifest_aliased_collection() {
 #[test]
 fn an_undeclared_alias_is_refused() {
     let dir = scratch("alias-unknown");
-    write(&dir.join("vyrn.json"), r#"{"name":"t","main":"main.vyrn"}"#);
+    write(
+        &dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "main.vyrn" }
+"#,
+    );
     write(
         &dir.join("main.vyrn"),
         "import { icons } from \"std/icons\"\n\
@@ -102,7 +109,7 @@ fn an_undeclared_alias_is_refused() {
     for want in [
         "std/icons cannot read the collection `coll`",
         "cannot find `coll`",
-        "a relative path, or a dependency in vyrn.json",
+        "a relative path, or a dependency in vyrn.von",
     ] {
         assert!(err.contains(want), "missing {want:?} in: {err}");
     }
@@ -115,8 +122,10 @@ fn an_undeclared_alias_is_refused() {
 fn the_input_root_rule_still_decides() {
     let dir = scratch("alias-escape");
     write(
-        &dir.join("vyrn.json"),
-        r#"{"name":"t","main":"main.vyrn","dependencies":{"coll":"./data/toy.json"}}"#,
+        &dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "main.vyrn", dependencies: ["coll": "./data/toy.json"] }
+"#,
     );
     write(&dir.join("data/toy.json"), &collection("toy", "<g/>"));
     write(&dir.join("secret.txt"), "not yours");
@@ -160,7 +169,11 @@ fn re_pinning_a_collection_misses_the_generator_cache() {
     );
 
     let manifest = |target: &str| {
-        format!(r#"{{"name":"t","main":"main.vyrn","dependencies":{{"coll":"{target}"}}}}"#)
+        format!(
+            r#"import type {{ Project }} from "std/project"
+Project {{ main: "main.vyrn", dependencies: ["coll": "{target}"] }}
+"#
+        )
     };
     let run = |dir: &Path| {
         let out = vyrn()
@@ -177,11 +190,11 @@ fn re_pinning_a_collection_misses_the_generator_cache() {
         String::from_utf8_lossy(&out.stdout).to_string()
     };
 
-    write(&dir.join("vyrn.json"), &manifest("./a.json"));
+    write(&dir.join("vyrn.von"), &manifest("./a.json"));
     assert!(run(&dir).contains("<g/>"));
     // Same generator, same arguments, same bytes on disk for `a.json`; only the pin
     // moved.
-    write(&dir.join("vyrn.json"), &manifest("./b.json"));
+    write(&dir.join("vyrn.von"), &manifest("./b.json"));
     let after = run(&dir);
     assert!(
         after.contains("<path/>"),
@@ -204,8 +217,12 @@ fn a_pinned_remote_collection_reads_offline_from_the_vendor() {
         &format!("{spec}\thttps://example.invalid/toy.json\t{sha}\n"),
     );
     write(
-        &dir.join("vyrn.json"),
-        &format!(r#"{{"name":"t","main":"main.vyrn","dependencies":{{"coll":"{spec}"}}}}"#),
+        &dir.join("vyrn.von"),
+        &format!(
+            r#"import type {{ Project }} from "std/project"
+Project {{ main: "main.vyrn", dependencies: ["coll": "{spec}"] }}
+"#
+        ),
     );
     write(
         &dir.join("main.vyrn"),
@@ -249,8 +266,10 @@ fn two_collections_in_one_program_and_a_misspelled_glyph() {
     write(&dir.join("one.json"), &collection("one", "<g/>"));
     write(&dir.join("two.json"), &collection("two", "<path/>"));
     write(
-        &dir.join("vyrn.json"),
-        r#"{"name":"t","main":"main.vyrn","dependencies":{"one":"./one.json","two":"./two.json"}}"#,
+        &dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "main.vyrn", dependencies: ["one": "./one.json", "two": "./two.json"] }
+"#,
     );
     write(
         &dir.join("main.vyrn"),

@@ -1,0 +1,19 @@
+import type { Project } from "std/project"
+import type { RustLibrary } from "std/foreign/rust"
+
+Project {
+    main: "main.vyrn",
+    libraries: [
+        "kinds": RustLibrary {
+            crates: ["kinds@./kinds"],
+            uses: ["kinds::shapes::{Point, area_of, corner}"],
+            sources: ["rust/extra.rs"],
+            page: true,
+        },
+        "waits": RustLibrary {
+            crates: ["kinds@./kinds"],
+            uses: ["kinds::waits::{Local, gate_fill, gate_sum, meet, open_gate, outlive}"],
+            page: true,
+        },
+    ],
+}

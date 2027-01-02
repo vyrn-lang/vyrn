@@ -490,7 +490,12 @@ fn a() -> String { return "own a" }
 <template><p @click="toggle(state)">{{ mark(Row { toggle: 1, label: a() }) }}<A :row="Row { toggle: row(), label: a() }" on="x"/></p></template>
 "#,
     );
-    write(&dir.join("vyrn.json"), "{}");
+    write(
+        &dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    );
     write(
         &dir.join("r.vyrn"),
         "export fn row() -> Int64 { return 7 }\n",
@@ -1146,7 +1151,12 @@ const DECOY_SCRIPTS: &[(&str, &str)] = &[
 fn audit_hostile_sections_agree_with_the_generator() {
     for (tag, decoy) in DECOY_SCRIPTS {
         let dir = scratch(&format!("decoy_{tag}"));
-        write(&dir.join("vyrn.json"), "{ \"main\": \"app.vyrn\" }\n");
+        write(
+            &dir.join("vyrn.von"),
+            r#"import type { Project } from "std/project"
+Project { main: "app.vyrn" }
+"#,
+        );
         write(
             &dir.join("util.vyrn"),
             "export fn helper() -> String {\n    return \"h\"\n}\n",
@@ -1864,8 +1874,10 @@ fn check_app(dir: &Path) -> (bool, String) {
 fn a_style_block_warns_of_undefined_classes_and_unused_rules() {
     let dir = scratch("classwarn");
     write(
-        &dir.join("vyrn.json"),
-        "{ \"name\": \"w\", \"stylesheets\": [\"css/*.css\"] }\n",
+        &dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { stylesheets: ["css/*.css"] }
+"#,
     );
     write(&dir.join("css/extra.css"), ".globbed { a: b; }\n");
     write(&dir.join("public/app.css"), ".linked { a: b; }\n");
@@ -2801,7 +2813,10 @@ props { u: String }
 <template><noscript><img alt="</noscript><b>" :title="u" :class="u" :id="u" /><i v-for="k in [u.copy()]" :key="k"></i></noscript></template>
 "#,
     );
-    write(&dir.join("vyrn.json"), "{}");
+    write(
+        &dir.join("vyrn.von"),
+        "import type { Project } from \"std/project\"\nProject {}\n",
+    );
     write(
         &dir.join("app.vyrn"),
         r#"import { components } from "std/vyx"

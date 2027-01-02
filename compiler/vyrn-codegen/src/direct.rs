@@ -1398,6 +1398,10 @@ fn compile_linked(
     // interned data.
     m.sweep();
     abi_section(&mut m, &user, program, |f| cx.sigs[f.name.as_str()].waits);
+    if program.functions.iter().any(|f| f.foreign.is_some()) {
+        let end = m.data_end().to_string().into_bytes();
+        m.custom(crate::join::STATICS, end);
+    }
     if counted {
         let mut rows = vec![table.to_string()];
         rows.extend((sites.iter()).map(|(f, line, label)| format!("{f}\t{line}\t{label}")));
@@ -3536,6 +3540,9 @@ fn shell_of(f: &Function) -> Function {
         ..f_shell(f.line)
     }
 }
+
+/// `vyrn_begin` of `std/runtime/foreign` ([`Fn_::begins`]).
+const BEGINS: &str = "vyrn_begin";
 
 /// One function being lowered.
 struct Fn_<'a, 'p> {
@@ -16463,6 +16470,27 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
     }
 
+    /// The import that hears of a call of `callee` once its arguments and their rules are done, if
+    /// this is the call that another language makes of an exported function
+    /// ([`vyrn_frontend::exports`]), and module state may change in it.
+    fn begins(&self, callee: &str) -> Option<u32> {
+        if !self.owner.starts_with(vyrn_frontend::exports::SYMBOL)
+            || !vyrn_frontend::exports::keeps_state(self.cx.program)
+        {
+            return None;
+        }
+        let module = |name: &str| {
+            let f = self.cx.program.functions.iter().find(|f| f.name == name);
+            f.and_then(|f| f.module.as_ref())
+        };
+        let own = module(BEGINS);
+        let other = module(callee).filter(|m| Some(*m) != own);
+        let crossing = vyrn_frontend::foreign::crossing(BEGINS);
+        other
+            .and(self.cx.externs.get(crossing.as_str()))
+            .map(|e| e.index)
+    }
+
     /// Calls a declared function. A place argument ([`Arg`]) crosses as its address, as a
     /// layout name does.
     #[allow(clippy::too_many_arguments)]
@@ -16532,6 +16560,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
         match site {
             None => {
+                if let Some(begun) = self.begins(callee) {
+                    b.ins(&Instruction::Call(begun));
+                }
                 b.ins(&Instruction::Call(sig.index));
             }
             Some((r, k, cancel)) => {

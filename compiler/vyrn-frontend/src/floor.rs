@@ -2,7 +2,7 @@
 //!
 //! An artifact is an entry point and a target ([`crate::artifacts`]), and a
 //! target is a capability set, a fact about where the code runs: no
-//! `vyrn.json` edit gives a browser page a filesystem. That separates the
+//! `vyrn.von` edit gives a browser page a filesystem. That separates the
 //! floor from the audience fence, which is a declared boundary.
 //!
 //! ```text
@@ -145,7 +145,8 @@ impl Capability {
 }
 
 /// Returns the capabilities a target has: Rust constants, because nothing in
-/// `vyrn.json` may alter the floor.
+/// `vyrn.von` may alter the floor. What it can do is give a page a library
+/// ([`ArtifactMap::page`]), whose calls then need no capability.
 ///
 /// `wasi` and `browser` run identical bytes under two hosts. A WASI host
 /// answers `path_open`, `fd_read` and `args_get`; a page answers `NOENT`, EOF
@@ -158,6 +159,8 @@ pub fn capabilities(target: Target) -> &'static [Capability] {
         Target::Native => &[Fs, Stdin, Args, Env, Foreign, Net, Socket, Process],
         Target::Wasi => &[Fs, Stdin, Args, Env, Net, Socket, Process],
         Target::Browser => &[Extern, Net],
+        // The program that calls it has the system.
+        Target::Library => &[],
         #[cfg(test)]
         Target::Offline => &[Fs, Stdin, Args, Env],
     }
@@ -293,6 +296,9 @@ pub fn carried(
     for t in &mut program.type_decls {
         if let Some(p) = &mut t.predicate {
             crate::project::walk_bare(p, &mut |e| visit(e, &mut out));
+        }
+        for (_, e) in t.field_defaults.iter_mut() {
+            crate::project::walk_bare(e, &mut |e| visit(e, &mut out));
         }
     }
     out
@@ -460,6 +466,9 @@ fn refusal(
         artifact.target,
         c.cap.absence()
     );
+    if c.cap == Capability::Foreign && artifact.target == Target::Browser {
+        note.push_str("\n   = if it works in a page, give the library `page: true` in vyrn.von");
+    }
     // The fence quotes the same [`crossing`], so every remedy names a module the
     // project contains.
     if c.cap == Capability::Fs && artifact.target == Target::Browser {
@@ -608,7 +617,9 @@ mod tests {
                 name: "app".into(),
                 entry: "/p/client/boot.vyrn".into(),
                 target,
+                by: None,
             }],
+            page: Vec::new(),
             base: "/p".into(),
             realpath: None,
         }

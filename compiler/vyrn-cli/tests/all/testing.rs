@@ -166,7 +166,13 @@ fn test_bodies_are_stripped_from_emitted_ir() {
 #[test]
 fn an_imported_modules_tests_belong_to_that_module() {
     let dir = scratch("project");
-    std::fs::write(dir.join("vyrn.json"), "{}\n").unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    )
+    .unwrap();
     std::fs::write(
         dir.join("lib.vyrn"),
         "export fn two() -> Int64 { return 2 }\n\

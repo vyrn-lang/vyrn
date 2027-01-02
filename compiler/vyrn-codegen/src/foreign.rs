@@ -8,12 +8,13 @@
 //!
 //! The emitter writes the rows into the custom section [`SECTION`], because it
 //! alone knows the names its imports end with. `vyrn` hands them to the module
-//! that `vyrn.json` names for the library (`std/foreign`), and adds its answers
+//! that `vyrn.von` names for the library (`std/foreign`), and adds its answers
 //! as the section [`BUILT`].
 
 use std::fmt::Write;
 
 use vyrn_frontend::ast::{Arg, Expr, Function, Id, Param, Program, Type};
+use vyrn_frontend::exports::Exports;
 use vyrn_frontend::foreign::{Answer, Back, Callee, Foreign, Form};
 use vyrn_frontend::layout;
 use vyrn_frontend::manifest::Library;
@@ -33,7 +34,7 @@ pub const BUILT: &str = "vyrn:built";
 /// A function of another language that a module calls.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
-    /// Its key under `libraries` in `vyrn.json`.
+    /// Its key under `libraries` in `vyrn.von`.
     pub library: String,
     /// The import's name.
     pub import: String,
@@ -86,8 +87,8 @@ fn lay_out(out: &mut Vec<Vec<String>>, name: &str, ty: &Type, types: &dyn Decls)
     let places = layout::shape_of(ty, types).layout().map(|l| l.fields);
     let order = layout::in_layout_order(&fields, types);
     for ((f, _), place) in order.iter().zip(places.iter().flatten()) {
-        let inline = f.ty.as_inline();
-        let (kind, count) = match (record_fields(&represented(&f.ty, types), types), inline) {
+        let plain = represented(&f.ty, types);
+        let (kind, count) = match (record_fields(&plain, types), plain.as_inline()) {
             (Some(_), _) => {
                 let of = decl_name(&f.ty)
                     .and_then(|n| types.decl(n))
@@ -96,7 +97,7 @@ fn lay_out(out: &mut Vec<Vec<String>>, name: &str, ty: &Type, types: &dyn Decls)
                 (format!("record:{of}"), 0)
             }
             (_, Some((_, e, n))) => (scalar(e), n),
-            _ => (scalar(&f.ty), 0),
+            _ => (scalar(&plain), 0),
         };
         words.extend([f.name.clone(), kind, place.to_string(), count.to_string()]);
     }
@@ -391,6 +392,18 @@ impl<'a> Parts<'a> {
         (0..n).map(|_| Some(self.one()?.to_string())).collect()
     }
 
+    fn row(&mut self) -> Option<Row> {
+        Some(Row {
+            library: self.one()?.into(),
+            import: self.one()?.into(),
+            module: self.one()?.into(),
+            line: self.one()?.parse().ok()?,
+            callee: self.many()?,
+            forms: self.many()?,
+            waits: !self.one()?.is_empty(),
+        })
+    }
+
     /// What `each` reads until the text ends.
     fn all<T>(mut self, mut each: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
         let mut out = Vec::new();
@@ -403,28 +416,38 @@ impl<'a> Parts<'a> {
 
 /// The rows of a [`SECTION`] payload; `None` when it is none.
 pub fn rows(payload: &str) -> Option<Vec<Row>> {
-    Parts(payload).all(|p| {
-        Some(Row {
-            library: p.one()?.into(),
-            import: p.one()?.into(),
-            module: p.one()?.into(),
-            line: p.one()?.parse().ok()?,
-            callee: p.many()?,
-            forms: p.many()?,
-            waits: !p.one()?.is_empty(),
-        })
-    })
+    Parts(payload).all(Parts::row)
+}
+
+/// `payload`, one of [`SECTION`], without the functions that `calls` names and those of
+/// `std/runtime/foreign`, which a library in the module has.
+///
+/// # Errors
+///
+/// A payload that is none.
+pub fn without(payload: &str, calls: &[(String, String)]) -> Result<String, String> {
+    let (mut left, mut out) = (Parts(payload), String::new());
+    while !left.0.is_empty() {
+        let from = left.0;
+        let row = left.row();
+        let row = row.ok_or_else(|| format!("the module's `{SECTION}` section is malformed"))?;
+        let held = calls.iter().any(|(import, _)| *import == row.import);
+        if !held && row.library != vyrn_frontend::foreign::HOST {
+            out.push_str(&from[..from.len() - left.0.len()]);
+        }
+    }
+    Ok(out)
 }
 
 /// The `ForeignLibrary` of `std/foreign` for `lib` and the functions of it in `calls`, each with
 /// its place in the module's rows. `root` is the program's root file, and `project` the folder of
-/// its project. `loaded` says that `vyrn run` loads the library.
+/// its project. `loaded` says that `vyrn run` loads the library. `host` is what it is built for.
 pub fn library_expr(
     lib: &Library,
     calls: &[(usize, &Row)],
     records: &[Vec<String>],
     (root, project): (&str, &str),
-    loaded: bool,
+    (host, loaded): (&str, bool),
 ) -> Expr {
     let text = |s: &str| Expr::Str(s.into(), Id::NEW);
     let settings = lib.settings.iter().map(|s| {
@@ -456,7 +479,7 @@ pub fn library_expr(
         "ForeignLibrary",
         vec![
             ("name", text(&lib.name)),
-            ("host", text(std::env::consts::OS)),
+            ("host", text(host)),
             ("project", text(project)),
             ("loaded", Expr::Bool(loaded, Id::NEW)),
             ("settings", list(settings)),
@@ -464,6 +487,101 @@ pub fn library_expr(
             ("calls", list(calls)),
         ],
     )
+}
+
+/// A module's code for one kind of machine, as `MachineCode` of `std/foreign` says.
+pub struct Machine {
+    pub processor: &'static str,
+    pub system: &'static str,
+    pub code: Vec<u8>,
+    /// The host functions it calls.
+    pub calls: Vec<String>,
+}
+
+impl Machine {
+    fn expr(&self) -> Expr {
+        let text = |s: &str| Expr::Str(s.into(), Id::NEW);
+        let mut words = String::with_capacity(self.code.len() * 3);
+        for w in self.code.chunks(8) {
+            let mut all = [0; 8];
+            all[..w.len()].copy_from_slice(w);
+            let _ = writeln!(words, ".quad 0x{:x}", u64::from_le_bytes(all));
+        }
+        record(
+            "MachineCode",
+            vec![
+                ("processor", text(self.processor)),
+                ("system", text(self.system)),
+                ("text", text(&words)),
+                ("calls", list(self.calls.iter().map(|c| text(c)))),
+            ],
+        )
+    }
+}
+
+/// The `ExportedLibrary` of `std/foreign` for the artifact `name`, whose entry `program` is, in the
+/// file `root` as the project names it. `state` says whether it has state that may change.
+pub fn exported_expr(
+    (name, root): (&str, &str),
+    (program, state): (&Program, bool),
+    exports: &Exports,
+    code: &[Machine],
+) -> Expr {
+    let text = |s: &str| Expr::Str(s.into(), Id::NEW);
+    let mut records = Vec::new();
+    for (name, ty) in &exports.records {
+        lay_out(&mut records, name, ty, &program.type_decls);
+    }
+    let functions = exports.functions.iter().map(|f| {
+        let params = f.params.iter().map(|(name, ty, form)| {
+            let crosses = word(ty, form, &[]).expect("a parameter has one form");
+            record(
+                "Parameter",
+                vec![("name", text(name)), ("argument", form_expr(&crosses))],
+            )
+        });
+        let part = |b: &Back, k: usize| form_expr(&back_word(b, &f.parts[k]));
+        let result = match &f.result {
+            Answer::Always(b) => record("Always", vec![("of", part(b, 0))]),
+            Answer::Maybe(b) => record("Maybe", vec![("of", part(b, 0))]),
+            Answer::Either(a, b) => record("Either", vec![("ok", part(a, 0)), ("err", part(b, 1))]),
+        };
+        record(
+            "ExportedFunction",
+            vec![
+                ("name", text(&f.name)),
+                ("doc", text(f.doc.as_deref().unwrap_or_default())),
+                ("params", list(params)),
+                ("result", result),
+            ],
+        )
+    });
+    record(
+        "ExportedLibrary",
+        vec![
+            ("name", text(name)),
+            ("file", text(root)),
+            ("state", Expr::Bool(state, Id::NEW)),
+            ("records", list(records.iter().map(|r| shape_expr(r, root)))),
+            ("functions", list(functions)),
+            ("code", list(code.iter().map(Machine::expr))),
+        ],
+    )
+}
+
+/// The files that the module of an artifact's `by` writes in its `answer`, each a name and the text.
+///
+/// # Errors
+///
+/// Why the module refuses the library.
+pub fn written(answer: &str) -> Result<Vec<(String, String)>, String> {
+    if let Some(why) = answer.strip_prefix('-') {
+        return Err(why.to_string());
+    }
+    let files = answer.strip_prefix('+').and_then(|a| Parts(a).many());
+    files
+        .map(pairs)
+        .ok_or_else(|| "its module answered no files".into())
 }
 
 /// One run of a tool, as `std/foreign` says.
@@ -477,6 +595,8 @@ pub struct Step {
     pub files: Vec<(String, String)>,
     /// The files that the tool writes and the project keeps, each a name and the path there.
     pub kept: Vec<(String, String)>,
+    /// What to say if the tool refuses, each a text in its output and the advice.
+    pub advice: Vec<(String, String)>,
 }
 
 /// How a library is built: its steps, and what the linker takes.
@@ -527,6 +647,7 @@ pub fn built(payload: &str) -> Option<Vec<Built>> {
                 offline: p.many()?,
                 files: pairs(p.many()?),
                 kept: pairs(p.many()?),
+                advice: pairs(p.many()?),
             });
         }
         let link = p.many()?;

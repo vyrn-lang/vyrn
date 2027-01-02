@@ -2277,8 +2277,11 @@ fn start_dev_with(server: &str, extra: &[&str]) -> Dev {
     let dir = common::scratch("dev-reload");
     let files = [
         (
-            "vyrn.json",
-            r#"{"server": "server.vyrn", "client": "client.vyrn"}"#.to_string(),
+            "vyrn.von",
+            r#"import type { Project } from "std/project"
+Project { server: "server.vyrn", client: "client.vyrn" }
+"#
+            .to_string(),
         ),
         ("server.vyrn", server.to_string()),
         ("msg.vyrn", dev_msg("one")),

@@ -704,7 +704,7 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
     }
     Err(format!(
         "cannot resolve import `{spec}`: use a relative path (`./name`), `std/name`, \
-         a remote specifier (github:/gist:/https:), or declare it in vyrn.json's \
+         a remote specifier (github:/gist:/https:), or declare it in vyrn.von's \
          `dependencies`"
     ))
 }
@@ -753,7 +753,7 @@ pub struct LoadOptions {
     /// The manifest's directory, slash-separated, empty for the current one;
     /// `None` without a manifest.
     pub alias_base: Option<String>,
-    /// The project's audience vocabulary, or `None` when `vyrn.json`
+    /// The project's audience vocabulary, or `None` when `vyrn.von`
     /// has no `audience` key. `None` makes every module universal.
     pub audience: Option<crate::audience::AudienceMap>,
     /// The artifacts the manifest declares, or `None`. The floor
@@ -788,6 +788,8 @@ pub struct LoadOptions {
     /// key ([`generated_modules`]), so each import is judged by its author as in the load
     /// that generated it. `None` for a hand-written root; a generator's load clears it.
     pub root_spans: Option<std::sync::Arc<[SpanRow]>>,
+    /// The root that [`crate::exports`] wrote, which may import what `export module to` closes.
+    pub exports: Option<String>,
     /// The module state whose value is not its initializer's, in a program that continues
     /// another.
     pub held: std::sync::Arc<crate::held::States>,
@@ -820,7 +822,7 @@ pub struct Nest {
 /// `None` when the project declares no `audience` key.
 ///
 /// The message names both files, because the objection is about the edge. The
-/// note cites the `vyrn.json` key that decided it.
+/// note cites the `vyrn.von` key that decided it.
 fn audience_objection(
     importer: &str,
     imported: &str,
@@ -847,7 +849,7 @@ fn audience_objection(
         to = to.audience.phrase()
     );
     Some(d.with_note(format!(
-        "audience `{}` is declared by vyrn.json:{} \u{2014} {}; the importer's own audience comes from {}",
+        "audience `{}` is declared by vyrn.von:{} \u{2014} {}; the importer's own audience comes from {}",
         to.audience,
         to.audience.key(),
         audience::remedy(to.audience, importer, imported, map),
@@ -1040,6 +1042,7 @@ pub(crate) fn admits(
     real_paths: &mut QuickMap<String, Option<String>>,
 ) -> bool {
     to.is_empty()
+        || opts.exports.as_deref() == Some(importer.0)
         || to.iter().any(|spec| {
             resolve_spec(spec, exporter, opts)
                 .is_ok_and(|k| same_file(&k, importer.0, opts, real_paths))
@@ -2452,11 +2455,22 @@ pub type GenDeps = Rc<[(String, String)]>;
 
 /// The floor's [`crate::floor::Graph`] for a linked load: every module the
 /// artifact contains, including a generator's output and the runtime
-/// modules a desugar injects, which no resolver can read.
-fn floor_graph(modules: &mut [Module]) -> crate::floor::Graph {
-    let declared = (modules.iter())
+/// modules a desugar injects, which no resolver can read. A call of a library the target has, one
+/// of `given`, carries nothing.
+fn floor_graph(modules: &mut [Module], given: &[String]) -> crate::floor::Graph {
+    let mut declared: crate::hash::QuickMap<String, crate::floor::Capability> = (modules.iter())
         .flat_map(|m| crate::floor::declared_carriers(&m.program))
         .collect();
+    if !given.is_empty() {
+        for f in modules.iter().flat_map(|m| &m.program.functions) {
+            let has = |c: &crate::foreign::Foreign| {
+                given.contains(&c.library) || c.library == crate::foreign::HOST
+            };
+            if f.foreign.as_deref().is_some_and(has) {
+                declared.remove(f.name.as_str());
+            }
+        }
+    }
     modules
         .iter_mut()
         .map(|m| {
@@ -2485,7 +2499,7 @@ pub fn capability_graph(
 ) -> Result<(crate::floor::Graph, String), Vec<Diagnostic>> {
     let (mut modules, root_key, ..) =
         load_modules(root_source, root_path, opts, resolver, engine).map_err(|(d, _)| d)?;
-    Ok((floor_graph(&mut modules), root_key))
+    Ok((floor_graph(&mut modules, &[]), root_key))
 }
 
 fn graph_of(modules: &[Module]) -> ModuleGraph {
@@ -3151,7 +3165,10 @@ fn load_modules(
     // no single import edge knows what the program needs.
     let mut pending = None;
     if let Some(map) = &opts.artifacts {
-        let graph = floor_graph(&mut w.modules);
+        let given = (map.artifact_for(&root_key))
+            .filter(|a| a.target == crate::artifacts::Target::Browser)
+            .map_or(&[][..], |_| &map.page);
+        let graph = floor_graph(&mut w.modules, given);
         // A row a judgment answers cannot be decided here: the judgment reads the
         // named core, which needs the checker's types. The load returns that
         // decision for its host to make after the check; every other row is
@@ -6126,6 +6143,7 @@ pub(crate) fn generator_opts(opts: &LoadOptions, caller: &str) -> Result<LoadOpt
     let mut inner = opts.clone();
     inner.root_spans = None;
     inner.doors = None;
+    inner.exports = None;
     inner.runs = Runs::Engine;
     inner.nest.depth += 1;
     inner.nest.gen = None;
@@ -8543,8 +8561,9 @@ impl NsResolver<'_> {
                 let locals: QuickSet<String> = std::iter::once("value".to_string()).collect();
                 body_expr_mut(pred, &locals, self);
             }
-            for a in &mut t.annotations {
-                body_expr_mut(&mut a.expr, &QuickSet::default(), self);
+            let defaults = t.field_defaults.iter_mut().map(|(_, e)| e);
+            for e in (t.annotations.iter_mut().map(|a| &mut a.expr)).chain(defaults) {
+                body_expr_mut(e, &QuickSet::default(), self);
             }
         }
         for pr in &mut p.protocols {
@@ -9743,6 +9762,7 @@ fn link(
         Some(gen) => keep_reached(&mut program, gen, in_std(root_key, opts)),
         None => drop_unreached(&mut program, lazy, named, &generators, !std_given(opts)),
     }
+    crate::ctor::fill_fields(&mut program);
     program.number();
     Ok(program)
 }
@@ -12102,6 +12122,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
             .into_iter()
             .chain(&mut t.limit)
             .chain(anns)
+            .chain(t.field_defaults.iter_mut().map(|(_, e)| e))
         {
             body_expr_mut(e, &QuickSet::default(), rn);
         }

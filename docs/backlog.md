@@ -13,7 +13,7 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 
 ## Safety and effects
 
-- Per-dependency capability limits in `vyrn.json`. Open: the manifest's key table in `docs/tooling.md` (Packages, `vyrn.json`) has no such key; only `artifacts` sets a capability floor.
+- Per-dependency capability limits in `vyrn.von`. Open: the manifest's key table in `docs/tooling.md` (Packages, `vyrn.von`) has no such key; only `artifacts` sets a capability floor.
 - Effect rules between modules: module A may not reach module B. Open: no manifest key or check states one.
 - A checked `mut fn`. Open: `docs/language.md` says of `mut fn`: "Nothing checks it".
 - Effects in hover. Open: the hover in `vyrn-frontend/src/symbols.rs` reports only `waits` of a function's effect set.

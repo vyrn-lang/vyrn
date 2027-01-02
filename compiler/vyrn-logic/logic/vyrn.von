@@ -1,0 +1,7 @@
+import type { Project } from "std/project"
+
+Project {
+    toolchain: [
+        "lean": "4.36.0",
+    ],
+}

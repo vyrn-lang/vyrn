@@ -12,18 +12,22 @@ import { vyxHints } from "std/vyx/hints"
 import * as _hints from vyxHints("./app/widgets")
 ```
 
-To configure, pass a JSON file; a generator reads only under the paths it
+To configure, pass the project's file; a generator reads only under the paths it
 is given:
 
 ```vyrn
 import { vyxHints } from "std/vyx/hints"
-import * as _hints from vyxHints("./app/widgets", "", "./hints.json")
+import * as _hints from vyxHints("./app/widgets", "", "./vyrn.von")
 ```
 
 `vyxHints(dir, kit)` checks components that call those of a shared folder.
 
-```json
-{ "hints": { "perf/img-size": "off", "a11y/img-alt": "error" } }
+```von
+import type { Project } from "std/project"
+
+Project {
+    hints: ["perf/img-size": "off", "a11y/img-alt": "error"],
+}
 ```
 
 Only rules the templates' own text decides are here, and what HTML allows is
@@ -45,6 +49,6 @@ the import to bind.
 `components` takes one. A fault that only the two together make is reported under
 `dir`; the kit's own files are not checked.
 
-`config` is a JSON document whose `"hints"` object sets the severities. If it
+`config` is the project's `vyrn.von`, whose `hints` set the severities. If it
 cannot be read or `policyOf` refuses it, that is an error and no file is
 checked. Without one each rule has its default severity.

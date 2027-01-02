@@ -42,12 +42,12 @@ fn write(dir: &Path, rel: &str, text: &str) {
     std::fs::write(p, text).unwrap();
 }
 
-const MANIFEST: &str = r#"{
-  "name": "derived",
-  "server": "server.vyrn",
-  "client": "client/boot.vyrn",
-  "audience": { "server": ["server"], "client": ["client"], "universal": ["app", "shared"] },
-  "roles": { "server/api": "std/web/rpc:Api" }
+const MANIFEST: &str = r#"import type { Project } from "std/project"
+Project {
+    server: "server.vyrn",
+    client: "client/boot.vyrn",
+    audience: Audience { server: ["server"], client: ["client"], universal: ["app", "shared"] },
+    roles: ["server/api": Role { module: "std/web/rpc", contract: "Api" }],
 }
 "#;
 
@@ -108,7 +108,7 @@ export fn recent() -> PasteList {
 /// The RFC's tree: an api directory with a nested module, a shared wire module,
 /// and a server composition root.
 fn project(dir: &Path) {
-    write(dir, "vyrn.json", MANIFEST);
+    write(dir, "vyrn.von", MANIFEST);
     write(dir, "shared/wire.vyrn", WIRE);
     write(dir, "server/api/pastes.vyrn", PASTES);
     write(dir, "server/api/notes.vyrn", NOTES);

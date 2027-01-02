@@ -14,7 +14,7 @@
 /// }
 /// ```
 ///
-/// The collection is a relative `.json` path or a `vyrn.json` dependency alias
+/// The collection is a relative `.json` path or a `vyrn.von` dependency alias
 /// (`vyrn add github:iconify/icon-sets@<sha>/json/lucide.json --name icons`).
 /// Each glyph `circle-check` becomes `fn circleCheck() -> Html`: an inline
 /// `<svg>` sized `1em`, in `currentColor`, and `aria-hidden`. A name that is a word of the
@@ -29,7 +29,7 @@
 /// A template's `<Icon name="ui:github"/>` needs a project provider module:
 ///
 /// ```vyrn
-/// // `vyrn.json` binds `ui` and `codex`; those names are the prefixes.
+/// // `vyrn.von` binds `ui` and `codex`; those names are the prefixes.
 /// import { iconProvider } from "std/icons"
 ///
 /// export gen fn Icon(attrs: String, file: String, line: Int64, col: Int64) -> Code {
@@ -54,7 +54,7 @@ import { assert, assertEq } from "std/assert"
 import { readFile } from "std/files"
 
 /// One function per glyph in `names` (space-separated Iconify names), read
-/// from `collection`: a relative `.json` path or a `vyrn.json` dependency alias.
+/// from `collection`: a relative `.json` path or a `vyrn.von` dependency alias.
 export gen fn icons(collection: String, names: String) -> Code {
     return match readFile(collection) {
         Ok(text) => iconsModule(text, collection, names, "", 0, 0),
@@ -64,7 +64,7 @@ export gen fn icons(collection: String, names: String) -> Code {
 
 /// [`icons`] with reports anchored at `anchorFile`/`line`/`col`, the template
 /// tag that asked. A provider emits an import of this, so the collection alias
-/// is this generation's own constant argument and resolves through `vyrn.json`.
+/// is this generation's own constant argument and resolves through `vyrn.von`.
 export gen fn iconsAt(
     collection: String,
     names: String,
@@ -85,7 +85,7 @@ export gen fn iconsAt(
 }
 
 fn cannotRead(collection: String, why: String) -> String {
-    return "std/icons cannot read the collection `\{collection}`: \{why} \u{2014} a collection is a JSON file: a relative path, or a dependency in vyrn.json (`vyrn add <specifier> --name \{collection}`)"
+    return "std/icons cannot read the collection `\{collection}`: \{why} \u{2014} a collection is a JSON file: a relative path, or a dependency in vyrn.von (`vyrn add <specifier> --name \{collection}`)"
 }
 
 /// [`icons`] over collection text already read. `collectionPath` is only
@@ -687,7 +687,7 @@ fn nearest(coll: Collection, want: String) -> String {
 }
 
 /// A project's `<Icon>` provider. `collections` is a space-separated list of
-/// `vyrn.json` aliases, and those names are the tag's prefixes. With one
+/// `vyrn.von` aliases, and those names are the tag's prefixes. With one
 /// collection bound a bare name means that one; with more it is refused.
 /// Reads nothing: it emits an [`iconsAt`] import, where the alias resolves.
 export gen fn iconProvider(
@@ -704,7 +704,7 @@ export gen fn iconProvider(
             file,
             line,
             col,
-            "this `<Icon>` provider binds no collection \u{2014} name each pinned collection's `vyrn.json` alias, `iconProvider(attrs, file, line, col, \"ui\")`",
+            "this `<Icon>` provider binds no collection \u{2014} name each pinned collection's `vyrn.von` alias, `iconProvider(attrs, file, line, col, \"ui\")`",
         )
     }
     let ask = iconRequest(attrs)

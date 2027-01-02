@@ -41,20 +41,21 @@ fn write(dir: &Path, rel: &str, text: &str) {
     std::fs::write(p, text).unwrap();
 }
 
-const MANIFEST_WITH_AUDIENCE: &str = r#"{
-  "name": "aud",
-  "main": "main.vyrn",
-  "audience": { "server": ["server"], "client": ["client"], "universal": ["app", "shared"] }
+const MANIFEST_WITH_AUDIENCE: &str = r#"import type { Project } from "std/project"
+Project {
+    main: "main.vyrn",
+    audience: Audience { server: ["server"], client: ["client"], universal: ["app", "shared"] },
 }
 "#;
 
-const MANIFEST_WITHOUT: &str = r#"{ "name": "aud", "main": "main.vyrn" }
+const MANIFEST_WITHOUT: &str = r#"import type { Project } from "std/project"
+Project { main: "main.vyrn" }
 "#;
 
 /// A project in the RFC's audience-outer layout, whose page reaches straight into the
 /// server module. The tests vary only whether the manifest declares an `audience` key.
 fn widening_project(dir: &Path, manifest: &str) {
-    write(dir, "vyrn.json", manifest);
+    write(dir, "vyrn.von", manifest);
     write(
         dir,
         "shared/wire.vyrn",
@@ -102,9 +103,9 @@ fn a_universal_page_importing_a_server_module_is_an_error_naming_both_files() {
         err.contains("cannot import `server/store.vyrn`, which is server-only"),
         "{err}"
     );
-    // The `vyrn.json` key that decided it: the answer to "says who?".
+    // The `vyrn.von` key that decided it: the answer to "says who?".
     assert!(
-        err.contains("declared by vyrn.json:audience.server"),
+        err.contains("declared by vyrn.von:audience.server"),
         "{err}"
     );
     // And what to do instead: the concrete crossing, naming the module the edge reached
@@ -113,7 +114,7 @@ fn a_universal_page_importing_a_server_module_is_an_error_naming_both_files() {
     assert!(!err.contains("server/api"), "{err}");
 }
 
-/// Absent and unreadable are different states. A `vyrn.json` that fails to parse must
+/// Absent and unreadable are different states. A `vyrn.von` that fails to parse must
 /// not be treated as absent, or a trailing comma switches off the rule that keeps
 /// server-only code out of a client bundle.
 ///
@@ -135,10 +136,10 @@ fn a_manifest_that_does_not_parse_never_downgrades_to_no_rules() {
         "the boundary holds when readable"
     );
 
-    // One trailing comma, which is the whole attack.
-    let broken = MANIFEST_WITH_AUDIENCE.replace("\"shared\"] }", "\"shared\"], }");
+    // One comma too many, which is the whole attack.
+    let broken = MANIFEST_WITH_AUDIENCE.replace("\"shared\"] }", "\"shared\"],, }");
     assert_ne!(broken, MANIFEST_WITH_AUDIENCE, "the edit must land");
-    write(&dir, "vyrn.json", &broken);
+    write(&dir, "vyrn.von", &broken);
 
     for cmd in ["check", "run"] {
         let out = vyrn().arg(cmd).arg(dir.join("main.vyrn")).output().unwrap();
@@ -152,10 +153,7 @@ fn a_manifest_that_does_not_parse_never_downgrades_to_no_rules() {
             "`vyrn {cmd}` produced output from a program it should not have run"
         );
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            err.contains("vyrn.json"),
-            "names the file it could not read"
-        );
+        assert!(err.contains("vyrn.von"), "names the file it could not read");
     }
 }
 
@@ -180,7 +178,7 @@ fn the_same_project_without_an_audience_key_compiles() {
 #[test]
 fn a_server_module_may_import_a_universal_one() {
     let dir = scratch("legal");
-    write(&dir, "vyrn.json", MANIFEST_WITH_AUDIENCE);
+    write(&dir, "vyrn.von", MANIFEST_WITH_AUDIENCE);
     write(
         &dir,
         "shared/wire.vyrn",
@@ -212,7 +210,7 @@ fn a_server_module_may_import_a_universal_one() {
 #[test]
 fn a_server_module_may_not_reach_a_client_one() {
     let dir = scratch("crosswise");
-    write(&dir, "vyrn.json", MANIFEST_WITH_AUDIENCE);
+    write(&dir, "vyrn.von", MANIFEST_WITH_AUDIENCE);
     write(
         &dir,
         "client/boot.vyrn",
@@ -251,7 +249,7 @@ fn a_server_module_may_not_reach_a_client_one() {
 #[test]
 fn nearest_segment_wins_so_feature_outer_layouts_work() {
     let dir = scratch("feature");
-    write(&dir, "vyrn.json", MANIFEST_WITH_AUDIENCE);
+    write(&dir, "vyrn.von", MANIFEST_WITH_AUDIENCE);
     write(
         &dir,
         "src/notes/server/api/notes.vyrn",
@@ -287,11 +285,11 @@ fn nearest_segment_wins_so_feature_outer_layouts_work() {
     );
 }
 
-const MANIFEST_TWO_ROOTS: &str = r#"{
-  "name": "aud",
-  "server": "server.vyrn",
-  "client": "client/boot.vyrn",
-  "audience": { "server": ["server"], "client": ["client"], "universal": ["app", "shared"] }
+const MANIFEST_TWO_ROOTS: &str = r#"import type { Project } from "std/project"
+Project {
+    server: "server.vyrn",
+    client: "client/boot.vyrn",
+    audience: Audience { server: ["server"], client: ["client"], universal: ["app", "shared"] },
 }
 "#;
 
@@ -303,7 +301,7 @@ fn a_vyx_reaching_a_server_module_is_an_error_in_the_half_that_ships() {
     // whose view calls a server module is refused when the client root bundles it,
     // naming both ends.
     let dir = scratch("vyx");
-    write(&dir, "vyrn.json", MANIFEST_TWO_ROOTS);
+    write(&dir, "vyrn.von", MANIFEST_TWO_ROOTS);
     write(
         &dir,
         "server/store.vyrn",
@@ -348,7 +346,7 @@ fn a_pages_ssr_half_may_load_from_the_server_that_mounts_it() {
     // `pagesClient` strips it from the client bundle, and the SSR module is compiled
     // for the server root, so a loader reaching `server/api` is not a widening import.
     let dir = scratch("ssr");
-    write(&dir, "vyrn.json", MANIFEST_TWO_ROOTS);
+    write(&dir, "vyrn.von", MANIFEST_TWO_ROOTS);
     write(
         &dir,
         "server/api/notes.vyrn",
@@ -424,7 +422,7 @@ import { Request } from "std/http"
 #[test]
 fn a_server_page_mounted_by_the_client_root_is_refused() {
     let dir = scratch("genedge");
-    write(&dir, "vyrn.json", MANIFEST_TWO_ROOTS);
+    write(&dir, "vyrn.von", MANIFEST_TWO_ROOTS);
     write(
         &dir,
         "server/store.vyrn",
@@ -489,7 +487,7 @@ fn a_server_page_mounted_by_the_client_root_is_refused() {
 #[cfg(windows)]
 fn a_second_spelling_of_one_path_is_the_same_module() {
     let dir = scratch("spelling");
-    write(&dir, "vyrn.json", MANIFEST_TWO_ROOTS);
+    write(&dir, "vyrn.von", MANIFEST_TWO_ROOTS);
     write(
         &dir,
         "server/store.vyrn",
@@ -546,7 +544,7 @@ fn why_prints_the_audience_the_deciding_segment_and_the_chains() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("audience: server-only"), "{text}");
     assert!(
-        text.contains("path segment `server` (vyrn.json audience.server)"),
+        text.contains("path segment `server` (vyrn.von audience.server)"),
         "{text}"
     );
     assert!(
@@ -567,12 +565,12 @@ fn why_says_so_when_the_project_declared_no_audience() {
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("declares no `audience` in vyrn.json"),
+        text.contains("declares no `audience` in vyrn.von"),
         "{text}"
     );
 }
 
-/// `std/runtime/memory` names who may import it (`export module to`), whatever `vyrn.json` says.
+/// `std/runtime/memory` names who may import it (`export module to`), whatever `vyrn.von` says.
 #[test]
 fn a_user_import_of_std_mem_is_refused_with_or_without_a_declared_audience() {
     for (tag, manifest) in [
@@ -580,7 +578,7 @@ fn a_user_import_of_std_mem_is_refused_with_or_without_a_declared_audience() {
         ("fencenone", MANIFEST_WITHOUT),
     ] {
         let dir = scratch(tag);
-        write(&dir, "vyrn.json", manifest);
+        write(&dir, "vyrn.von", manifest);
         write(
             &dir,
             "main.vyrn",
@@ -603,7 +601,7 @@ fn a_user_import_of_std_mem_is_refused_with_or_without_a_declared_audience() {
 #[test]
 fn a_user_import_of_std_runtime_is_refused_in_the_namespace_form_too() {
     let dir = scratch("fencert");
-    write(&dir, "vyrn.json", MANIFEST_WITHOUT);
+    write(&dir, "vyrn.von", MANIFEST_WITHOUT);
     write(
         &dir,
         "main.vyrn",
@@ -781,7 +779,7 @@ fn why_answers_imported_by_about_a_project_that_does_not_compile() {
         ),
     ] {
         let dir = scratch(tag);
-        write(&dir, "vyrn.json", MANIFEST_WITHOUT);
+        write(&dir, "vyrn.von", MANIFEST_WITHOUT);
         write(&dir, "bad.vyrn", bad);
         write(&dir, "main.vyrn", importer);
 

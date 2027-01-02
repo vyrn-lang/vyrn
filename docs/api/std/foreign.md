@@ -2,7 +2,7 @@
 
 How a program calls the libraries of another language.
 
-A program declares each function it calls, as in `extern "zlib" fn crc32(..)`, and `vyrn.json`
+A program declares each function it calls, as in `extern "zlib" fn crc32(..)`, and `vyrn.von`
 says which module writes the code between the two languages. That module, such as
 `std/foreign/c`, exports a `gen fn library`, which gets the declarations as a `ForeignLibrary`
 while the program compiles and answers the steps that build the library:
@@ -212,10 +212,16 @@ A text in the library's memory, written as `KeptElements` is.
 type KeptElements = { kind: PlaceKind }
 ```
 
-An array in the library's memory, as five numbers of 64 bits: the address of its elements, how
+An array in the library's memory, as seven numbers of 64 bits: the address of its elements, how
 many they are, how many bytes they take, the address of the function that gives the memory back
-to the library, and a number for it. The program copies the elements and then calls
-`void give(void* address, uint64_t count, uint64_t number)`, unless its address is 0.
+to the library, a number for it, how many bytes before the elements are the program's to
+write, and 1 if this is a text that is UTF-8 for certain, which the program checks otherwise.
+They all start as 0.
+
+The program copies the elements and then calls
+`void give(void* address, uint64_t count, uint64_t number)`, unless its address is 0. If there
+are 40 bytes before the elements, a native program may use the array where it is, as its own. It
+calls `give` later then, at the latest before the next call that returns an array or a text.
 
 ## Returned
 
@@ -343,7 +349,7 @@ puts them there too.
 type Setting = { name: String, values: Array<String>, folder: String }
 ```
 
-A key of the library in `vyrn.json` with its strings. A relative path in it starts at `folder`.
+A key of the library in `vyrn.von` with its strings. A relative path in it starts at `folder`.
 
 ## ForeignLibrary
 
@@ -353,8 +359,98 @@ type ForeignLibrary = { name: String, host: String, project: String, loaded: Boo
 
 A library and the functions of it that the program calls. A record stands after those that its
 fields hold. `host` is the system the program is
-built for: `linux`, `macos` or `windows`. `project` is the folder of the project that is built.
+built for: `linux`, `macos` or `windows`, or `wasm` for a WebAssembly module, such as a page has.
+`project` is the folder of the project that is built.
 `loaded` says that `vyrn run` loads the library, and not that a program is linked with it.
+
+## ExportedArgument
+
+```vyrn
+type ExportedArgument = Scalar | LentText | MaybeText | MaybeScalar | Elements | Whole
+```
+
+How an argument of an `ExportedFunction` crosses.
+
+## Parameter
+
+```vyrn
+type Parameter = { name: String, argument: ExportedArgument }
+```
+
+A parameter of an `ExportedFunction`.
+
+## ExportedFunction
+
+```vyrn
+type ExportedFunction = { name: String, doc: String, params: Array<Parameter>, result: Answer }
+```
+
+A function of the program that another language calls.
+
+It takes numbers of 8 bytes, one after the other. Those of an argument are the ones that
+`Callback` lists, and a `MaybeScalar` or a `MaybeText` has 1 or 0 for `None` before them. The
+addresses are those of the process, and what stands there is read before the function runs.
+
+A `Scalar` that it always returns is the first number afterwards, a float as its bits. Any other
+result is handed over before the function ends, as `MachineCode` says. A `Maybe` with no value
+hands nothing over.
+
+## MachineCode
+
+```vyrn
+type MachineCode = { processor: String, system: String, text: String, calls: Array<String> }
+```
+
+The machine code of a library for a `processor`, `x86_64` or `aarch64`, and the calls of a
+`system`, `unix`, `windows` or `apple`.
+
+`text` is the code as an assembler takes it. It stands at a multiple of 64 bytes, and directly
+behind it stands a jump to each host function that `calls` names, 16 bytes from one to the next.
+The code starts with `struct program` of `compiler/vyrn-x64/src/host/program.h`, and the host
+gives it the memory and the start that the C file there gives a program.
+
+Where the `callbacks` of that head stand, so do the places of its functions, each in 32 bits
+and counted from the head. The first is `void give_up(void* instance)`, which ends the last call
+of that instance from any function it calls. Then come the start of the program and the
+`ExportedLibrary.functions`, each an `int f(void* instance, uint64_t* numbers)`. It returns 0,
+or 1 if the call was given up. Behind its globals an instance has 8 bytes for these two. The last
+function frees a block that `vyrn_take` filled, whose address in the memory it gets.
+
+A call that is given up leaves the memory as it was at that moment, and values in it may be half
+changed. So the next call needs the memory and the globals as they are after the start. If
+`ExportedLibrary.state` is set, module state would be lost with that. The code then calls
+`vyrn_begin(instance)` as soon as the arguments keep their rules. A call that is given up before
+has changed nothing, and the instance stays good once the blocks of its arguments are freed.
+
+Every host function takes the instance first, but `wasm_rt_trap`, which takes it second. A
+result that is no number goes to `vyrn_hand(instance, good, from, count)`: `count` elements at
+`from` in the memory, and `good` is 0 for the one of `Err`.
+
+## ExportedLibrary
+
+```vyrn
+type ExportedLibrary = { name: String, file: String, state: Bool, records: Array<Shape>, functions: Array<ExportedFunction>, code: Array<MachineCode> }
+```
+
+A library that programs of another language use, and the `entry` of a `Product` in `vyrn.von`
+that is no `Artifact`. `file` is the entry as the project names it.
+
+The module that declares the product's record exports
+`gen fn exports(lib: ExportedLibrary) -> Translation`, which answers the `package` of that
+language.
+
+### `state: Bool`
+
+Whether the program has module state that may change.
+
+## package
+
+```vyrn
+fn package(files: Array<WrittenFile>) -> Translation
+```
+
+Answers the files of a package. The first line of each has to hold `vyrn build` in a comment: a
+build writes over no other file.
 
 ## WrittenFile
 
@@ -377,10 +473,18 @@ type KeptFile = { name: String, path: String }
 A file that the tool writes to `inputFolder` and the project keeps at `path`. A later build
 finds it there again, also on another machine.
 
+## Advice
+
+```vyrn
+type Advice = { says: String, answer: String }
+```
+
+What the user can do when a tool refuses a library and its output has the text `says`.
+
 ## BuildStep
 
 ```vyrn
-type BuildStep = { tool: String, args: Array<String>, offline: Array<String>, files: Array<WrittenFile>, kept: Array<KeptFile> }
+type BuildStep = { tool: String, args: Array<String>, offline: Array<String>, files: Array<WrittenFile>, kept: Array<KeptFile>, advice: Array<Advice> }
 ```
 
 One run of the program `tool` with `args`, which writes an object file or a static library.
@@ -421,6 +525,40 @@ fn sharedFolder() -> String
 ```
 
 What stands in `BuildStep.args` for a folder that every step of the tool shares and that stays.
+
+## dataPlace
+
+```vyrn
+fn dataPlace() -> String
+```
+
+What stands in `BuildStep.args` for the address in the program's memory where the data of a
+WebAssembly module begins.
+
+For the host `wasm`, each step writes such a module, which `vyrn` puts into the program's own. It
+imports its memory and has no stack: if it exports the global `__stack_pointer`, it gets the
+program's. The program calls `_initialize` first, if the module exports that.
+
+From the module `vyrn` it may import:
+
+- `__vyrn_malloc(i64) -> i32` and `__vyrn_free(i32)`. It may not make the memory larger itself.
+- `__vyrn_stop(i32)`, which ends the program with the text whose block it gets.
+- `vyrn_callback(i64) -> i32`, the function of a `Callback` by its number, which is called as in
+  a native program.
+
+It exports what `std/runtime/foreign` calls for texts and arrays, all with numbers of 64 bits:
+`vyrn_take`, `vyrn_give`, `vyrn_adopt`, `vyrn_disown` and `vyrn_fail`.
+
+A library with no step for this host has its functions in JavaScript.
+
+## tablePlace
+
+```vyrn
+fn tablePlace() -> String
+```
+
+What stands in `BuildStep.args` for the place in the program's table where the functions of a
+WebAssembly module begin.
 
 ## slots
 

@@ -1,0 +1,7 @@
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+export fn later() -> Int64 {
+    await sleep(Duration.millis(1))
+    return 1
+}

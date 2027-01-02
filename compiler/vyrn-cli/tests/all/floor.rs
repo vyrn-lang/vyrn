@@ -80,15 +80,22 @@ fn a_project_that_declares_no_artifacts_gets_no_floor() {
     write(&dir, "server/db.vyrn", SERVER);
     write(&dir, "client/boot.vyrn", CLIENT);
 
-    write(&dir, "vyrn.json", "{ \"name\": \"p\" }\n");
+    write(
+        &dir,
+        "vyrn.von",
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    );
     let (ok, err) = check(&dir.join("client/boot.vyrn"));
     assert!(ok, "no artifacts, no floor:\n{err}");
 
     write(
         &dir,
-        "vyrn.json",
-        "{ \"name\": \"p\", \"artifacts\": { \
-          \"app\": { \"entry\": \"client/boot.vyrn\", \"target\": \"browser\" } } }\n",
+        "vyrn.von",
+        r#"import type { Project } from "std/project"
+Project { artifacts: ["app": Artifact { entry: "client/boot.vyrn", target: "browser" }] }
+"#,
     );
     let (ok, err) = check(&dir.join("client/boot.vyrn"));
     assert!(!ok, "declaring the artifact is what turns it on:\n{err}");
@@ -96,7 +103,7 @@ fn a_project_that_declares_no_artifacts_gets_no_floor() {
 }
 
 /// `wasi` and `browser` are the same bytes under two hosts, and the answers
-/// differ: no edit to `vyrn.json` gives a page a filesystem.
+/// differ: no edit to `vyrn.von` gives a page a filesystem.
 #[test]
 fn the_target_decides_and_the_manifest_cannot_argue() {
     let dir = scratch("targets");
@@ -110,21 +117,23 @@ fn the_target_decides_and_the_manifest_cannot_argue() {
     );
     let manifest = |boot: &str, host: &str| {
         format!(
-            "{{ \"name\": \"p\", \"artifacts\": {{ \
-              \"app\": {{ \"entry\": \"client/boot.vyrn\", \"target\": \"{boot}\" }}, \
-              \"h\": {{ \"entry\": \"host.vyrn\", \"target\": \"{host}\" }} }} }}\n"
+            r#"import type {{ Project }} from "std/project"
+Project {{
+    artifacts: ["app": Artifact {{ entry: "client/boot.vyrn", target: "{boot}" }}, "h": Artifact {{ entry: "host.vyrn", target: "{host}" }}],
+}}
+"#
         )
     };
 
     // `fs` is native's and wasi's; `extern` is the browser's, and only there.
-    write(&dir, "vyrn.json", &manifest("wasi", "browser"));
+    write(&dir, "vyrn.von", &manifest("wasi", "browser"));
     assert!(
         check(&dir.join("client/boot.vyrn")).0,
         "wasi has a filesystem"
     );
     assert!(check(&dir.join("host.vyrn")).0, "a page IS the namespace");
 
-    write(&dir, "vyrn.json", &manifest("browser", "wasi"));
+    write(&dir, "vyrn.von", &manifest("browser", "wasi"));
     let (ok, err) = check(&dir.join("client/boot.vyrn"));
     assert!(!ok, "{err}");
     assert!(err.contains("has no filesystem"), "{err}");
@@ -218,9 +227,10 @@ fn why_capability_shows_more_than_one_route() {
     );
     write(
         &dir,
-        "vyrn.json",
-        "{ \"name\": \"p\", \"artifacts\": { \
-          \"app\": { \"entry\": \"client/boot.vyrn\", \"target\": \"browser\" } } }\n",
+        "vyrn.von",
+        r#"import type { Project } from "std/project"
+Project { artifacts: ["app": Artifact { entry: "client/boot.vyrn", target: "browser" }] }
+"#,
     );
     let out = vyrn()
         .arg("why")
@@ -263,11 +273,14 @@ fn why_capability_sees_what_a_generator_wrote() {
     );
     let manifest = |target: &str| {
         format!(
-            "{{ \"name\": \"p\", \"artifacts\": {{ \
-              \"app\": {{ \"entry\": \"client/boot.vyrn\", \"target\": \"{target}\" }} }} }}\n"
+            r#"import type {{ Project }} from "std/project"
+Project {{
+    artifacts: ["app": Artifact {{ entry: "client/boot.vyrn", target: "{target}" }}],
+}}
+"#
         )
     };
-    write(&dir, "vyrn.json", &manifest("browser"));
+    write(&dir, "vyrn.von", &manifest("browser"));
 
     let out = vyrn()
         .arg("why")
@@ -290,7 +303,7 @@ fn why_capability_sees_what_a_generator_wrote() {
         "{text}"
     );
 
-    write(&dir, "vyrn.json", &manifest("native"));
+    write(&dir, "vyrn.von", &manifest("native"));
     let (ok, err) = check(&dir.join("client/boot.vyrn"));
     assert!(!ok, "a native artifact has no host to import from:\n{err}");
     assert!(
@@ -318,8 +331,10 @@ fn the_shim_implemented_externs_are_not_a_capability() {
     );
     write(
         &dir,
-        "vyrn.json",
-        "{ \"name\": \"p\", \"main\": \"main.vyrn\" }\n",
+        "vyrn.von",
+        r#"import type { Project } from "std/project"
+Project { main: "main.vyrn" }
+"#,
     );
     let (ok, err) = check(&dir.join("main.vyrn"));
     assert!(ok, "a clock is not a host import:\n{err}");
@@ -351,9 +366,10 @@ fn a_moved_row_refuses_in_the_words_the_pass_used() {
         write(&dir, "client/boot.vyrn", body);
         write(
             &dir,
-            "vyrn.json",
-            "{ \"name\": \"p\", \"artifacts\": { \
-              \"app\": { \"entry\": \"client/boot.vyrn\", \"target\": \"browser\" } } }\n",
+            "vyrn.von",
+            r#"import type { Project } from "std/project"
+Project { artifacts: ["app": Artifact { entry: "client/boot.vyrn", target: "browser" }] }
+"#,
         );
         let entry = dir.join("client/boot.vyrn");
         let (ok, judged) = check(&entry);
@@ -391,11 +407,12 @@ fn an_unreached_host_import_is_no_capability() {
     const DEAD: &str = "extern fn jsAdd(a: Int64, b: Int64) -> Int64\n\n\
          fn dead() -> Int64 {\n    return jsAdd(1, 2)\n}\n\n\
          fn main() -> Int64 {\n    print(\"alive\")\n    return 0\n}\nimport { print } from \"std/io\"\n";
-    const MANIFEST: &str = "{ \"name\": \"p\", \"artifacts\": { \
-         \"app\": { \"entry\": \"host.vyrn\", \"target\": \"native\" } } }\n";
+    const MANIFEST: &str = r#"import type { Project } from "std/project"
+Project { artifacts: ["app": Artifact { entry: "host.vyrn", target: "native" }] }
+"#;
 
     let dir = scratch("externunused");
-    write(&dir, "vyrn.json", MANIFEST);
+    write(&dir, "vyrn.von", MANIFEST);
     write(&dir, "host.vyrn", UNUSED);
     let entry = dir.join("host.vyrn");
     let (ok, err) = check(&entry);
@@ -428,8 +445,9 @@ fn an_unreached_host_import_is_no_capability() {
 /// refused.
 #[test]
 fn a_library_function_nothing_calls_is_no_capability() {
-    const MANIFEST: &str = "{ \"name\": \"p\", \"artifacts\": { \
-         \"app\": { \"entry\": \"boot.vyrn\", \"target\": \"browser\" } } }\n";
+    const MANIFEST: &str = r#"import type { Project } from "std/project"
+Project { artifacts: ["app": Artifact { entry: "boot.vyrn", target: "browser" }] }
+"#;
     let page = |body: &str| {
         format!(
             "import {{ exists, readFile }} from \"std/files\"\nimport {{ print }} from \"std/io\"\n\n\
@@ -440,7 +458,7 @@ fn a_library_function_nothing_calls_is_no_capability() {
         )
     };
     let dir = scratch("libdead");
-    write(&dir, "vyrn.json", MANIFEST);
+    write(&dir, "vyrn.von", MANIFEST);
     write(&dir, "boot.vyrn", &page("1"));
     let (ok, err) = check(&dir.join("boot.vyrn"));
     assert!(ok, "the page calls no function of std/files:\n{err}");
@@ -454,8 +472,9 @@ fn a_library_function_nothing_calls_is_no_capability() {
 /// a `LogFile`.
 #[test]
 fn a_page_logs_to_any_sink_but_a_file() {
-    const MANIFEST: &str = "{ \"name\": \"p\", \"artifacts\": { \
-         \"app\": { \"entry\": \"boot.vyrn\", \"target\": \"browser\" } } }\n";
+    const MANIFEST: &str = r#"import type { Project } from "std/project"
+Project { artifacts: ["app": Artifact { entry: "boot.vyrn", target: "browser" }] }
+"#;
     let page = |sink: &str| {
         format!(
             "import {{ logger, setLogging, Info, Stdout, LogFile }} from \"std/log\"\n\n\
@@ -464,7 +483,7 @@ fn a_page_logs_to_any_sink_but_a_file() {
         )
     };
     let dir = scratch("logsink");
-    write(&dir, "vyrn.json", MANIFEST);
+    write(&dir, "vyrn.von", MANIFEST);
     write(&dir, "boot.vyrn", &page("Stdout"));
     let (ok, err) = check(&dir.join("boot.vyrn"));
     assert!(ok, "the page makes no `LogFile`:\n{err}");
@@ -513,8 +532,9 @@ fn the_generation_fence_is_the_same_under_the_bisect_knob() {
 /// so an instance that calls through that type must not inherit its `args` effect.
 #[test]
 fn a_lambda_in_a_test_is_no_capability_of_the_artifact() {
-    const MANIFEST: &str = "{ \"name\": \"w\", \"artifacts\": {          \"app\": { \"entry\": \"client/boot.vyrn\", \"target\": \"browser\" } } }
-";
+    const MANIFEST: &str = r#"import type { Project } from "std/project"
+Project { artifacts: ["app": Artifact { entry: "client/boot.vyrn", target: "browser" }] }
+"#;
     const BOOT: &str = "fn never<T>(x: T) -> Int64 {
     return args().length
 }
@@ -535,7 +555,7 @@ fn a_lambda_in_a_test_is_no_capability_of_the_artifact() {
 import { args } from \"std/env\"\nimport { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
 
     let dir = scratch("testlambda");
-    write(&dir, "vyrn.json", MANIFEST);
+    write(&dir, "vyrn.von", MANIFEST);
     write(&dir, "client/boot.vyrn", BOOT);
     let (ok, err) = check(&dir.join("client/boot.vyrn"));
     assert!(
@@ -551,7 +571,9 @@ import { args } from \"std/env\"\nimport { print } from \"std/io\"\nimport { ass
 /// release. The floor must still refuse it.
 #[test]
 fn a_capability_reached_by_a_release_only_a_placed_row_names_is_refused() {
-    const MANIFEST: &str = "{ \"name\": \"w\", \"artifacts\": { \"app\": { \"entry\": \"client/boot.vyrn\", \"target\": \"browser\" } } }\n";
+    const MANIFEST: &str = r#"import type { Project } from "std/project"
+Project { artifacts: ["app": Artifact { entry: "client/boot.vyrn", target: "browser" }] }
+"#;
     const BOOT: &str = "fn probe<T>(x: Array<T>) -> Int64 {
     return args().length + x.length
 }
@@ -582,7 +604,7 @@ fn main() -> Int64 {
 import { args } from \"std/env\"\nimport { print } from \"std/io\"\n";
 
     let dir = scratch("lateinstance");
-    write(&dir, "vyrn.json", MANIFEST);
+    write(&dir, "vyrn.von", MANIFEST);
     write(&dir, "client/boot.vyrn", BOOT);
     let (ok, err) = check(&dir.join("client/boot.vyrn"));
     assert!(!ok && err.contains("it reads the command line"), "{err}");

@@ -1,0 +1,8 @@
+import type { Project } from "std/project"
+
+Project {
+    artifacts: [
+        "api": Artifact { entry: "server/main.vyrn", target: "native" },
+        "app": Artifact { entry: "client/boot.vyrn", target: "browser" },
+    ],
+}

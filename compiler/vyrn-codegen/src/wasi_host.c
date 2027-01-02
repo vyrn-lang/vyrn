@@ -351,6 +351,10 @@ static int64_t fire(void) {
    answers a slice it cannot take. */
 static void* mem_at(guest off, uint64_t len) {
     wasm_rt_memory_t* m = &mine()->w2c_memory;
+#ifdef VYRN_ANYWHERE
+    /* An array that a library made stands outside all the memory the program can have. */
+    if (off >= (uint64_t)(m->data_end - m->data)) return m->data + off;
+#endif
     if (off > m->size || len > m->size - off) return NULL;
     return m->data + off;
 }

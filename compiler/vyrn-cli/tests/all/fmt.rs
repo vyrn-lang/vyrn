@@ -192,7 +192,7 @@ fn a_brace_inside_an_open_bracket_indents_one_level() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), src);
 }
 
-/// The rules stand in the nearest `vyrn.json` of each file, `skip` included, and a wrong
+/// The rules stand in the nearest `vyrn.von` of each file, `skip` included, and a wrong
 /// rule stops the file it is for.
 #[test]
 fn a_project_sets_the_rules_of_its_files() {
@@ -205,10 +205,17 @@ fn a_project_sets_the_rules_of_its_files() {
     };
     let src = "fn main() -> Int64 {\n    return 0\n}\n";
     written(
-        "two/vyrn.json",
-        r#"{ "format": { "indent": 2, "skip": ["made/**"] } }"#,
+        "two/vyrn.von",
+        r#"import type { Project } from "std/project"
+Project { format: Format { indent: 2, skip: ["made/**"] } }
+"#,
     );
-    written("bad/vyrn.json", r#"{ "format": { "indnt": 2 } }"#);
+    written(
+        "bad/vyrn.von",
+        r#"import type { Project } from "std/project"
+Project { format: Format { indnt: 2 } }
+"#,
+    );
     let plain = written("plain/a.vyrn", src);
     let two = written("two/src/a.vyrn", src);
     let made = written("two/made/a.vyrn", src);
@@ -220,7 +227,10 @@ fn a_project_sets_the_rules_of_its_files() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     let said = String::from_utf8_lossy(&out.stderr);
-    assert!(said.contains("`format.indnt`"), "{said}");
+    assert!(
+        said.contains("bad/vyrn.von:2:35: record `Format` has no field `indnt`"),
+        "{said}"
+    );
     let read = |f| std::fs::read_to_string(f).unwrap();
     assert_eq!(read(&two), src.replace("    ", "  "));
     for kept in [&plain, &made, &bad] {

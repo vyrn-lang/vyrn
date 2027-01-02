@@ -48,6 +48,8 @@ pub enum Use {
     Link,
     /// A program that clang builds, with every library.
     Clang,
+    /// A WebAssembly module, which holds the libraries it can ([`joined`]).
+    Module,
 }
 
 /// The module `bytes` of the program with the root file `root`, with a section that says how each
@@ -61,7 +63,16 @@ pub fn with_built(
     ask: impl Fn(&Library, &Expr) -> Result<String, String>,
 ) -> Result<Vec<u8>, String> {
     let rows = rows(&bytes)?;
-    let wanted = |r: &&Row| use_ == Use::Clang || !is_built_in(r);
+    let wanted = |r: &&Row| match use_ {
+        Use::Clang => true,
+        // A library in the module brings what `vyrn` holds.
+        Use::Module => r.library != vyrn_frontend::foreign::HOST,
+        _ => !is_built_in(r),
+    };
+    let host = match use_ {
+        Use::Module => WASM,
+        _ => std::env::consts::OS,
+    };
     if !rows.iter().any(|r| wanted(&r)) || !built(&bytes)?.is_empty() {
         return Ok(bytes);
     }
@@ -79,18 +90,63 @@ pub fn with_built(
         let own = if key.1 { &[][..] } else { own };
         let lib = (own.iter().chain(&std))
             .find(|l| l.name == name)
-            .ok_or_else(|| format!("vyrn.json names no library `{name}`"))?;
+            .ok_or_else(|| format!("vyrn.von names no library `{name}`"))?;
         let calls: Vec<(usize, &Row)> = (rows.iter().enumerate())
             .filter(|(_, r)| wanted(r) && of(r) == key)
             .collect();
         let refused = |why| format!("library `{name}`: {why}");
         let records = section::records(&lib.name, program, |module| of_std(module) == key.1);
-        let lit = &section::library_expr(lib, &calls, &records, (root, project), use_ == Use::Load);
+        let lit = &section::library_expr(
+            lib,
+            &calls,
+            &records,
+            (root, project),
+            (host, use_ == Use::Load),
+        );
         let answer = ask(lib, lit).map_err(refused)?;
         payload.push_str(&section::built_part(name, &answer).map_err(refused)?);
     }
     vyrn_codegen::wasm::add_section(&mut bytes, section::BUILT, payload.as_bytes());
     Ok(bytes)
+}
+
+/// What `ForeignLibrary.host` is for a WebAssembly module.
+const WASM: &str = "wasm";
+
+/// The module `bytes` with each library in it that its section says how to build. One with no step
+/// has its functions in JavaScript, and `None` says that all are such.
+pub fn joined(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    use vyrn_codegen::join;
+    let rows = rows(bytes)?;
+    let libraries = built(bytes)?;
+    let mut out: Option<Vec<u8>> = None;
+    for lib in &libraries {
+        let calls: Vec<(String, String)> = (rows.iter().enumerate())
+            .filter(|(_, r)| r.library == lib.library)
+            .map(|(k, r)| (r.import.clone(), section::symbol(k)))
+            .collect();
+        for step in &lib.steps {
+            let program = out.as_deref().unwrap_or(bytes);
+            let place = join::place(program)?;
+            let mut step = step.clone();
+            for a in &mut step.args {
+                *a = (a.replace(DATA, &place.data.to_string()))
+                    .replace(TABLE, &place.table.to_string());
+            }
+            let path = Tool::find(&step.tool)?.object(&lib.library, &step)?;
+            let module =
+                std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            let library = join::Library {
+                name: &lib.library,
+                module: &module,
+                calls: &calls,
+            };
+            let whole = join::joined(program, &library)
+                .map_err(|why| format!("library `{}`: {why}", lib.library))?;
+            out = Some(whole);
+        }
+    }
+    Ok(out)
 }
 
 /// What a program's libraries link as: their objects, then the linker's arguments.
@@ -122,6 +178,8 @@ const OUTPUT: &str = "<<out>>";
 const INPUT: &str = "<<in>>";
 const USED: &str = "<<used>>";
 const SHARED: &str = "<<shared>>";
+const DATA: &str = "<<data>>";
+const TABLE: &str = "<<table>>";
 
 /// Whether a step may not use the network, which `vyrn` says once.
 pub static OFFLINE: AtomicBool = AtomicBool::new(false);
@@ -265,7 +323,11 @@ impl Tool {
             })
             .collect();
         let dir = (!step.files.is_empty()).then_some(input.as_path());
-        self.run(&args, &format!("library `{of}`"), dir, &step.files)?;
+        let ran = self.run(&args, &format!("library `{of}`"), dir, &step.files);
+        ran.map_err(|why| {
+            let advice = step.advice.iter().find(|(says, _)| why.contains(says));
+            advice.map_or(why.clone(), |(_, answer)| format!("{why}\nhelp: {answer}"))
+        })?;
         for (name, kept) in &step.kept {
             let (path, kept) = (input.join(name), Path::new(kept));
             let bytes =
@@ -464,6 +526,8 @@ const BUILT_IN: &[(&str, &str, Call)] = &[
     ("vyrn", "vyrn_take", take),
     ("vyrn", "vyrn_give", give),
     ("vyrn", "vyrn_fail", fail),
+    ("vyrn", "vyrn_adopt", adopt),
+    ("vyrn", "vyrn_disown", disown),
 ];
 
 /// `vyrn_take` of `std/c/kept.h` in that shape.
@@ -482,6 +546,18 @@ unsafe extern "C" fn take(memory: *mut u8, slots: *mut u64) -> *const std::ffi::
             release(at, count, number);
         }
     }
+    std::ptr::null()
+}
+
+/// `vyrn_adopt` in that shape: wasmtime's code reads the program's memory alone.
+unsafe extern "C" fn adopt(_: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
+    // SAFETY: slot 0 takes the result.
+    unsafe { *slots = 0 };
+    std::ptr::null()
+}
+
+/// `vyrn_disown` in that shape, which no block needs here.
+unsafe extern "C" fn disown(_: *mut u8, _: *mut u64) -> *const std::ffi::c_char {
     std::ptr::null()
 }
 

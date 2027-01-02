@@ -683,12 +683,20 @@ fn push_node(
     for (m, ts) in members {
         let (margs, s) = kids(&ts);
         let doc = doc_in(docs, &m);
+        let default = of.zip(ts.first()).and_then(|(d, t)| {
+            let mut e = (d.field_defaults.iter().find(|(f, _)| *f == m))?.1.clone();
+            let given = |n: &str| types.get(n).map(|d| &*d.field_defaults);
+            let ends =
+                crate::ctor::complete(&mut e, &given, &mut vec![(d.name.clone(), m.clone())]);
+            ends.then(|| crate::codec::constant(&e, t, types))?
+        });
         lits.push(struct_lit(
             "TypeMember",
             vec![
                 ("name", Expr::str(m.clone())),
                 ("args", margs),
                 ("doc", opt_str(doc)),
+                ("default", opt_str(default.as_deref())),
             ],
         ));
         spelled.push(format!("{m}: {}", s.join("")));
@@ -1071,6 +1079,7 @@ fn member(name: String, args: Vec<usize>) -> Expr {
             ("name", Expr::str(name)),
             ("args", ints(args)),
             ("doc", none()),
+            ("default", none()),
         ],
     )
 }
@@ -1219,7 +1228,7 @@ fn render_type_decl(t: &TypeDecl, types: &QuickMap<String, TypeDecl>) -> String 
                 if i > 0 {
                     out.push_str(", ");
                 }
-                out.push_str(&field_text(fld, |n| types.get(n), &|t| t.to_string()));
+                out.push_str(&member_text(t, fld, |n| types.get(n), &|t| t.to_string()));
             }
             out.push_str(" }");
         }
@@ -1247,9 +1256,27 @@ pub(crate) fn synthetic_decl<'a>(
     }
 }
 
+/// [`field_text`] of a field of `of`, with its default.
+pub(crate) fn member_text<'a>(
+    of: &TypeDecl,
+    f: &Field,
+    decl: impl Fn(&str) -> Option<&'a TypeDecl>,
+    spell: &dyn Fn(&Type) -> String,
+) -> String {
+    let text = field_text(f, decl, spell);
+    match of.field_defaults.iter().find(|(n, _)| *n == f.name) {
+        // The summary of a clause writes a member with no fields by its name alone.
+        Some((_, Expr::StructLit { name, fields, .. })) if fields.is_empty() => {
+            format!("{text} = {name} {{}}")
+        }
+        Some((_, value)) => format!("{text} = {}", crate::checker::pred_summary(value)),
+        None => text,
+    }
+}
+
 /// A record field as the author wrote it: `name: Type`, or `name: Base where
 /// pred` when its type is a synthetic refinement. `spell` renders a type.
-pub(crate) fn field_text<'a>(
+fn field_text<'a>(
     f: &Field,
     decl: impl Fn(&str) -> Option<&'a TypeDecl>,
     spell: &dyn Fn(&Type) -> String,
@@ -1260,6 +1287,7 @@ pub(crate) fn field_text<'a>(
             written: None,
             sum: None,
             limit: None,
+            field_defaults: _,
             released: false,
             library: None,
             base,

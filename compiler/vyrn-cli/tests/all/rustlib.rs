@@ -62,6 +62,15 @@ another task runs
 cancelled
 ";
 
+/// What `tests/rustlib/large.vyrn` prints.
+fn large() -> String {
+    let text = "GRÜSSE ".repeat(1000);
+    format!(
+        "5000 7 4993\n5002 -5 14 9\n-5 0 4999\n10004 -5 true\n501339\n8000 true true\n\
+         {text}\n{text}\n{text}!\n"
+    )
+}
+
 fn project() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rustlib")
 }
@@ -75,10 +84,10 @@ fn clang() -> Option<()> {
 fn placed(tag: &str, program: &str) -> Scratch {
     let dir = scratch(tag);
     let from = project().to_string_lossy().replace('\\', "/");
-    let manifest = std::fs::read_to_string(project().join("vyrn.json")).expect("read vyrn.json");
+    let manifest = std::fs::read_to_string(project().join("vyrn.von")).expect("read vyrn.von");
     // `rust/extra.rs` uses records that `kinds.vyrn` declares.
     let manifest = (manifest.replace("@./", &format!("@{from}/"))).replace("\"rust/extra.rs\"", "");
-    std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+    std::fs::write(dir.join("vyrn.von"), manifest).expect("write vyrn.von");
     std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
     dir
 }
@@ -96,7 +105,12 @@ fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String, String) {
 #[test]
 fn a_run_calls_the_crate() {
     let Some(()) = clang() else { return };
-    for (program, prints) in [("main.vyrn", PRINTS), ("waits.vyrn", WAITS)] {
+    let large = large();
+    for (program, prints) in [
+        ("main.vyrn", PRINTS),
+        ("waits.vyrn", WAITS),
+        ("large.vyrn", large.as_str()),
+    ] {
         let out = (vyrn().args(["run", program]))
             .env("VYRN_LEAK_CHECK", "1")
             .current_dir(project())
@@ -105,6 +119,76 @@ fn a_run_calls_the_crate() {
         assert_eq!(norm(&out.stderr), "");
         assert_eq!(norm(&out.stdout), prints);
     }
+}
+
+/// The code of a native program reads any memory, so a large array stays where the crate put it.
+#[test]
+fn a_native_program_keeps_a_large_array_in_its_place() {
+    let Some(()) = clang() else { return };
+    let program = "import { print } from \"std/io\"\n\
+                   extern \"waits\" fn made(n: Int64) -> Array<Int64>\n\
+                   extern \"waits\" fn isMade(items: Array<Int64>) -> Bool\n\
+                   fn main() -> Int64 {\n\
+                   \x20   print(\"\\{isMade(made(511))} \\{isMade(made(512))} \\{isMade(made(1000000))}\")\n\
+                   \x20   return 0\n}\n";
+    let dir = placed("rustlib-place", program);
+    let built = (vyrn().args(["build", "main.vyrn", "-o", "main.exe"]))
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn build");
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let out = std::process::Command::new(dir.join("main.exe"))
+        .output()
+        .expect("run it");
+    assert_eq!(norm(&out.stdout), "false true true\n");
+}
+
+/// A program has one allocator for its Rust, and a crate may bring it.
+#[test]
+fn a_crate_may_bring_the_allocator() {
+    let Some(()) = clang() else { return };
+    let dir = scratch("rustlib-allocator");
+    let manifest = |more: &str| {
+        format!(
+            "import type {{ Project }} from \"std/project\"\n\
+             import type {{ RustLibrary }} from \"std/foreign/rust\"\n\
+             Project {{ libraries: [\"own\": RustLibrary {{ crates: [\"own@./own\"]{more} }}] }}\n"
+        )
+    };
+    std::fs::create_dir_all(dir.join("own/src")).expect("make the crate");
+    for (file, text) in [
+        (
+            "own/Cargo.toml",
+            "[package]\nname = \"own\"\nversion = \"0.1.0\"\n",
+        ),
+        (
+            "own/src/lib.rs",
+            "#[global_allocator]\nstatic ALL: std::alloc::System = std::alloc::System;\n\
+             pub fn made(n: i64) -> Vec<i64> { (0..n).collect() }\n",
+        ),
+        (
+            "main.vyrn",
+            "import { print } from \"std/io\"\n\
+             extern \"own\" fn made(n: Int64) -> Array<Int64>\n\
+             fn main() -> Int64 {\n    print(made(9000)[8999])\n    return 0\n}\n",
+        ),
+    ] {
+        std::fs::write(dir.join(file), text).expect("write a file");
+    }
+    for (more, builds) in [("", false), (", allocator: \"crate\"", true)] {
+        std::fs::write(dir.join("vyrn.von"), manifest(more)).expect("write vyrn.von");
+        let built = (vyrn().args(["build", "main.vyrn", "-o", "main.exe"]))
+            .current_dir(&dir)
+            .output()
+            .expect("run vyrn build");
+        let err = norm(&built.stderr);
+        assert_eq!(built.status.success(), builds, "{err}");
+        assert!(builds || err.contains("global allocator in: own"), "{err}");
+    }
+    let out = std::process::Command::new(dir.join("main.exe"))
+        .output()
+        .expect("run it");
+    assert_eq!(norm(&out.stdout), "8999\n");
 }
 
 /// The program that ends while a call runs keeps the memory the call reads.
@@ -313,11 +397,14 @@ fn a_native_binary_holds_the_crate_and_tls() {
         return;
     };
     let dir = scratch("rustlib-native");
+    let large = large();
     for (program, prints, by) in [
         ("main.vyrn", PRINTS, None),
         ("main.vyrn", PRINTS, Some("--clang")),
         ("waits.vyrn", WAITS, None),
         ("waits.vyrn", WAITS, Some("--clang")),
+        ("large.vyrn", large.as_str(), None),
+        ("large.vyrn", large.as_str(), Some("--clang")),
         ("tls.vyrn", "0\nno connection\n", None),
     ] {
         let exe = dir.join(program).with_extension("exe");

@@ -117,7 +117,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ),
     (
         "library",
-        "the function by which std/foreign names a module that builds a library, in std/foreign/c and std/foreign/rust; vyrn.json names the module, and no program imports one",
+        "the function by which std/foreign names a module that builds a library, in std/foreign/c and std/foreign/rust; vyrn.von names the module, and no program imports one",
     ),
 ];
 

@@ -43,18 +43,18 @@ fn write(dir: &Path, rel: &str, text: &str) {
     std::fs::write(p, text).unwrap();
 }
 
-const MANIFEST: &str = r#"{
-  "name": "roled",
-  "main": "main.vyrn",
-  "audience": { "server": ["server"], "client": ["client"], "universal": ["app", "shared"] },
-  "roles": { "server/api": "std/web/rpc:Api", "app/routes": "std/web/pages:Page" }
+const MANIFEST: &str = r#"import type { Project } from "std/project"
+Project {
+    main: "main.vyrn",
+    audience: Audience { server: ["server"], client: ["client"], universal: ["app", "shared"] },
+    roles: ["server/api": Role { module: "std/web/rpc", contract: "Api" }, "app/routes": Role { module: "std/web/pages", contract: "Page" }],
 }
 "#;
 
 #[test]
 fn api_attaches_by_role_and_why_reports_it() {
     let dir = scratch("attach");
-    write(&dir, "vyrn.json", MANIFEST);
+    write(&dir, "vyrn.von", MANIFEST);
     write(
         &dir,
         "server/api/pastes.vyrn",
@@ -79,7 +79,7 @@ fn api_attaches_by_role_and_why_reports_it() {
 #[test]
 fn the_same_inner_segment_under_a_different_audience_is_a_different_role() {
     let dir = scratch("compose");
-    write(&dir, "vyrn.json", MANIFEST);
+    write(&dir, "vyrn.von", MANIFEST);
     write(
         &dir,
         "client/api/thing.vyrn",

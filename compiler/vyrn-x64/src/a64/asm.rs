@@ -1037,6 +1037,14 @@ impl Target for Asm {
         runtime::from_c(ty, symbol)
     }
 
+    fn from_words(ty: &FuncType, symbol: u32, _: Abi) -> Result<Code, String> {
+        runtime::from_words(ty, symbol)
+    }
+
+    fn give_up(_: Abi) -> Code {
+        runtime::give_up()
+    }
+
     fn end(number: i64, symbol: u32, _: Abi) -> Code {
         runtime::end(number, symbol)
     }

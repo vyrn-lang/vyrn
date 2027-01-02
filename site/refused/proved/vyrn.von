@@ -1,0 +1,6 @@
+import type { Project } from "std/project"
+
+Project {
+    main: "get.vyrn",
+    proved: ["get.vyrn"],
+}

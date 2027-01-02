@@ -47,7 +47,7 @@ pub mod chunk {
 /// `Heap`.
 pub mod heap {
     use super::{LayoutPart, Leaf};
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addrs(113), LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 4096), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 4096), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I8), LayoutPart::One(Leaf::I8), LayoutPart::Many(Leaf::I64, 4), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 28), LayoutPart::Many(Leaf::I64, 0)];
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addrs(114), LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 4096), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 4096), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I8), LayoutPart::One(Leaf::I8), LayoutPart::Many(Leaf::I64, 4), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 28), LayoutPart::Many(Leaf::I64, 0)];
     pub const AUDIT: usize = 0;
     pub const ENV: usize = 1;
     pub const ENVS: usize = 2;

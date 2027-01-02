@@ -1,7 +1,7 @@
 #!/bin/sh
 # Re-checks every theorem Vyrn proves with a checker that shares no code
 # with vyrn-logic: nanoda_bin from Lean's toolchain, pinned by version and
-# sha256 in compiler/vyrn-logic/logic/vyrn.json and vyrn.lock. The roots are
+# sha256 in compiler/vyrn-logic/logic/vyrn.von and vyrn.lock. The roots are
 # the exported rows of tests/pins/lean-export.tsv, which the leanexport test
 # holds; each export must check whole, every constant the pin counts. Run from
 # the repository root.

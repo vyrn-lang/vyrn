@@ -3220,13 +3220,21 @@ fn a_proved_generator_module_is_refused_alike_warm_and_cold() {
         let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
         (out.status.code(), err)
     };
-    std::fs::write(dir.join("vyrn.json"), r#"{ "main": "host.vyrn" }"#).expect("write vyrn.json");
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "host.vyrn" }
+"#,
+    )
+    .expect("write vyrn.von");
     assert_eq!(check(true).0, Some(0), "{}", check(true).1);
     std::fs::write(
-        dir.join("vyrn.json"),
-        r#"{ "main": "host.vyrn", "proved": ["**"] }"#,
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "host.vyrn", proved: ["**"] }
+"#,
     )
-    .expect("write vyrn.json");
+    .expect("write vyrn.von");
     let cold = check(false);
     assert_eq!(
         check(true),
@@ -4272,8 +4280,10 @@ impl Proved {
     fn new(tag: &str) -> Proved {
         let dir = common::scratch(tag);
         std::fs::create_dir_all(dir.join("core")).expect("create core");
-        let manifest = "{ \"proved\": [\"core/**\"] }\n";
-        std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+        let manifest = r#"import type { Project } from "std/project"
+Project { proved: ["core/**"] }
+"#;
+        std::fs::write(dir.join("vyrn.von"), manifest).expect("write vyrn.von");
         let p = Proved(dir);
         p.edit("", "");
         assert_eq!(p.check(), (true, String::new()));
@@ -4379,9 +4389,16 @@ fn a_proved_result_clause_strengthens_and_the_lock_follows() {
 /// key, read and write no lock.
 #[test]
 fn an_unproved_module_writes_no_lock() {
-    for manifest in ["{ \"proved\": [\"core/**\"] }\n", "{}\n"] {
+    for manifest in [
+        r#"import type { Project } from "std/project"
+Project { proved: ["core/**"] }
+"#,
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    ] {
         let dir = common::scratch("law-unproved");
-        std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+        std::fs::write(dir.join("vyrn.von"), manifest).expect("write vyrn.von");
         std::fs::write(dir.join("m.vyrn"), Proved::MODULE).expect("write m.vyrn");
         let out = vyrn()
             .current_dir(&*dir)

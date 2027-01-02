@@ -63,11 +63,11 @@ fn clang() -> Option<()> {
 /// A program over `c/shapes.h`, in a directory of its own.
 fn placed(tag: &str, program: &str) -> Scratch {
     let dir = scratch(tag);
-    let manifest = std::fs::read_to_string(library().join("vyrn.json")).expect("read vyrn.json");
+    let manifest = std::fs::read_to_string(library().join("vyrn.von")).expect("read vyrn.von");
     let c = library().join("c").to_string_lossy().replace('\\', "/");
     let manifest = (manifest.replace("[\"c\"]", &format!("[{c:?}]")))
         .replace("\"c/shapes.c\"", &format!("{:?}", format!("{c}/shapes.c")));
-    std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+    std::fs::write(dir.join("vyrn.von"), manifest).expect("write vyrn.von");
     std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
     dir
 }
@@ -245,8 +245,13 @@ fn a_library_brings_its_own_c() {
         "#include \"one.h\"\nint one(void) { return 1; }\n",
     );
     write(
-        &lib.join("vyrn.json"),
-        r#"{"libraries":{"one":{"by":"std/foreign/c","headers":["one.h"],"include":["."],"sources":["one.c"]}}}"#,
+        &lib.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+Project {
+    libraries: ["one": CLibrary { headers: ["one.h"], include: ["."], sources: ["one.c"] }],
+}
+"#,
     );
     write(
         &lib.join("one.vyrn"),
@@ -257,7 +262,7 @@ fn a_library_brings_its_own_c() {
         "import { print } from \"std/io\"\nimport { first } from \"./lib/one\"\nfn main() -> Int64 {\n    print(first())\n    return 0\n}\n",
     );
     let run = |manifest: &str| {
-        write(&dir.join("vyrn.json"), manifest);
+        write(&dir.join("vyrn.von"), manifest);
         let out = (vyrn().args(["run", "main.vyrn"]))
             .current_dir(&dir)
             .output()
@@ -265,10 +270,14 @@ fn a_library_brings_its_own_c() {
         (norm(&out.stdout), norm(&out.stderr))
     };
     assert_eq!(
-        run(r#"{"libraries":{"one":{"from":"lib"}}}"#),
+        run(r#"import type { Project } from "std/project"
+Project { libraries: ["one": Package { from: "lib" }] }
+"#),
         ("1\n".to_string(), String::new())
     );
-    let (_, refused) = run("{}");
+    let (_, refused) = run(r#"import type { Project } from "std/project"
+Project {}
+"#);
     assert!(refused.contains("no library `one`"), "{refused}");
 }
 
@@ -300,10 +309,17 @@ void mark(void) { told = 1; }
 "#,
         ),
         (
-            "vyrn.json",
-            r#"{"libraries":{
-"waits":{"by":"std/foreign/c","headers":["waits.h"],"include":["."],"sources":["waits.c"]},
-"marks":{"by":"std/foreign/c","headers":["marks.h"],"include":["."],"sources":["marks.c"]}}}"#,
+            "vyrn.von",
+            r#"import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+
+Project {
+    libraries: [
+        "waits": CLibrary { headers: ["waits.h"], include: ["."], sources: ["waits.c"] },
+        "marks": CLibrary { headers: ["marks.h"], include: ["."], sources: ["marks.c"] },
+    ],
+}
+"#,
         ),
         (
             "main.vyrn",
@@ -358,9 +374,16 @@ int most(void) { return top; }
 "#,
         ),
         (
-            "vyrn.json",
-            r#"{"libraries":{
-"solo":{"by":"std/foreign/c","headers":["solo.h"],"include":["."],"sources":["solo.c"]}}}"#,
+            "vyrn.von",
+            r#"import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+
+Project {
+    libraries: [
+        "solo": CLibrary { headers: ["solo.h"], include: ["."], sources: ["solo.c"] },
+    ],
+}
+"#,
         ),
         (
             "main.vyrn",
@@ -569,15 +592,24 @@ fn a_package_brings_its_c_from_a_repository() {
     write(&repo.join("lib/c/t.h"), "int times(int x);\n");
     write(&repo.join("README"), "no part of the library\n");
     write(
-        &repo.join("lib/vyrn.json"),
-        r#"{"libraries":{"t":{"by":"std/foreign/c","headers":["t.h"],"include":["c"],"sources":["c/t.c"]}}}"#,
+        &repo.join("lib/vyrn.von"),
+        r#"import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+Project {
+    libraries: ["t": CLibrary { headers: ["t.h"], include: ["c"], sources: ["c/t.c"] }],
+}
+"#,
     );
     git(&["init", "-q"]);
     commit(3);
     let spec = "github:someone/triple@v1/lib";
     write(
-        &app.join("vyrn.json"),
-        &format!(r#"{{"libraries":{{"t":{{"from":"{spec}"}}}}}}"#),
+        &app.join("vyrn.von"),
+        &format!(
+            r#"import type {{ Project }} from "std/project"
+Project {{ libraries: ["t": Package {{ from: "{spec}" }}] }}
+"#
+        ),
     );
     write(
         &app.join("main.vyrn"),
@@ -714,7 +746,7 @@ fn clang_refuses_a_record_that_leaves_out_a_field() {
     );
 }
 
-/// The module `by` names says which keys a library has, and a project may bring its own.
+/// The type of a library says which keys it has, and a project may bring its own type.
 #[test]
 fn a_module_of_the_project_builds_a_library() {
     let Some(()) = clang() else { return };
@@ -724,6 +756,15 @@ fn a_module_of_the_project_builds_a_library() {
         "answers.vyrn",
         r#"import { built, ForeignLibrary, inputFolder, outputFile, refusedLibrary, BuildStep, WrittenFile } from "std/foreign"
 import { Translation } from "std/generator/checked-code"
+import { Library } from "std/project"
+
+/// A library with one function, which gives `answer`.
+export type Answers = {
+    export answer: String = "",
+    export question: String = "",
+}
+
+impl Library for Answers {}
 
 export gen fn library(lib: ForeignLibrary) -> Translation {
     if lib.settings.length != 1 || lib.settings[0].name != "answer" {
@@ -739,6 +780,7 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
             offline: [],
             files: [WrittenFile { name: "a.c", text: text }],
             kept: [],
+            advice: [],
         }],
         [],
     )
@@ -751,8 +793,13 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
     );
     let run = |key: &str| {
         write(
-            "vyrn.json",
-            &format!(r#"{{"libraries":{{"deep":{{"by":"./answers",{key}}}}}}}"#),
+            "vyrn.von",
+            &format!(
+                r#"import type {{ Project }} from "std/project"
+import type {{ Answers }} from "./answers"
+Project {{ libraries: ["deep": Answers {{ {key} }}] }}
+"#
+            ),
         );
         let out = (vyrn().args(["run", "main.vyrn"]))
             .current_dir(&dir)
@@ -760,18 +807,23 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
             .expect("run vyrn");
         (norm(&out.stdout), norm(&out.stderr))
     };
-    assert_eq!(run(r#""answer":"42""#), ("42\n".to_string(), String::new()));
-    let (_, refused) = run(r#""question":"6x9""#);
+    assert_eq!(run(r#"answer: "42""#), ("42\n".to_string(), String::new()));
+    let (_, refused) = run(r#"question: "6x9""#);
     assert_eq!(refused, "error: library `deep`: it has one key, `answer`\n");
-    write("vyrn.json", r#"{"libraries":{"deep":{"by":"./none"}}}"#);
+    write(
+        "vyrn.von",
+        r#"import type { Project } from "std/project"
+import type { Answers } from "./none"
+Project { libraries: ["deep": Answers {}] }
+"#,
+    );
     let out = (vyrn().args(["run", "main.vyrn"]))
         .current_dir(&dir)
         .output()
         .expect("run vyrn");
     let refused = norm(&out.stderr);
     assert!(
-        refused.starts_with("error: library `deep`: `by` in ")
-            && refused.contains("vyrn.json names `./none`, which cannot be read: "),
+        refused.contains("vyrn.von:") && refused.contains("cannot load `"),
         "{refused}"
     );
 }
@@ -851,8 +903,8 @@ fn a_wasm_build_that_reaches_c_is_refused() {
     assert!(!ok);
     assert_eq!(
         refused,
-        "error: `half` calls the library `shapes`, and a wasm module has none: build it \
-         without `--target`, or run it with `vyrn run`\n"
+        "error: `half` calls the library `shapes`, and a wasm module has it only with \
+         `page: true` in vyrn.von: build it without `--target`, or run it with `vyrn run`\n"
     );
     assert_eq!(
         said("clib-wasm", &program(""), &build),
@@ -864,8 +916,11 @@ fn a_wasm_build_that_reaches_c_is_refused() {
 #[test]
 fn a_page_makes_no_call_on_another_thread() {
     let dir = scratch("clib-page");
-    let manifest = r#"{"libraries":{"sums":{"by":"std/foreign/c","page":true}}}"#;
-    std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+    let manifest = r#"import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+Project { libraries: ["sums": CLibrary { page: true }] }
+"#;
+    std::fs::write(dir.join("vyrn.von"), manifest).expect("write vyrn.von");
     let program = "extern \"sums\" fn half(x: Float32) -> Float32 effects waits\n\
                    fn main() -> Int64 {\n    await half(1.0)\n    return 0\n}\n";
     std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");

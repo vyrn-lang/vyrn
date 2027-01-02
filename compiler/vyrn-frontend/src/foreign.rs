@@ -23,7 +23,7 @@ use crate::rules::refuse;
 /// The field of a foreign type: the pointer, never 0.
 const ADDRESS: &str = "c$address";
 
-/// The library of `std/c/vyrn.json` with which
+/// The library of `std/c/vyrn.von` with which
 /// `std/runtime/foreign` takes what another library hands back.
 pub const HOST: &str = "vyrn";
 
@@ -43,6 +43,11 @@ const KEPT: &str = "Handed";
 /// name the program wrote.
 const RAW: &str = "$c";
 
+/// The name of the function that crosses for the declared `name`.
+pub fn crossing(name: &str) -> String {
+    format!("{name}{RAW}")
+}
+
 /// Whether `name` is of a function that crosses.
 pub fn is_crossing(name: &str) -> bool {
     name.ends_with(RAW)
@@ -56,7 +61,7 @@ pub fn spoken(name: &str) -> &str {
 /// The foreign function a bodiless declaration calls.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Foreign {
-    /// The key under `libraries` in `vyrn.json`.
+    /// The key under `libraries` in `vyrn.von`.
     pub library: String,
     /// What it calls there.
     pub callee: Callee,
@@ -216,6 +221,7 @@ pub fn type_decl(name: String, line: usize) -> TypeDecl {
         written: None,
         sum: None,
         limit: None,
+        field_defaults: crate::ast::FieldDefaults::default(),
         released: false,
         library: None,
         line,
@@ -964,7 +970,7 @@ impl Around {
         let raw = match &f.foreign.as_ref().map(|c| &c.callee) {
             Some(Callee::Member { of, name }) => format!("{of}${name}{RAW}"),
             Some(Callee::Release(of)) => format!("{of}$release{RAW}"),
-            _ => format!("{}{RAW}", f.name),
+            _ => crossing(&f.name),
         };
         let waits = !std::mem::take(&mut f.effects).is_empty();
         let mut text = String::from("{\n");

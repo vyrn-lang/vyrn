@@ -144,7 +144,7 @@ What became of the file, or "" for a folder and a file that is as it was. A fold
 ## fileTree
 
 ```vyrn
-fn fileTree(files: Array<String>, folders: Array<String> = [..], shut: Array<String> = [..], changes: Map<String, String> = [..:..]) -> Array<FileNode>
+fn fileTree(files: Array<String>, folders: Array<String> = [], shut: Array<String> = [], changes: Map<String, String> = [:]) -> Array<FileNode>
 ```
 
 The tree over the paths `files` and over `folders`, which may be empty. The folders in `shut`

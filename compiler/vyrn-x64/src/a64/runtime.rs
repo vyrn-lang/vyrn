@@ -2,9 +2,11 @@
 //! arguments are C's, behind the instance, so little moves.
 
 use super::asm::{Asm, LINK, SP};
-use crate::func::Code;
+use crate::func::{size, Code, LEFT};
 use crate::homes::is_float;
-use crate::target::{Abi, Alu, Cond, First, Lane, Mem, Narrow, Reg, Shift, Size, Target, Xmm};
+use crate::target::{
+    Abi, Alu, Cond, First, Float, Lane, Mem, Narrow, Reg, Shift, Size, Target, Xmm,
+};
 use wasmparser::{FuncType, ValType};
 
 const INSTANCE: Reg = Asm::INSTANCE;
@@ -116,10 +118,89 @@ pub fn from_c(ty: &FuncType, symbol: u32) -> Result<Code, String> {
     Ok(code(a))
 }
 
+/// The registers C keeps, and of the floats the low half of each.
+const ALL_KEPT: [(u8, u8); 6] = [(19, 20), (21, 22), (23, 24), (25, 26), (27, 28), (29, 30)];
+const KEPT_FLOATS: [(u8, u8); 4] = [(8, 9), (10, 11), (12, 13), (14, 15)];
+const KEPT_SIZE: i32 = 16 * ALL_KEPT.len() as i32 + 32 * KEPT_FLOATS.len() as i32;
+
+/// Saves or loads what C keeps.
+fn kept(a: &mut Asm, load: bool) {
+    for ((x, y), at) in ALL_KEPT.iter().zip((0..).step_by(16)) {
+        a.pair(load, false, *x, *y, SP, at);
+    }
+    for ((x, y), at) in (KEPT_FLOATS.iter()).zip((16 * ALL_KEPT.len() as i32..).step_by(32)) {
+        a.pair(load, true, *x, *y, SP, at);
+    }
+}
+
+/// See [`Target::from_words`].
+pub fn from_words(ty: &FuncType, symbol: u32) -> Result<Code, String> {
+    const WORDS: Reg = Reg(19);
+    let (ints, on_stack) = arguments(ty)?;
+    let on_stack = (8 * on_stack as i32 + 15) & -16;
+    let mut a = Asm::new();
+    a.add_imm(Size::B8, SP, SP, -KEPT_SIZE);
+    kept(&mut a, false);
+    a.mov(Size::B8, INSTANCE, FIRST);
+    a.mov(Size::B8, WORDS, Reg(1));
+    a.load(Size::B8, MEMORY, Mem::at(INSTANCE, 0));
+    a.add_imm(Size::B8, Reg(1), SP, 0);
+    a.store(Size::B8, Mem::at(INSTANCE, LEFT), Reg(1));
+    if on_stack > 0 {
+        a.add_imm(Size::B8, SP, SP, -on_stack);
+    }
+    let (mut whole, mut floats) = (0, 0);
+    for (k, t) in ty.params().iter().enumerate() {
+        let from = Mem::at(WORDS, 8 * k as i32);
+        if is_float(*t) {
+            a.fload(Float::F64, Xmm(floats), from);
+            floats += 1;
+            continue;
+        }
+        let to = Asm::ARGS.get(whole).copied().unwrap_or(FIRST);
+        a.load(size(*t), to, from);
+        if let Some(n) = whole.checked_sub(Asm::ARGS.len()) {
+            a.store(Size::B8, Mem::at(SP, 8 * n as i32), to);
+        }
+        whole += 1;
+    }
+    debug_assert_eq!(whole, ints.len());
+    a.call(symbol);
+    match ty.results() {
+        [t] if is_float(*t) => a.fstore(Float::F64, Mem::at(WORDS, 0), Xmm(0)),
+        [_] => a.store(Size::B8, Mem::at(WORDS, 0), FIRST),
+        _ => {}
+    }
+    if on_stack > 0 {
+        a.add_imm(Size::B8, SP, SP, on_stack);
+    }
+    a.mov_imm(FIRST, 0);
+    restore(&mut a);
+    Ok(code(a))
+}
+
+/// Ends a function that [`from_words`] started.
+fn restore(a: &mut Asm) {
+    kept(a, true);
+    a.add_imm(Size::B8, SP, SP, KEPT_SIZE);
+    a.ret();
+}
+
+/// See [`Target::give_up`].
+pub fn give_up() -> Code {
+    let mut a = Asm::new();
+    a.load(Size::B8, Reg(1), Mem::at(FIRST, LEFT));
+    a.add_imm(Size::B8, SP, Reg(1), 0);
+    a.mov_imm(FIRST, 1);
+    restore(&mut a);
+    code(a)
+}
+
 /// See [`Target::end`].
 pub fn end(number: i64, symbol: u32) -> Code {
     let mut a = Asm::new();
     a.mov_imm(FIRST, number);
+    a.mov(Size::B8, Reg(1), INSTANCE);
     a.call(symbol);
     a.stop();
     code(a)

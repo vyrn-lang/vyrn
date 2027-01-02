@@ -1,0 +1,8 @@
+import type { Project } from "std/project"
+
+Project {
+    main: "main.vyrn",
+    languages: [
+        Language { files: "*.calc", module: "./calc", icon: "calc.svg" },
+    ],
+}

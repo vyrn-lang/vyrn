@@ -1,0 +1,6 @@
+// The inner `Tree` would take the default that holds it.
+type Tree = { leaves: Array<Tree> = [Tree {}] }
+
+fn main() -> Int64 {
+    return Tree { leaves: [] }.leaves.length
+}

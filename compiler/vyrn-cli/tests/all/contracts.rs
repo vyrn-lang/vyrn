@@ -699,8 +699,10 @@ fn why_contract_reports_every_status_class() {
     )
     .unwrap();
     std::fs::write(
-        dir.join("vyrn.json"),
-        "{ \"name\": \"why\", \"main\": \"app.vyrn\" }\n",
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "app.vyrn" }
+"#,
     )
     .unwrap();
     std::fs::write(
@@ -791,8 +793,13 @@ fn why_contract_reports_what_the_generator_reports() {
     )
     .unwrap();
     std::fs::write(
-        dir.join("vyrn.json"),
-        "{ \"name\": \"why\", \"main\": \"app.vyrn\", \"roles\": { \"screens\": \"./gen:Screen\", \"panels\": \"./gen:Panel\" } }\n",
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {
+    main: "app.vyrn",
+    roles: ["screens": Role { module: "./gen", contract: "Screen" }, "panels": Role { module: "./gen", contract: "Panel" }],
+}
+"#,
     )
     .unwrap();
     std::fs::write(
@@ -860,8 +867,13 @@ fn linked_project(tag: &str, page: &str) -> PathBuf {
     .unwrap();
     std::fs::write(dir.join("types.vyrn"), "export type Item = { id: Int64 }\n").unwrap();
     std::fs::write(
-        dir.join("vyrn.json"),
-        "{ \"name\": \"why\", \"main\": \"app.vyrn\", \"roles\": { \"screens\": \"./gen:Screen\" } }\n",
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {
+    main: "app.vyrn",
+    roles: ["screens": Role { module: "./gen", contract: "Screen" }],
+}
+"#,
     )
     .unwrap();
     std::fs::write(
@@ -923,7 +935,7 @@ fn why_contract_prints_the_diagnostics_of_a_page_that_does_not_compile() {
     assert!(err.contains("home.vyrn:0:0: cannot load"), "{err}");
 }
 
-/// Without a `vyrn.json` the app root is the file's own directory, however
+/// Without a `vyrn.von` the app root is the file's own directory, however
 /// the neighbouring files look, so a page there is in no role.
 #[test]
 fn why_contract_without_a_manifest_roots_at_the_files_directory() {

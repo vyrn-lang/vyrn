@@ -1,6 +1,6 @@
 {
-  "names": ["vyrn"],
-  "files": ["vyrn"],
+  "names": ["vyrn", "von"],
+  "files": ["vyrn", "von"],
   "start": "code",
   "contexts": {
     "code": {

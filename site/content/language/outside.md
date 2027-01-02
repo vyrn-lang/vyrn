@@ -41,14 +41,20 @@ extern "sqlite3" fn sqlite3_open(path: String, db: modify Option<sqlite3>) -> In
 extern "sqlite3" fn sqlite3_close(db: sqlite3) -> Int32
 ```
 
-```json
-{ "main": "main.vyrn", "libraries": { "sqlite3": { "by": "std/foreign/c", "headers": ["sqlite3.h"], "link": ["sqlite3"] } } }
+```von
+import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+
+Project {
+    main: "main.vyrn",
+    libraries: ["sqlite3": CLibrary { headers: ["sqlite3.h"], link: ["sqlite3"] }],
+}
 ```
 
-- The key `libraries` of `vyrn.json` describes each library. Only the main project's file counts.
-- `by` names the module that builds the library: `std/foreign/c`, `std/foreign/rust` or one of your own.
+- The key `libraries` of `vyrn.von` describes each library. Only the main project's file counts.
+- The type of the record says who builds the library: `CLibrary`, `RustLibrary` of `std/foreign/rust` or a type of your own.
 - A function or a type such as `sqlite3` cannot be exported. Its module exports functions that call it.
-- A build for a web page or for WASI refuses a program that calls a library.
+- A web page can call the libraries that have `page: true`. Of those, a Rust crate becomes part of the page's module, and JavaScript gives the functions of a C library. A `wasi` artifact can call none.
 
 ## Types {#types}
 
@@ -133,3 +139,16 @@ clang cannot check these:
 For Rust, rustc checks all four. Only the crate's own `unsafe` code stays trusted.
 
 A call of a library is refused in `std/parallel` and in a generator.
+
+## Vyrn as a library {#exports}
+
+An artifact of `vyrn.von` can be a package of another language.
+
+The type of its record says who writes it: `RustCrate` of `std/foreign/rust` is a crate for Rust programs.
+
+- The package has each function that the entry exports, without its `export to` ones.
+- A parameter is a number, a `Bool`, a `String`, an `Option` of these, a record of numbers, or an array of numbers or of such a record.
+- A result can also be an `Option` or a `Result` of these.
+- Every rule of a parameter is checked at the call. A failed check ends the call, not the program, and the caller gets its message.
+- A failure inside a function loses the module state that may change. Each later call on that value fails, and the caller makes a new one.
+- The entry reaches no files, network or environment, and no exported function waits.

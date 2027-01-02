@@ -867,6 +867,7 @@ dependencies = [
  "vyrn-frontend",
  "vyrn-lower",
  "wasm-encoder 0.221.3",
+ "wasmparser 0.221.3",
  "wasmprinter 0.221.3",
 ]
 
@@ -942,7 +943,6 @@ checksum = "d06bfa36ab3ac2be0dee563380147a5b81ba10dd8885d7fbbc9eb574be67d185"
 dependencies = [
  "bitflags",
  "indexmap",
- "semver",
 ]
 
 [[package]]

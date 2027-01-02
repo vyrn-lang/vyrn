@@ -1,4 +1,4 @@
-//! Build settings: what `--set` and `vyrn.json` give an `export setting`, and what a
+//! Build settings: what `--set` and `vyrn.von` give an `export setting`, and what a
 //! constant leaves out of the program.
 
 use std::path::Path;
@@ -105,7 +105,7 @@ fn main() -> Int64 {
 }
 
 /// `settings` count for every command, `build.settings` over them for `vyrn build`, and
-/// `--set` over both. A dependency's own `vyrn.json` counts for nothing.
+/// `--set` over both. A dependency's own `vyrn.von` counts for nothing.
 #[test]
 fn the_manifest_gives_settings_and_the_command_line_wins() {
     let dir = scratch("settings-manifest");
@@ -116,8 +116,10 @@ fn the_manifest_gives_settings_and_the_command_line_wins() {
     )
     .unwrap();
     std::fs::write(
-        dir.join("libs/vyrn.json"),
-        r#"{ "settings": { "pages.size": 3 } }"#,
+        dir.join("libs/vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { settings: ["pages.size": "3"] }
+"#,
     )
     .unwrap();
     std::fs::write(
@@ -129,20 +131,36 @@ fn the_manifest_gives_settings_and_the_command_line_wins() {
     let said = |args: &[&str]| vyrn(&dir, args);
     let is = |n: u8| (true, format!("size {n}.\n"), String::new());
     assert_eq!(said(&["run", "app.vyrn"]), is(20));
-    let manifest = |text: &str| std::fs::write(dir.join("vyrn.json"), text).unwrap();
+    let manifest = |text: &str| std::fs::write(dir.join("vyrn.von"), text).unwrap();
     manifest(
-        r#"{ "settings": { "libs/pages.size": 30 }, "build": { "settings": { "libs/pages.size": 40 } } }"#,
+        r#"import type { Project } from "std/project"
+Project {
+    settings: ["libs/pages.size": "30"],
+    build: Build { settings: ["libs/pages.size": "40"] },
+}
+"#,
     );
     assert_eq!(said(&["run", "app.vyrn"]), is(30));
     let set = ["--set", "./libs/pages.size=50"];
     assert_eq!(said(&["run", set[0], set[1], "app.vyrn"]), is(50));
     let built = [module(&dir, &[]), module(&dir, &set)];
-    manifest(r#"{ "settings": { "libs/pages.size": 40 } }"#);
+    manifest(
+        r#"import type { Project } from "std/project"
+Project { settings: ["libs/pages.size": "40"] }
+"#,
+    );
     assert_eq!(built[0], module(&dir, &[]));
     assert_ne!(built[0], built[1]);
-    manifest(r#"{ "build": { "sets": {} } }"#);
+    manifest(
+        r#"import type { Project } from "std/project"
+Project { build: Build { sets: [:] } }
+"#,
+    );
     let (ok, _, err) = said(&["run", "app.vyrn"]);
-    assert!(!ok && err.contains("build.sets"), "{err}");
+    assert!(
+        !ok && err.contains("vyrn.von:2:32: record `Build` has no field `sets`"),
+        "{err}"
+    );
 }
 
 #[test]

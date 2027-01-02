@@ -1,7 +1,8 @@
 <script>
 import { text, toMarkup } from "std/html"
 import { openHref } from "../../github"
-import { Package, Artifact, packageBlurb, packageKnown, packages, packageOf, packageDeps, packageSource, offerOf, addCommand, artifactsOf, packageReadme } from "../../packages"
+import { Package, packageBlurb, packageKnown, packages, packageOf, packageDeps, packageSource, offerOf, addCommand, artifactsOf, packageReadme } from "../../packages"
+import { Artifact } from "../../projects"
 import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/web/pages"
 import { pageHeadWith } from "../../nav"
 params { package: String }

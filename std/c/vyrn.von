@@ -1,0 +1,63 @@
+import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+
+Project {
+    libraries: [
+        "gpu": CLibrary {
+            headers: ["gpu.h"],
+            include: ["."],
+            sources: ["gpu.c"],
+            page: true,
+            on: [
+                "linux": CLibrary { link: ["dl"] },
+            ],
+        },
+        "microphone": CLibrary {
+            headers: ["microphone.h"],
+            include: ["."],
+            sources: ["microphone.c"],
+            page: true,
+            on: [
+                "linux": CLibrary { link: ["dl"] },
+            ],
+        },
+        "scene": CLibrary {
+            headers: ["scene.h"],
+            include: ["."],
+            sources: ["scene.c"],
+            on: [
+                "linux": CLibrary { link: ["m"] },
+            ],
+        },
+        "sound": CLibrary {
+            headers: ["sound.h"],
+            include: ["."],
+            sources: ["sound.c"],
+            page: true,
+            on: [
+                "linux": CLibrary { link: ["dl"] },
+            ],
+        },
+        "sqlite": CLibrary {
+            headers: ["sqlite.h"],
+            include: ["."],
+            sources: ["sqlite.c"],
+            link: ["sqlite3"],
+            on: [
+                "windows": CLibrary { link: ["winsqlite3"] },
+            ],
+        },
+        "vyrn": CLibrary {
+            headers: ["kept.h"],
+            include: ["."],
+        },
+        "window": CLibrary {
+            headers: ["window.h"],
+            include: ["."],
+            sources: ["window.c"],
+            on: [
+                "linux": CLibrary { link: ["dl"] },
+            ],
+        },
+    ],
+}

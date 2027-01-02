@@ -1322,6 +1322,7 @@ dependencies = [
  "vyrn-frontend",
  "vyrn-lower",
  "wasm-encoder 0.221.3",
+ "wasmparser 0.221.3",
  "wasmprinter 0.221.3",
 ]
 

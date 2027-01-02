@@ -2,7 +2,7 @@
 //! into a URL, and the resolver that turns a `tool:` line in `vyrn.lock` into
 //! an unpacked directory under `~/.vyrn/tools/<sha256>/`.
 //!
-//! A tool is a dependency: named in `vyrn.json`, frozen in `vyrn.lock` under
+//! A tool is a dependency: named in `vyrn.von`, frozen in `vyrn.lock` under
 //! the opaque specifier `tool:<name>@<version>/<platform>`, stored by content
 //! hash and verified on every load, as [`crate::manifest`] does for a module.
 //! Resolution never touches the network: fetching is `vyrn update <tool>`'s,
@@ -87,7 +87,7 @@ fn escape_hatch(name: &str) -> String {
 /// Returns the refusal for a tool name the table does not know.
 pub fn unknown_tool(name: &str) -> String {
     format!(
-        "unknown tool `{name}` in vyrn.json's `toolchain` \u{2014} the tools vyrn can pin are {}",
+        "unknown tool `{name}` in vyrn.von's `toolchain` \u{2014} the tools vyrn can pin are {}",
         KNOWN_TOOLS.join(", ")
     )
 }
@@ -470,7 +470,7 @@ mod tests {
         let e = tool_url("wasm2js", "1", "x86_64-linux").unwrap_err();
         assert_eq!(
             e,
-            "unknown tool `wasm2js` in vyrn.json's `toolchain` \u{2014} the tools vyrn can pin \
+            "unknown tool `wasm2js` in vyrn.von's `toolchain` \u{2014} the tools vyrn can pin \
              are wasmtime, cargo-nextest, wabt, simde, binaryen, lean"
         );
 

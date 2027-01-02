@@ -1,0 +1,6 @@
+// A field without a default is still asked for.
+type Box = { w: Int64 = 1, h: Int64 }
+
+fn main() -> Int64 {
+    return Box { w: 1 }.w
+}

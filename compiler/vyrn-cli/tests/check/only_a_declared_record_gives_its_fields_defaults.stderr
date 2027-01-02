@@ -1,0 +1,1 @@
+only_a_declared_record_gives_its_fields_defaults.vyrn:2:23: only a field of the outermost record of a `type` declaration has a default: name this record type and give the default there

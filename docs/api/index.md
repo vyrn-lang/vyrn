@@ -40,8 +40,8 @@
 - [std/files](std/files.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/files/safe-writes](std/files/safe-writes.md)
 - [std/foreign](std/foreign.md) — How a program calls the libraries of another language.
-- [std/foreign/c](std/foreign/c.md) — Builds the C libraries that `vyrn.json` names, and calls their functions.
-- [std/foreign/rust](std/foreign/rust.md) — Builds the Rust crates that `vyrn.json` names, and calls their functions.
+- [std/foreign/c](std/foreign/c.md) — Builds the C libraries that `vyrn.von` names, and calls their functions.
+- [std/foreign/rust](std/foreign/rust.md) — Builds the Rust crates that `vyrn.von` names and calls their functions, and makes a crate of a
 - [std/generator/checked-code](std/generator/checked-code.md) — A checked function as data, for a library that turns it into code of another machine.
 - [std/generator/code](std/generator/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/generator/contract](std/generator/contract.md) — Check a module against a module contract.
@@ -120,6 +120,7 @@
 - [std/parse](std/parse.md) — `Parse`, the protocol of a type a text can write: a command line option,
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
 - [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and
+- [std/project](std/project.md) — The project file `vyrn.von`, as a type: every key, its default and its rules.
 - [std/random](std/random.md) — Deterministic pseudo-randomness with a host-seeded escape.
 - [std/regex](std/regex.md) — A regular expression that searches, counts and replaces.
 - [std/result](std/result.md) — Failure as a value: `Result<T, E>` is `Ok(T)` or `Err(E)`, and nothing

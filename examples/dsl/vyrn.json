@@ -1,5 +1,0 @@
-{
-  "name": "dsl",
-  "main": "main.vyrn",
-  "languages": [{ "files": "*.calc", "module": "./calc", "icon": "calc.svg" }]
-}

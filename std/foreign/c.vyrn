@@ -1,4 +1,4 @@
-/// Builds the C libraries that `vyrn.json` names, and calls their functions.
+/// Builds the C libraries that `vyrn.von` names, and calls their functions.
 ///
 /// It writes one C function per call, which includes the library's own headers, and clang
 /// compiles it with flags that make a conversion that loses a value or changes a pointer an
@@ -54,6 +54,7 @@ import {
     WrittenFile,
 } from "std/foreign"
 import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
+import { Library, Host } from "std/project"
 
 /// Writes the C that calls `lib` and builds it with the library's own sources.
 ///
@@ -65,6 +66,10 @@ import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
 /// - `link`: the system's libraries, as `-l` takes them
 /// - `define`: macros defined before the headers, `NAME` or `NAME=VALUE`
 export gen fn library(lib: ForeignLibrary) -> Translation {
+    // A page has the functions in JavaScript.
+    if lib.host == "wasm" {
+        return built([], [])
+    }
     let mut search: Array<String> = []
     let mut headers = ""
     let mut link: Array<String> = []
@@ -224,6 +229,7 @@ fn compiled(host: String, flags: Array<String>, input: String, text: String) -> 
         offline: [],
         files: if text == "" { [] } else { [WrittenFile { name: "calls.c", text: text.copy() }] },
         kept: [],
+        advice: [],
     }
 }
 
@@ -645,3 +651,25 @@ fn array(kind: PlaceKind, writes: Bool) -> String {
 fn quoted(s: String) -> String {
     return "\"\{s.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 }
+
+/// A library of C, as the project file names it.
+export type CLibrary = {
+    /// The headers that declare what the program calls, as `#include` takes them.
+    export headers: Array<String> = [],
+    /// C files that are compiled into the program.
+    export sources: Array<String> = [],
+    /// The folders searched for headers.
+    export include: Array<String> = [],
+    /// The folders searched for libraries.
+    export search: Array<String> = [],
+    /// Libraries of the system, as `-l` takes them.
+    export link: Array<String> = [],
+    /// Macros defined before the headers, `NAME` or `NAME=VALUE`.
+    export define: Array<String> = [],
+    /// Whether a web page gives the functions in JavaScript.
+    export page: Bool = false,
+    /// What differs on a system. An array that is given there replaces the one above.
+    export on: Map<Host, CLibrary> = [:],
+}
+
+impl Library for CLibrary {}

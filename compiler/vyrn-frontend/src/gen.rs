@@ -1462,23 +1462,23 @@ pub fn translate(
     hex.chunks(2).map(byte).collect()
 }
 
-/// What the `gen fn library` of the module `by`, a specifier written in `importer`, answers for
-/// `lib`, a `ForeignLibrary` of `std/foreign`.
+/// What the `gen fn` `name` of the module `by`, a specifier written in `importer`, answers for
+/// `lib`: `library` a `ForeignLibrary` of `std/foreign`, and `exports` an `ExportedLibrary`.
 ///
 /// # Errors
 ///
 /// Why the module did not run.
 pub fn foreign_library(
     program: &Program,
-    (by, importer): (&str, &str),
+    (by, name, importer): (&str, &str, &str),
     lib: &Expr,
     engine: Option<&GenEngine>,
     linker: crate::symbols::Linker<'_>,
 ) -> Result<String, String> {
     let key = crate::loader::resolve_spec(by, importer, linker.1)?;
     (linker.2.read(&key))
-        .map_err(|e| format!("`by` in {importer} names `{by}`, which cannot be read: {e}"))?;
-    let to = (key.as_str(), "library");
+        .map_err(|e| format!("{importer} has a record of `{by}`, which cannot be read: {e}"))?;
+    let to = (key.as_str(), name);
     written_by(program, to, lib, true, engine, Some(linker)).map_err(|f| match f {
         Unanswered::Refused(d) => d.render(),
         Unanswered::Failed(why) => format!("its module `{by}`: {why}"),

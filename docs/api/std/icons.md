@@ -16,7 +16,7 @@ fn main() -> Int64 {
 }
 ```
 
-The collection is a relative `.json` path or a `vyrn.json` dependency alias
+The collection is a relative `.json` path or a `vyrn.von` dependency alias
 (`vyrn add github:iconify/icon-sets@<sha>/json/lucide.json --name icons`).
 Each glyph `circle-check` becomes `fn circleCheck() -> Html`: an inline
 `<svg>` sized `1em`, in `currentColor`, and `aria-hidden`. A name that is a word of the
@@ -31,7 +31,7 @@ An id in a body gets a prefix of its own, so no two icons on a page share one.
 A template's `<Icon name="ui:github"/>` needs a project provider module:
 
 ```vyrn
-// `vyrn.json` binds `ui` and `codex`; those names are the prefixes.
+// `vyrn.von` binds `ui` and `codex`; those names are the prefixes.
 import { iconProvider } from "std/icons"
 
 export gen fn Icon(attrs: String, file: String, line: Int64, col: Int64) -> Code {
@@ -49,7 +49,7 @@ fn icons(collection: String, names: String) -> Code
 ```
 
 One function per glyph in `names` (space-separated Iconify names), read
-from `collection`: a relative `.json` path or a `vyrn.json` dependency alias.
+from `collection`: a relative `.json` path or a `vyrn.von` dependency alias.
 
 ## iconsAt
 
@@ -59,7 +59,7 @@ fn iconsAt(collection: String, names: String, anchorFile: String, line: Int64, c
 
 [`icons`](#icons) with reports anchored at `anchorFile`/`line`/`col`, the template
 tag that asked. A provider emits an import of this, so the collection alias
-is this generation's own constant argument and resolves through `vyrn.json`.
+is this generation's own constant argument and resolves through `vyrn.von`.
 
 ## iconsModule
 
@@ -78,7 +78,7 @@ fn iconProvider(attrs: String, file: String, line: Int64, col: Int64, collection
 ```
 
 A project's `<Icon>` provider. `collections` is a space-separated list of
-`vyrn.json` aliases, and those names are the tag's prefixes. With one
+`vyrn.von` aliases, and those names are the tag's prefixes. With one
 collection bound a bare name means that one; with more it is refused.
 Reads nothing: it emits an [`iconsAt`](#iconsat) import, where the alias resolves.
 

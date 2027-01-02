@@ -84,6 +84,11 @@ fn open() {}
 </template>
 "#;
 
+/// A project file that says nothing.
+const EMPTY: &str = r#"import type { Project } from "std/project"
+Project {}
+"#;
+
 const APP: &str = r#"import { vyxHints } from "std/vyx/hints"
 import * as hints from vyxHints("./widgets")
 
@@ -95,7 +100,7 @@ import { print } from "std/io"
 "#;
 
 const APP_CONFIGURED: &str = r#"import { vyxHints } from "std/vyx/hints"
-import * as hints from vyxHints("./widgets", "", "./vyrn.json")
+import * as hints from vyxHints("./widgets", "", "./vyrn.von")
 
 fn main() -> Int64 {
     print(hints.vyxHintsChecked())
@@ -111,7 +116,7 @@ fn project(tag: &str, widget: &str, app: &str, manifest: Option<&str>) -> PathBu
     std::fs::write(dir.join("widgets/Card.vyx"), widget).unwrap();
     std::fs::write(dir.join("app.vyrn"), app).unwrap();
     if let Some(m) = manifest {
-        std::fs::write(dir.join("vyrn.json"), m).unwrap();
+        std::fs::write(dir.join("vyrn.von"), m).unwrap();
     }
     dir
 }
@@ -165,14 +170,10 @@ fn deny_warnings_is_how_a_project_refuses_them() {
 
 #[test]
 fn configuration_turns_a_rule_off_and_moves_another_to_error() {
-    // A project changes the rules without editing the library. The config lives
-    // in the manifest because the manifest ignores keys it does not know.
-    let manifest = r#"{
-  "hints": {
-    "perf/img-size": "off",
-    "a11y/click-target": "off",
-    "a11y/img-alt": "error"
-  }
+    // A project changes the rules without editing the library.
+    let manifest = r#"import type { Project } from "std/project"
+Project {
+    hints: ["perf/img-size": "off", "a11y/click-target": "off", "a11y/img-alt": "error"],
 }
 "#;
     let dir = project("config", WIDGET, APP_CONFIGURED, Some(manifest));
@@ -196,25 +197,31 @@ fn a_broken_hints_config_is_a_refusal_not_a_silent_no_op() {
     // report no problems over a project that never got checked.
     let cases = [
         (
-            "trailing comma",
-            "{\n  \"hints\": {\n    \"a11y/img-alt\": \"error\",\n  }\n}\n",
+            "missing level",
+            r#"import type { Project } from "std/project"
+Project { hints: ["a11y/img-alt": , ] }
+"#,
         ),
         (
             "unknown level",
-            "{ \"hints\": { \"a11y/img-alt\": \"shout\" } }",
+            r#"import type { Project } from "std/project"
+Project { hints: ["a11y/img-alt": "shout"] }
+"#,
         ),
-        ("wrong shape", "{ \"hints\": [\"a11y/img-alt\"] }"),
+        (
+            "wrong shape",
+            r#"import type { Project } from "std/project"
+Project { hints: ["a11y/img-alt"] }
+"#,
+        ),
     ];
     for (what, manifest) in cases {
         let dir = project("badconfig", WIDGET, APP_CONFIGURED, Some(manifest));
         let r = run_in(&dir, "run", "app.vyrn");
         assert_ne!(r.code, 0, "{what} refused:\n{}", r.stderr);
-        // Either reader may catch it: the CLI reads the same manifest for its
-        // own keys and refuses a document that does not parse before the
-        // generator runs.
+        // The command line reads the same file and refuses it before the generator runs.
         assert!(
-            r.stderr.contains("is not a usable hints config")
-                || r.stderr.contains("is not valid JSON"),
+            r.stderr.contains("vyrn.von:2:"),
             "{what} says why:\n{}",
             r.stderr
         );
@@ -244,7 +251,7 @@ fn vyrn_project(tag: &str, code: &str, args: &str, manifest: &str) -> PathBuf {
     let dir = scratch(tag);
     std::fs::create_dir_all(dir.join("code/deep")).unwrap();
     std::fs::write(dir.join("code/deep/size.vyrn"), code).unwrap();
-    std::fs::write(dir.join("vyrn.json"), manifest).unwrap();
+    std::fs::write(dir.join("vyrn.von"), manifest).unwrap();
     let app = format!(
         "import {{ vyrnHints }} from \"std/generator/vyrn-hints\"\n\
          import * as _hints from vyrnHints({args})\n"
@@ -255,7 +262,7 @@ fn vyrn_project(tag: &str, code: &str, args: &str, manifest: &str) -> PathBuf {
 
 #[test]
 fn a_chain_is_reported_only_where_a_project_asks() {
-    let dir = vyrn_project("chain", CHAIN, "\"./code\"", "{}");
+    let dir = vyrn_project("chain", CHAIN, "\"./code\"", EMPTY);
     let r = run_in(&dir, "check", "app.vyrn");
     assert_eq!(r.code, 0, "a warning:\n{}", r.stderr);
     let want = "deep/size.vyrn:2:5: warning: style/if-chain: 3 branches compare `n`";
@@ -266,8 +273,14 @@ fn a_chain_is_reported_only_where_a_project_asks() {
 
 #[test]
 fn a_project_sets_the_level_of_a_chain_and_waives_one() {
-    let args = "\"./code\", \"./vyrn.json\"";
-    let level = |l: &str| format!("{{ \"hints\": {{ \"style/if-chain\": \"{l}\" }} }}");
+    let args = "\"./code\", \"./vyrn.von\"";
+    let level = |l: &str| {
+        format!(
+            r#"import type {{ Project }} from "std/project"
+Project {{ hints: ["style/if-chain": "{l}"] }}
+"#
+        )
+    };
     let dir = vyrn_project("chainerror", CHAIN, args, &level("error"));
     let r = run_in(&dir, "check", "app.vyrn");
     assert_ne!(r.code, 0, "{}", r.stderr);
@@ -292,7 +305,7 @@ fn a_project_sets_the_level_of_a_chain_and_waives_one() {
     );
     let r = run_in(&dir, "check", "app.vyrn");
     assert_eq!((r.code, r.stderr.as_str()), (0, ""));
-    let dir = vyrn_project("chainconfig", CHAIN, "\"./code\", \"./none.json\"", "{}");
+    let dir = vyrn_project("chainconfig", CHAIN, "\"./code\", \"./none.json\"", EMPTY);
     let r = run_in(&dir, "check", "app.vyrn");
     assert_ne!(r.code, 0, "{}", r.stderr);
     assert!(
@@ -367,7 +380,7 @@ export gen fn sqlHints(path: String, config: String) -> Code {
         Ok(t) => t,
         Err(e) => "",
     }
-    let cfg = match policyOf(cfgText, "sqlHints") {
+    let cfg = match policyOf(cfgText) {
         Ok(v) => SqlPolicy { policy: v, err: "" },
         Err(e) => SqlPolicy { policy: noPolicy(), err: e.copy() },
     }
@@ -411,7 +424,7 @@ import { readFile } from "std/files"
 "#;
 
 const SQL_APP: &str = r#"import { sqlHints } from "./sql_hints"
-import { sqlChecked } from sqlHints("./schema.sql", "./vyrn.json")
+import { sqlChecked } from sqlHints("./schema.sql", "./vyrn.von")
 
 fn main() -> Int64 {
     print(sqlChecked())
@@ -425,7 +438,7 @@ fn sql_project(tag: &str, sql: &str, manifest: &str) -> PathBuf {
     std::fs::write(dir.join("sql_hints.vyrn"), SQL_HINTS).unwrap();
     std::fs::write(dir.join("schema.sql"), sql).unwrap();
     std::fs::write(dir.join("app.vyrn"), SQL_APP).unwrap();
-    std::fs::write(dir.join("vyrn.json"), manifest).unwrap();
+    std::fs::write(dir.join("vyrn.von"), manifest).unwrap();
     dir
 }
 
@@ -433,7 +446,7 @@ fn sql_project(tag: &str, sql: &str, manifest: &str) -> PathBuf {
 fn a_third_party_hint_library_needs_nothing_std_has() {
     // A warning anchored in a file that is neither Vyrn nor `.vyx`, at the line
     // the library computed.
-    let advised = sql_project("thirdparty", "select 1\nselect * from books\n", "{}");
+    let advised = sql_project("thirdparty", "select 1\nselect * from books\n", EMPTY);
     let r = run_in(&advised, "run", "app.vyrn");
     assert_eq!(r.code, 0, "advice rides the build:\n{}", r.stderr);
     assert_eq!(r.stdout, "2\n");
@@ -446,7 +459,7 @@ fn a_third_party_hint_library_needs_nothing_std_has() {
 
     // An error-severity rule refuses with no flag. A failing load carries no
     // advice, so this is a second project.
-    let refused = sql_project("thirdparty_err", "delete from books\n", "{}");
+    let refused = sql_project("thirdparty_err", "delete from books\n", EMPTY);
     let r = run_in(&refused, "run", "app.vyrn");
     assert_ne!(r.code, 0, "its error-severity rule bit:\n{}", r.stderr);
     assert_eq!(r.stdout, "", "the program never ran");
@@ -460,10 +473,12 @@ fn a_third_party_hint_library_needs_nothing_std_has() {
 
 #[test]
 fn a_third_party_library_gets_the_same_configuration_and_waivers() {
-    // Its own manifest key, so two hint libraries do not collide. The waiver
+    // The levels of every library stand in one map, by the code of the rule. The waiver
     // rides a `--` SQL comment; `std/generator/hint-levels` does not know SQL has comments.
     let sql = "-- vyrn-ignore sql/select-star\nselect * from books\nselect * from tags\n";
-    let manifest = "{ \"sqlHints\": { \"sql/unbounded-delete\": \"off\" } }";
+    let manifest = r#"import type { Project } from "std/project"
+Project { hints: ["sql/unbounded-delete": "off"] }
+"#;
     let dir = sql_project("thirdparty_cfg", sql, manifest);
     let r = run_in(&dir, "run", "app.vyrn");
     assert_eq!(r.code, 0, "{}", r.stderr);
@@ -484,9 +499,11 @@ fn a_third_party_library_gets_the_same_configuration_and_waivers() {
     let bad = sql_project(
         "thirdparty_bad",
         "select 1\n",
-        "{ \"sqlHints\": { \"sql/select-star\": \"loud\" } }",
+        r#"import type { Project } from "std/project"
+Project { hints: ["sql/select-star": "loud"] }
+"#,
     );
     let r = run_in(&bad, "run", "app.vyrn");
     assert_ne!(r.code, 0, "refused:\n{}", r.stderr);
-    assert!(r.stderr.contains("is not a usable config"), "{}", r.stderr);
+    assert!(r.stderr.contains("vyrn.von:2:"), "{}", r.stderr);
 }

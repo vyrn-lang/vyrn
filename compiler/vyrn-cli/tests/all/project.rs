@@ -24,7 +24,7 @@ fn new_scaffolds_a_runnable_project() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    for f in ["vyrn.json", "src/main.vyrn", ".gitignore"] {
+    for f in ["vyrn.von", "src/main.vyrn", ".gitignore"] {
         assert!(dir.join("app").join(f).is_file(), "missing {f}");
     }
     // `vyrn run` with no file argument uses the manifest's main.
@@ -56,13 +56,13 @@ fn new_refuses_a_name_that_exists_and_creates_missing_parents() {
             .unwrap()
     };
     assert!(new("deep/app").status.success());
-    std::fs::write(dir.join("deep/app/vyrn.json"), "{}").unwrap();
+    std::fs::write(dir.join("deep/app/vyrn.von"), "changed").unwrap();
     let again = new("deep/app");
     assert!(!again.status.success());
     assert!(String::from_utf8_lossy(&again.stderr).contains("`deep/app` already exists"));
     assert_eq!(
-        std::fs::read_to_string(dir.join("deep/app/vyrn.json")).unwrap(),
-        "{}"
+        std::fs::read_to_string(dir.join("deep/app/vyrn.von")).unwrap(),
+        "changed"
     );
 }
 
@@ -71,8 +71,10 @@ fn new_refuses_a_name_that_exists_and_creates_missing_parents() {
 fn a_second_dev_server_of_one_project_refuses_and_names_the_first_port() {
     use vyrn_frontend::manifest::{dev_port_file, try_lock_dev};
     let dir = scratch("dev-twice");
-    let manifest = r#"{"server": "server.vyrn", "client": "client.vyrn"}"#;
-    std::fs::write(dir.join("vyrn.json"), manifest).unwrap();
+    let manifest = r#"import type { Project } from "std/project"
+Project { server: "server.vyrn", client: "client.vyrn" }
+"#;
+    std::fs::write(dir.join("vyrn.von"), manifest).unwrap();
     let first = try_lock_dev(&dir)
         .unwrap()
         .expect("nothing serves a fresh scratch project");
@@ -133,8 +135,10 @@ fn bare_specifiers_resolve_through_the_manifest() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::create_dir_all(dir.join("dep")).unwrap();
     std::fs::write(
-        dir.join("vyrn.json"),
-        r#"{"name": "t", "main": "src/main.vyrn", "dependencies": {"money": "./dep/money"}}"#,
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "src/main.vyrn", dependencies: ["money": "./dep/money"] }
+"#,
     )
     .unwrap();
     std::fs::write(
@@ -172,8 +176,10 @@ fn deps_reports_the_toolchain_and_why() {
     let dir = scratch("toolchain");
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
-        dir.join("vyrn.json"),
-        r#"{"name": "t", "main": "src/main.vyrn"}"#,
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "src/main.vyrn" }
+"#,
     )
     .unwrap();
     std::fs::write(
@@ -204,8 +210,10 @@ fn deps_reports_the_toolchain_and_why() {
     // A pin whose bytes are not cached: the row prints the refusal, and `deps`
     // still answers.
     std::fs::write(
-        dir.join("vyrn.json"),
-        r#"{"name": "t", "main": "src/main.vyrn", "toolchain": {"wasmtime": "46.0.1"}}"#,
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "src/main.vyrn", toolchain: ["wasmtime": "46.0.1"] }
+"#,
     )
     .unwrap();
     std::fs::write(
@@ -261,10 +269,12 @@ fn deps_reports_every_declared_artifact() {
     std::fs::create_dir_all(dir.join("client")).unwrap();
     std::fs::create_dir_all(dir.join("shared")).unwrap();
     std::fs::write(
-        dir.join("vyrn.json"),
-        r#"{"name": "t", "artifacts": {
-             "api": {"entry": "server.vyrn", "target": "native"},
-             "app": {"entry": "client/boot.vyrn", "target": "browser"}}}"#,
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {
+    artifacts: ["api": Artifact { entry: "server.vyrn", target: "native" }, "app": Artifact { entry: "client/boot.vyrn", target: "browser" }],
+}
+"#,
     )
     .unwrap();
     std::fs::write(
@@ -337,8 +347,10 @@ fn the_entry_point_keys_are_artifacts_to_deps_too() {
     let dir = scratch("artifact-sugar");
     std::fs::create_dir_all(dir.join("client")).unwrap();
     std::fs::write(
-        dir.join("vyrn.json"),
-        r#"{"name": "t", "server": "server.vyrn", "client": "client/boot.vyrn"}"#,
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { server: "server.vyrn", client: "client/boot.vyrn" }
+"#,
     )
     .unwrap();
     let src = "fn main() -> Int64 { return 0 }\n";
@@ -361,8 +373,10 @@ fn the_entry_point_keys_are_artifacts_to_deps_too() {
 
     let dir = scratch("artifact-main-only");
     std::fs::write(
-        dir.join("vyrn.json"),
-        r#"{"name": "t", "main": "main.vyrn"}"#,
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "main.vyrn" }
+"#,
     )
     .unwrap();
     std::fs::write(dir.join("main.vyrn"), src).unwrap();
@@ -390,7 +404,13 @@ fn the_entry_point_keys_are_artifacts_to_deps_too() {
 #[test]
 fn deps_answers_a_toolchain_only_manifest() {
     let dir = scratch("toolchain-only");
-    std::fs::write(dir.join("vyrn.json"), r#"{"toolchain": {}}"#).unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { toolchain: [:] }
+"#,
+    )
+    .unwrap();
     let out = vyrn()
         .current_dir(&dir)
         .env_remove("VYRN_WASMTIME")
@@ -423,8 +443,10 @@ fn unknown_bare_specifier_names_the_manifest_fix() {
     let dir = scratch("unknown");
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
-        dir.join("vyrn.json"),
-        r#"{"name": "t", "main": "src/main.vyrn"}"#,
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "src/main.vyrn" }
+"#,
     )
     .unwrap();
     std::fs::write(
@@ -436,7 +458,7 @@ fn unknown_bare_specifier_names_the_manifest_fix() {
     assert!(!run.status.success());
     let err = String::from_utf8_lossy(&run.stderr);
     assert!(
-        err.contains("vyrn.json"),
+        err.contains("vyrn.von"),
         "should point at the manifest: {err}"
     );
 }
@@ -453,7 +475,7 @@ fn no_file_and_no_manifest_is_a_clear_error() {
 /// The refusal arrives on the unreadable-manifest channel, before anything
 /// compiles. A silent fallback would build for a target nobody declared.
 #[test]
-fn an_unknown_artifact_target_names_the_artifact_and_the_valid_ones() {
+fn an_unknown_artifact_target_names_its_place_and_the_valid_ones() {
     let dir = scratch("artifacts");
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
@@ -463,27 +485,25 @@ fn an_unknown_artifact_target_names_the_artifact_and_the_valid_ones() {
     .unwrap();
     let manifest = |artifacts: &str| {
         std::fs::write(
-            dir.join("vyrn.json"),
-            format!(r#"{{"name":"t","main":"src/main.vyrn","artifacts":{artifacts}}}"#),
+            dir.join("vyrn.von"),
+            format!(
+                r#"import type {{ Project }} from "std/project"
+Project {{ main: "src/main.vyrn", artifacts: [{artifacts}] }}
+"#
+            ),
         )
         .unwrap()
     };
 
-    manifest(r#"{"app":{"entry":"src/main.vyrn","target":"wasm"}}"#);
+    manifest(r#""app": Artifact { entry: "src/main.vyrn", target: "wasm" }"#);
     let out = vyrn().current_dir(&dir).arg("run").output().unwrap();
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    for want in [
-        "artifact `app`",
-        "wasm",
-        "vyrn.json",
-        "native, wasi, browser",
-    ] {
+    for want in ["wasm", "vyrn.von:2:", "\"native\" | \"wasi\" | \"browser\""] {
         assert!(err.contains(want), "missing {want:?} in: {err}");
     }
 
-    // The long form of the `main` key runs as the short form does.
-    manifest(r#"{"main":{"entry":"src/main.vyrn","target":"native"}}"#);
+    manifest(r#""app": Artifact { entry: "src/main.vyrn", target: "native" }"#);
     let run = vyrn().current_dir(&dir).arg("run").output().unwrap();
     assert!(
         run.status.success(),
@@ -493,57 +513,29 @@ fn an_unknown_artifact_target_names_the_artifact_and_the_valid_ones() {
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "1");
 }
 
-/// The refusal comes before clang is looked for. A silent fallback to the
-/// default would ship a binary built for a target the project did not write.
+/// A silent fallback to the default would ship a binary built for a processor the project did not
+/// write.
 #[test]
-fn an_unknown_native_target_names_the_manifest_key() {
-    let dir = scratch("nativetarget");
-    std::fs::create_dir_all(dir.join("src")).unwrap();
+fn an_unknown_processor_names_its_key_and_the_known_ones() {
+    let dir = scratch("processor");
     std::fs::write(
-        dir.join("vyrn.json"),
-        r#"{"name": "t", "main": "src/main.vyrn", "nativeTarget": "haswell"}"#,
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { build: Build { processor: "haswell" } }
+"#,
     )
     .unwrap();
-    std::fs::write(
-        dir.join("src/main.vyrn"),
-        "fn main() -> Int64 { return 0 }\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join("main.vyrn"), "fn main() -> Int64 { return 0 }\n").unwrap();
     let out = vyrn()
         .current_dir(&dir)
-        .args(["build", "src/main.vyrn"])
+        .args(["build", "main.vyrn"])
         .output()
         .unwrap();
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    for want in [
-        "nativeTarget",
-        "haswell",
-        "vyrn.json",
-        "v1, v2, v3, v4, native",
-    ] {
+    for want in ["vyrn.von:2:", "haswell", "\"v4\" | \"native\""] {
         assert!(err.contains(want), "missing {want:?} in: {err}");
     }
-    // `--native-target` wins. Asserted as "does not complain about the key",
-    // not "succeeds", because this suite runs without clang.
-    let ov = vyrn()
-        .current_dir(&dir)
-        .args(["--native-target", "v2", "build", "src/main.vyrn"])
-        .output()
-        .unwrap();
-    let ov_err = String::from_utf8_lossy(&ov.stderr);
-    assert!(
-        !ov_err.contains("nativeTarget"),
-        "the override did not win: {ov_err}"
-    );
-
-    // A wasm build ignores the key, and needs no clang.
-    let w = vyrn()
-        .current_dir(&dir)
-        .args(["build", "src/main.vyrn", "--target", "wasm"])
-        .output()
-        .unwrap();
-    assert!(w.status.success(), "{}", String::from_utf8_lossy(&w.stderr));
 }
 
 /// CI's cache-miss path needs this: plain `vyrn update` would write whatever
@@ -562,8 +554,10 @@ fn update_locked_verifies_against_the_lock_and_never_rewrites_it() {
             .trim_start_matches('/')
     );
     std::fs::write(
-        dir.join("vyrn.json"),
-        r#"{"toolchain": {"wasmtime": "9.9.9"}}"#,
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { toolchain: ["wasmtime": "9.9.9"] }
+"#,
     )
     .unwrap();
     let lock = format!(
@@ -599,7 +593,7 @@ fn a_file_of_a_projects_language_is_read_by_its_module() {
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/dsl");
     std::fs::create_dir_all(dir.join("calc.errors")).unwrap();
     for f in [
-        "vyrn.json",
+        "vyrn.von",
         "calc.vyrn",
         "calc.syntax",
         "calc.editor.vyrn",
@@ -643,8 +637,12 @@ fn a_file_of_a_projects_language_is_read_by_its_module() {
         assert_eq!(code, Some(1), "{text}");
         all += &format!("$ vyrn {}\n{text}", args.join(" "));
     }
-    let plain = r#"{ "languages": [{ "files": "*.txt", "module": null }, { "files": "*.calc", "module": "./plain" }] }"#;
-    std::fs::write(dir.join("vyrn.json"), plain).unwrap();
+    let plain = r#"import type { Project } from "std/project"
+Project {
+    languages: [Language { files: "*.txt", module: "" }, Language { files: "*.calc", module: "./plain" }],
+}
+"#;
+    std::fs::write(dir.join("vyrn.von"), plain).unwrap();
     std::fs::write(dir.join("plain.vyrn"), "export fn f() {}\n").unwrap();
     for file in ["notes.txt", "orders.calc"] {
         let (code, text) = said(&["check", file]);
@@ -673,7 +671,7 @@ bad.syntax:1:16: rule Start: undefined rule `Nothing`
 $ vyrn run orders.calc
 orders.calc:0:0: this file is not a Vyrn program: `./calc` reads it, and `vyrn check` checks it
 $ vyrn check notes.txt
-notes.txt:0:0: `languages` in vyrn.json leaves this file as plain text
+notes.txt:0:0: `languages` in vyrn.von leaves this file as plain text
 $ vyrn check orders.calc
 orders.calc:0:0: `./plain` reads this file, and it states no grammar and no check
 ../plain.vyrn:1:14: expected identifier, found `->`

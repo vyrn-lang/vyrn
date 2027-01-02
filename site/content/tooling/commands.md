@@ -41,27 +41,27 @@ Variables and functions stay until you leave. These commands start with a colon:
 
 ## Format {#format}
 
-`vyrn fmt` keeps your line breaks and breaks a line that is over 100 columns. A project sets other rules in `vyrn.json`:
+`vyrn fmt` keeps your line breaks and breaks a line that is over 100 columns. A project sets other rules in `vyrn.von`:
 
-```json
-{
-    "format": {
-        "lineWidth": 120,
-        "indent": 2
-    }
+```von
+import type { Project } from "std/project"
+
+Project {
+    format: Format { lineWidth: 120, indent: 2 },
 }
 ```
 
 | Rule | Value |
 | --- | --- |
 | `lineWidth` | the column a line breaks at. Default: `100` |
-| `indent` | the spaces of a level, or `"tab"`. Default: `4` |
+| `indent` | the spaces of a level. Default: `4` |
+| `tabs` | `true` writes a tab for a level |
 | `lineBreaks` | `"keep"` leaves your line breaks, `"fit"` joins what fits on a line. Default: `"keep"` |
 | `trailingComma` | `false` removes the comma after the last item of a list on several lines |
 | `shortBodies` | `false` opens each body, also one with a single statement |
 | `braceOnOwnLine` | `true` puts the `{` after a header of several lines on its own line |
 | `blankLines` | `false` adds no blank line around a long declaration |
-| `mostPerLine` | the most items on a line, for example `{ "parameters": 3 }` |
+| `mostPerLine` | the most items on a line, for example `["parameters": 3]` |
 | `skip` | the files to leave alone, for example `["generated/**"]` |
 
 `// fmt: skip` above a statement or a declaration keeps its text:

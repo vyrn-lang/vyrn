@@ -1,0 +1,16 @@
+import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+
+Project {
+    main: "main.vyrn",
+    libraries: [
+        "outside": CLibrary {
+            headers: ["outside.h"],
+            include: ["c"],
+            sources: ["c/outside.c"],
+            on: [
+                "linux": CLibrary { link: ["dl"] },
+            ],
+        },
+    ],
+}
