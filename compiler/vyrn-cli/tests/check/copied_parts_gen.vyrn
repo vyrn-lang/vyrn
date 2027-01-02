@@ -1,0 +1,21 @@
+// The generator of a_generator_copies_what_it_is_given.vyrn.
+import { panic } from "std/assert"
+
+export type Mark = { export text: String }
+
+gen fn released(t: TypeInfo) -> Int64 {
+    let a = t.annotations[0].copy()
+    let tokens = lex("let spare = 1").copy()
+    return a.name.byteLength + tokens.length
+}
+
+export gen fn show(t: TypeCode, iface: ModuleInterface) -> Code {
+    let info = t.info.copy()
+    let size = released(info) + released(info)
+    let filler = "0123456789abcdefghij".replace("a", "b")
+    let text = "\{info.annotations[0].name} \{filler} \{size}"
+    if text != "show 0123456789bbcdefghij 16" {
+        panic("the copies share memory: \{text}")
+    }
+    return vyrn"fn shown() -> String { return \{text} }"
+}
