@@ -905,8 +905,10 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
         let here = VyrnRd_pathAt(path, seg, idx)
         let base = iss.length
         let mut unk = VyrnRd_keySet()
+        let mut want = 0
 
         """
+    let mut guesses: Array<Code> = []
     let mut spelled: Array<Code> = []
     let mut named: Array<Code> = []
     let mut arms: Array<Code> = []
@@ -980,6 +982,12 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
             value.push(vyrn"\{v}[0]")
         }
         let found = vyrn"ix = \{i}"
+        let guess = vyrn"""
+            if VyrnRd_keyIs(p, \{m.name}) {
+                \{found}
+            }
+            """
+        guesses.push(arm(vyrn"want == \{i}", guess))
         spelled.push(arm(vyrn"VyrnRd_keyIs(p, \{m.name})", found))
         named.push(arm(vyrn"key == \{m.name}", found))
         let member = vyrn"""
@@ -992,6 +1000,8 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
         arms.push(arm(vyrn"ix == \{i}", member))
         i = i + 1
     }
+    // `want` is the member after the one read last. Most documents have a type's
+    // members in its order, so the decoder tries that name before it compares all.
     // A key spelled as its member is matched in place; any other key is read,
     // so an escaped spelling still names its member and an unknown key is kept
     // for the duplicate check.
@@ -1008,7 +1018,11 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
         claim = vyrn"""
             let mut key = ""
             let mut ix = 0 - 1
-            \{ifChainOr(spelled, read)}
+            \{ifChain(guesses)}
+            if ix < 0 {
+                \{ifChainOr(spelled, read)}
+            }
+            want = ix + 1
             \{ifChainOr(arms, skip)}
             """
     }
