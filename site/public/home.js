@@ -122,8 +122,34 @@ function ageBox(root, onView) {
   });
 }
 
+// The claims of the heading take one turn each, until a reader chooses or points at one.
+function turns(box, onView) {
+  const choices = $$('[name="claim"]', box);
+  const first = choices.findIndex((c) => c.checked);
+  onView(box, (animate) => {
+    if (!animate) return;
+    let at = first;
+    const turn = 5000;
+    const stop = () => {
+      clearInterval(timer);
+      box.classList.remove("playing");
+    };
+    const timer = setInterval(() => {
+      at += 1;
+      if (!box.isConnected) return stop();
+      choices[at % choices.length].checked = true;
+      if (at - first === choices.length) stop();
+    }, turn);
+    box.style.setProperty("--turn", `${turn}ms`);
+    box.classList.add("playing");
+    untilUsed(box, stop);
+    $(".claims", box).addEventListener("pointerover", stop, { once: true });
+  });
+}
+
 export function homeWidgets(root, onView) {
-  for (const box of $$("[data-age]", root)) ageBox(box, onView);
+  for (const box of $$(".ager", root)) ageBox(box.closest(".stage"), onView);
+  for (const box of $$(".top", root)) turns(box, onView);
   for (const box of $$(".player", root)) player(box.closest('[role="tabpanel"]'), onView);
   for (const box of $$(".tips", root)) tips(box.closest('[role="tabpanel"]'), onView);
   for (const stage of $$(".stage", root)) {

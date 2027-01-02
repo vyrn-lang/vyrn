@@ -14,12 +14,24 @@
 .home h2 { font-size: var(--t-h1); letter-spacing: -0.025em; }
 .home .row { margin-top: var(--s4); border: 1px solid var(--hair); border-radius: 24px; background: color-mix(in oklab, var(--plate) 42%, transparent); }
 .home .row > :first-child { padding: var(--s4); }
-.home .row[id] > :first-child, .home .top, .home .tries > [role="tabpanel"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.home .row[id] > :first-child, .home .tries > [role="tabpanel"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .home .row[id] > :first-child { gap: var(--s5); align-items: end; }
 .home .row[id] > .stage { border-top: 1px solid var(--hair); }
-.home .top { --hue: 255; }
-.home .top > .stage { border-left: 1px solid var(--hair); }
-.home .lede { margin-top: var(--s2); }
+/* The heading, its claims and the install command are one column. The programs lie on each
+   other in the second, so the page keeps its height when another one is chosen. */
+.home .top { --hue: 255; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto repeat(var(--claims), auto) 1fr; }
+.home .top > h1 { padding-bottom: var(--s2); }
+.home .claims, .home .claim { display: contents; }
+.home .claim > label { position: relative; grid-column: 1; margin: 0 calc(var(--s4) - var(--s2)); padding: 9px var(--s2); border-radius: 12px; font: 500 var(--t-lede)/1.35 var(--sans); color: var(--muted); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.home .claim > label:hover { color: var(--ink); }
+.home .claim > :checked + label { background: color-mix(in oklab, var(--fill) 20%, transparent); color: var(--tone); }
+.home .claim > :focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
+.home .claim > label::after { content: ""; position: absolute; inset: auto var(--s2) 4px; height: 2px; border-radius: 2px; background: var(--tone); transform: scaleX(0); transform-origin: left; }
+.home .claim > .stage { grid-area: 1 / 2 / -1 / 3; visibility: hidden; align-content: start; padding-top: 0; border-left: 1px solid var(--hair); }
+.home .claim > :checked ~ .stage { visibility: visible; }
+.home .claim .stage .note { order: 2; margin: 0; padding: var(--s2) var(--in); border-top: 1px solid var(--hair); }
+.home .start { grid-column: 1; padding: var(--s3) var(--s4) var(--s4); }
+.home .lede { margin: 0; }
 .home .row p:not(.lede, .eyebrow, .tag, .note) { margin: 0; color: var(--muted); }
 .home .tag { margin-bottom: var(--s1); font: 600 var(--t-cmd)/1.4 var(--sans); color: var(--tone); }
 .home .picker { margin: var(--s3) 0 0; }
@@ -37,7 +49,6 @@
 .home .tries .plate { grid-area: 1 / 1 / 3 / 2; border-right: 1px solid var(--hair); }
 .home .says { min-width: 0; }
 .home .tries .says { grid-area: 2 / 2; }
-.home .top .plate { border-top: 1px solid var(--hair); }
 .home .plate-head { padding: 10px var(--in); border: 0; }
 .home .plate-head .eyebrow { text-transform: none; letter-spacing: 0; }
 .home .no { font: 600 var(--t-eyebrow)/1.4 var(--sans); color: var(--danger); }
@@ -64,14 +75,13 @@
 .home .stage .note { margin: 0 var(--in); font: var(--t-mark)/1.5 var(--sans); color: var(--ink); text-wrap: pretty; }
 .home .scene { padding: var(--s3) var(--in) 0; }
 
-.home .agebox { align-content: start; }
-.home .ager { display: grid; gap: var(--s2); margin: 0 var(--in) var(--s4); font: 600 var(--t-cmd)/1.4 var(--sans); color: var(--tone); }
+.home .ager { display: grid; gap: var(--s2); order: 1; margin: var(--s3) var(--in); font: 600 var(--t-cmd)/1.4 var(--sans); color: var(--tone); }
 .home .ager input { appearance: none; width: 100%; height: 14px; margin: 0; border-radius: 999px; cursor: grab; background: linear-gradient(90deg, color-mix(in oklab, var(--danger) 55%, var(--paper)) calc(100% * var(--gate, 0.45)), color-mix(in oklab, var(--good) 60%, var(--paper)) 0); }
 .home .ager input::-webkit-slider-thumb { appearance: none; width: 30px; height: 30px; border: 3px solid var(--paper); border-radius: 50%; background: var(--danger); box-shadow: 0 2px 8px oklch(0 0 0 / 0.3); }
 .home .ager input::-moz-range-thumb { width: 24px; height: 24px; border: 3px solid var(--paper); border-radius: 50%; background: var(--danger); }
 .home [data-good] .ager input::-webkit-slider-thumb { background: var(--good); }
 .home [data-good] .ager input::-moz-range-thumb { background: var(--good); }
-.home .agebox .out { min-height: 5.2em; }
+.home .ager ~ .says .out { min-height: 5.2em; }
 .home [data-good] .no { color: var(--good); }
 .home [data-good] .wave { display: none; }
 
@@ -173,6 +183,8 @@
 .home .race li.own :is(b, span) { font-weight: 700; color: var(--ink); }
 
 @media (prefers-reduced-motion: no-preference) {
+  .home .playing .claim > :checked + label::after { animation: grow var(--turn) linear; }
+  .home .claim > :checked ~ .stage { animation: fade 260ms; }
   .home .tag.owned, .home .tag.watched { transition: transform 620ms var(--expo), opacity 420ms, scale 420ms; }
   .home .at { transition: top 260ms var(--expo); }
   .home .seen [data-state="active"] .gate i { animation: slide 900ms calc(260ms * var(--i)) var(--expo) backwards; }
@@ -211,10 +223,17 @@
 .home .doors b { font-weight: 600; }
 .home .doors span { display: block; margin-top: 4px; color: var(--muted); font-size: var(--t-mark); line-height: 1.5; }
 
+@media (min-width: 1025px) {
+  .home .claim > .stage { --t-code-s: 1rem; }
+  .home .claim .plate-head { padding-top: var(--s3); }
+}
 @media (max-width: 1024px) {
   .home .row[id] > :first-child, .home .top, .home .tries > [role="tabpanel"] { grid-template-columns: minmax(0, 1fr); }
+  .home .top { grid-template-rows: none; }
+  .home .claim > .stage { grid-area: calc(var(--claims) + 2) / 1; margin-top: var(--s2); border-top: 1px solid var(--hair); }
+  .home .start { grid-row: calc(var(--claims) + 3); border-top: 1px solid var(--hair); }
   .home .row[id] > :first-child { gap: var(--s2); }
-  .home .top > .stage { border-left: 0; }
+  .home .claim > .stage { border-left: 0; }
   .home .tries :is(.plate, .says) { grid-area: auto; }
   .home .tries .plate { border-right: 0; border-top: 1px solid var(--hair); }
   .home .next { padding: var(--s5) 0; }
@@ -223,6 +242,8 @@
   .home .row { margin-top: var(--s2); border-radius: 20px; }
   .home .row > :first-child { padding: var(--s3) var(--s2); }
   .home .stage { --in: var(--s2); }
+  .home .claim > label { margin: 0 4px; padding: 9px 12px; font-size: 1rem; }
+  .home .start { padding: var(--s3) var(--s2); }
   .home .board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .home .figures i { width: 60px; height: 60px; }
   .home .doors, .home .racks { grid-template-columns: minmax(0, 1fr); }

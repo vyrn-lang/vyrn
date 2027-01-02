@@ -1,0 +1,6 @@
+import { Asc, lowerBound } from "std/sorting"
+
+fn main() -> Int64 {
+    let ages = [41, 17, 30]
+    return lowerBound<Asc<Int64>>(ages, 18)
+}

@@ -1,0 +1,8 @@
+type Light = "red" | "yellow" | "green"
+
+fn next(light: Light) -> Light {
+    return match light {
+        "red" => "green",
+        "green" => "yellow",
+    }
+}

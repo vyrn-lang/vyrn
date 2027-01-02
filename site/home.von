@@ -1,13 +1,51 @@
 /// The main page: the program beside its heading, the groups of key features, the engines
 /// its charts compare, what comes with the language, and where a reader goes next.
 import type {
-    HomePage, Feature, Tried, Charted, Try, Written, Played, Step, Marked, Booked, Typed, Bare,
+    HomePage, Claim, Feature, Tried, Charted, Try, Written, Played, Step, Marked, Booked, Typed,
+    Bare,
     Gate, Columns, Odds, Figures, Figure, Board, Lanes, Lane, Parsed, Bit, Browser, Grid, Rack,
     Door,
 } from "./app/shape"
 
 HomePage {
     opening: "age.vyrn",
+    claims: [
+        Claim {
+            says: "a wrong age does not compile",
+            shown: "age.vyrn",
+            note: "A rule is part of the type. A value known only later is checked when the program runs.",
+        },
+        Claim {
+            says: "a search in an unsorted list is an error",
+            shown: "unsorted.vyrn",
+            note: "`lowerBound` needs a sorted list, and nothing here sorts it.",
+        },
+        Claim {
+            says: "a forgotten case is an error",
+            shown: "light.vyrn",
+            note: "`match` has to name every case of `Light`.",
+        },
+        Claim {
+            says: "a pure function cannot print",
+            shown: "price.vyrn",
+            note: "`effects pure` also covers everything that `double` calls.",
+        },
+        Claim {
+            says: "memory needs no garbage collector",
+            shown: "redeem.vyrn",
+            note: "`redeem` takes the ticket, so the ticket is freed where `redeem` ends.",
+        },
+        Claim {
+            says: "one function runs on the CPU and the GPU",
+            shown: "device.vyrn",
+            note: "`Gpu.open()` returns the GPU if one exists, otherwise `square` runs on all CPU threads.",
+        },
+        Claim {
+            says: "you can add a language of your own",
+            shown: "ledger.vyrn",
+            note: "A `.syntax` file describes the language. The compiler reads its text and finds the mistake.",
+        },
+    ],
     groups: [
         Feature {
             id: "rules",

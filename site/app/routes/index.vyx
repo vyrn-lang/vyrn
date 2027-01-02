@@ -8,7 +8,7 @@ import { say } from "../say"
 import { Markup, TrustedMarkup } from "std/html"
 import { Chart } from "../bench"
 import { barsOf } from "../pictures"
-import { chartTabs, doorHref, home, opening, panesOf, speedCharts, tabsOf, triesOf } from "../home"
+import { chartTabs, doorHref, home, openings, panesOf, speedCharts, tabsOf, triesOf } from "../home"
 
 export fn head() -> Head {
     let mut out = pageHeadOf("/")
@@ -24,6 +24,10 @@ fn hueOf(f: Feature) -> String {
     return "--hue:\{f.hue}"
 }
 
+fn claimsStyle() -> String {
+    return "--claims:\{openings().length}"
+}
+
 fn barsIn(c: Chart) -> Markup {
     return TrustedMarkup(barsOf(c.bars))
 }
@@ -31,10 +35,22 @@ fn barsIn(c: Chart) -> Markup {
 
 <template>
 <main class="page home">
-    <section class="row top">
-        <div>
-            <h1>A systems language with the expressiveness of TypeScript</h1>
-            <p class="lede">Write a rule on a type. The compiler proves that the program keeps it, or adds a check, or refuses the program. Vyrn compiles to native code and WebAssembly.</p>
+    <section class="row top" :style="claimsStyle()">
+        <h1>Vyrn is a language where</h1>
+        <div class="claims" role="group" aria-label="What Vyrn does">
+            <div v-for="o in openings()" :key="o.id" class="claim">
+                <input class="sr-only" type="radio" name="claim" :id="o.id" :checked="o.first"/>
+                <label :for="o.id">{{ o.says }}</label>
+                <div class="stage">
+                    <label v-if="o.varies" class="ager"><span>Change the age</span><input type="range" min="0" max="40" value="5" disabled="disabled"/></label>
+                    <CodePanel :panel="o.panel"/>
+                    <PanelSays :panel="o.panel"/>
+                    <p class="note" v-html="say(o.note)"></p>
+                </div>
+            </div>
+        </div>
+        <div class="start">
+            <p class="lede">Vyrn is a systems language. It compiles to native code and WebAssembly.</p>
             <fieldset class="picker">
                 <legend class="sr-only">Operating system</legend>
                 <input class="sr-only" type="radio" name="os" id="os-unix" checked="checked" data-os="unix"/>
@@ -52,11 +68,6 @@ fn barsIn(c: Chart) -> Markup {
                 </div>
             </fieldset>
             <div class="acts"><a class="cta" href="/guide/getting-started.html">Get started</a><a class="cta second" href="/play.html">Open the playground</a></div>
-        </div>
-        <div class="stage agebox" data-age>
-            <label class="ager"><span>Change the age</span><input type="range" min="0" max="40" value="5" disabled="disabled"/></label>
-            <CodePanel :panel="opening()"/>
-            <PanelSays :panel="opening()"/>
         </div>
     </section>
 

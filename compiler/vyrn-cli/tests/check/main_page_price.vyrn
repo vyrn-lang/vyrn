@@ -1,0 +1,10 @@
+import { print } from "std/io"
+
+fn log(text: String) {
+    print(text)
+}
+
+fn double(price: Int64) -> Int64 effects pure {
+    log("a price")
+    return price * 2
+}

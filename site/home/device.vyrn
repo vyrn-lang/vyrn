@@ -1,0 +1,15 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/gpu/kernels"
+
+fn square(n: Int64) -> Int64 {
+    return n * n
+}
+
+fn main() -> Int64 {
+    let device = Gpu.open() ?? Cpu.threads()
+    let squares = await device.fill(1000, square)
+    print("on the device: \{squares[999]}")
+    print("on the CPU: \{square(999)}")
+    return 0
+}

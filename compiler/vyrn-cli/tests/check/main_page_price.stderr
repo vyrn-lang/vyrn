@@ -1,0 +1,2 @@
+main_page_price.vyrn:7:0: `double` states effects of at most `pure`, and its body also has `write-output`; `double` calls `log` at line 8, which writes output at line 4 via `print`
+  fix: move that work out of `double`, or add the missing effects to its clause
