@@ -133,8 +133,9 @@ fn failed(db: Handle, code: Int32) -> SqlError {
 }
 
 fn opened(path: String, flags: Int32) -> Result<Sqlite, SqlError> {
-    if path.contains("\u{0}") {
-        return Err(SqlOffline("the path of a database holds no NUL"))
+    // For an empty path SQLite opens a database that is gone once it closes.
+    if path == "" || path.contains("\u{0}") {
+        return Err(SqlOffline("the path of a database is not empty and holds no NUL"))
     }
     let mut at: Option<sqlite3> = None
     let mut kept: Option<vyrn_statements> = None
@@ -651,9 +652,8 @@ test "one statement twice is two statements" {
     assertEq(twice() ?? "", "the query holds more than one statement (1)")
 }
 
-test "a path that holds a NUL is refused" {
-    assert(match Sqlite.open("a\u{0}b.db") {
-        Ok(_) => false,
-        Err(_) => true,
-    })
+test "a path that names no file is refused" {
+    for path in ["", "a\u{0}b.db"] {
+        assert(!Sqlite.open(path).isSuccess())
+    }
 }
