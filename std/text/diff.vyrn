@@ -368,8 +368,9 @@ fn isCut(text: String) -> Bool {
     return text != "" && !text.endsWith("\n")
 }
 
-fn markLast(lines: modify Array<String>, whole: Bool) {
-    if whole && lines.length > 0 {
+/// Makes the last of `lines` equal to no line that a newline ends, if `cut`.
+fn markCut(lines: modify Array<String>, cut: Bool) {
+    if cut && lines.length > 0 {
         lines[lines.length - 1] = lines[lines.length - 1] + "\n"
     }
 }
@@ -388,14 +389,11 @@ export fn fileDiff(
     let mut newLines = linesOf(after)
     let oldCut = isCut(before)
     let newCut = isCut(after)
-    // A last line with a newline and one without are two lines, so the longer one keeps its
-    // newline while they are compared.
-    if oldCut != newCut {
-        markLast(oldLines, !oldCut)
-        markLast(newLines, !newCut)
-    }
+    // A line with a newline and one without are two lines, also if the texts share the rest.
+    markCut(oldLines, oldCut)
+    markCut(newLines, newCut)
     let rows = diffRows(oldLines, newLines)
-    if oldCut != newCut {
+    if oldCut || newCut {
         oldLines = linesOf(before)
         newLines = linesOf(after)
     }
@@ -1071,6 +1069,10 @@ test "a newline at the end of a text is part of its last line" {
     let read = patchFiles(patchText(d))
     assertEq(read[0].oldCut && !read[0].newCut, true)
     assertEq(patchText(read[0]), patchText(d))
+    assertEq(
+        patchText(fileDiff("t", "a", "a\nb", 0)),
+        "--- a/t\n+++ b/t\n@@ -1 +1,2 @@\n-a\n\\ No newline at end of file\n+a\n+b\n\\ No newline at end of file\n",
+    )
     let both = fileDiff("t", "a\nb", "x\nb", 0)
     assertEq(withoutHunk(both, both.hunks[0]), "a\nb")
 }
