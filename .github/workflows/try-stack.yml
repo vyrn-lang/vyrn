@@ -1,0 +1,40 @@
+# One Windows test that no cloud container can run. On a push to this branch alone, and the
+# branch never lands.
+name: try the wider stack frame
+
+on:
+  push:
+    branches: [try-wider-stack-frame]
+
+permissions:
+  contents: read
+concurrency:
+  group: try-stack
+  cancel-in-progress: true
+
+jobs:
+  stack:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+      VYRN_REQUIRE_TOOLS: 1
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: |
+            compiler
+            compiler/vyrn-lsp
+            compiler/vyrn-genwasm
+          shared-key: checks
+          save-if: false
+      - name: The tests
+        run: cd compiler && sh ../scripts/ci/nextest.sh debug run --no-fail-fast -E 'package(vyrn-cli) & test(/^boundaries::/)'
