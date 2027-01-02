@@ -11,10 +11,12 @@
 // value goes.
 
 import {
-    Action, Again, And, Binary, BinaryOp, Bits, BoolKind, ByArray, ByPlace, ByValue, Call,
+    Action, Again, And, Answer, Binary, BinaryOp, Bits, BoolKind, ByArray, ByPlace, ByValue, Call,
     CheckedCode, Const, Convert, Count, Cycle, Equal, Fail, Float32Kind, If, IntKind, Join, Kind,
-    Layout, Leading, Leave, Less, LessEqual, Load, Minus, Negate, Not, Ones, Or, Plus, Quotient,
-    Remainder, Return, Root, Row, Set, ShiftLeft, ShiftRight, Store, Times, Trailing, Translation,
+    Layout, Leading, Leave, Less, LessEqual, Load, Minus, Negate, Not, Nth, Ones, Or, Plus,
+    Quotient,
+    Remainder, Return, Root, Row, Set, SetNth, ShiftLeft, ShiftRight, Store, Times, Trailing,
+    Translation, ParallelCall,
     Unary, UnaryOp, Unequal, Value, Xor, refused, translation,
 } from "std/generator/checked-code"
 
@@ -22,6 +24,10 @@ import {
 fn GROUP() -> Int64 { return 64 }
 fn ROW() -> Int64 { return 65535 }
 fn MOST_BUFFERS() -> Int64 { return 8 }
+/// The bytes of variables of its own that a lane has on every device.
+fn MOST_OWN() -> Int64 { return 8192 }
+/// The parameters of a function, by the specification.
+fn MOST_PARAMS() -> Int64 { return 255 }
 
 /// What an integer of two words, `x` the low one, does.
 fn library() -> String {
@@ -70,7 +76,10 @@ fn divideSigned(a: vec2<u32>, b: vec2<u32>) -> vec4<u32> {
 "
 }
 
-type Buffer = { name: String, element: Layout, slot: Int64, atomic: Bool }
+/// One of a function's own is an array per part, which one lane has to itself, `length` long.
+type Buffer = {
+    name: String, element: Layout, slot: Int64, atomic: Bool, own: Bool, length: Int64,
+}
 
 type Module = {
     globals: String,
@@ -80,12 +89,13 @@ type Module = {
     failing: Map<Int64, Bool>,
     structs: Map<String, Bool>,
     buffers: Array<Buffer>,
+    own: Int64,
     count: Int64,
 }
 
 type Frame = {
     at: Int64,
-    results: Array<Kind>,
+    results: Array<Answer>,
     values: Array<Value>,
     places: Map<Int64, Bool>,
     arrays: Array<Int64>,
@@ -138,8 +148,22 @@ fn typeOf(kind: Kind) -> String {
     }
 }
 
-fn letter(kind: Kind) -> String {
-    return if isBool(kind) {
+/// The type of `many` of `kind`, or of one if `many` is `None`.
+fn typeAs(kind: Kind, many: Option<Int64>) -> String {
+    return match many {
+        Some(n) => "array<\{typeOf(kind)}, \{n}>",
+        None => typeOf(kind),
+    }
+}
+
+/// What tells the type of one result from that of another in a name.
+fn letter(a: Answer) -> String {
+    let kind = a.kind.copy()
+    let many = match a.many {
+        Some(n) => "\{n}",
+        None => "",
+    }
+    return many + if isBool(kind) {
         "b"
     } else if isLong(kind) {
         "w"
@@ -151,15 +175,15 @@ fn letter(kind: Kind) -> String {
 }
 
 /// The type of what a function with `results` answers.
-fn answers(m: modify Module, results: Array<Kind>) -> String {
+fn answers(m: modify Module, results: Array<Answer>) -> String {
     if results.length == 1 {
-        return typeOf(results[0])
+        return typeAs(results[0].kind, results[0].many)
     }
     let mut name = "R"
     let mut fields = ""
     for i in 0..results.length {
         name += letter(results[i])
-        fields += "a\{i}: \{typeOf(results[i])}, "
+        fields += "a\{i}: \{typeAs(results[i].kind, results[i].many)}, "
     }
     if !m.structs.has(name) {
         m.structs[name.copy()] = true
@@ -355,7 +379,7 @@ impl Frame {
         self.out += if self.results.length == 0 {
             "return;\n"
         } else if self.results.length == 1 {
-            "return \{typeOf(self.results[0])}();\n"
+            "return \{typeAs(self.results[0].kind, self.results[0].many)}();\n"
         } else {
             "return \{structName(self.results)}();\n"
         }
@@ -369,6 +393,9 @@ impl Frame {
 
     fn load(modify self, b: Buffer, at: String, part: Int64) -> String {
         let kind = b.element.parts[part].kind.copy()
+        if b.own {
+            return "\{b.name}p\{part}[\{at}]"
+        }
         let (place, up) = self.place(b.element, at, part)
         if isLong(kind) {
             return "vec2<u32>(\{b.read(place)}, \{b.read("\{place} + 1u")})"
@@ -381,6 +408,10 @@ impl Frame {
     /// set, each in one step.
     fn store(modify self, b: Buffer, at: String, part: Int64, value: String) {
         let kind = b.element.parts[part].kind.copy()
+        if b.own {
+            self.out += "\{b.name}p\{part}[\{at}] = \{value};\n"
+            return
+        }
         let (place, up) = self.place(b.element, at, part)
         let bits = bitsOf(kind)
         if bits == 64 {
@@ -398,6 +429,10 @@ impl Frame {
     /// Joins `v` to element `at` of a total, in one step no lane sees between.
     fn join(modify self, b: Buffer, op: BinaryOp, at: String, v: String) {
         let kind = b.element.parts[0].kind.copy()
+        if b.own {
+            self.store(b, at, 0, binary(op, kind, self.load(b, at, 0), v))
+            return
+        }
         let bits = bitsOf(kind)
         let (does, adds) = match op {
             And => ("atomicAnd", false),
@@ -442,7 +477,8 @@ impl Frame {
         code: CheckedCode,
         callee: Int64,
         to: Array<Int64>,
-        given: Array<Int64>
+        given: Array<Int64>,
+        turn: String
     ) {
         let mut buffers: Array<Int64> = []
         let mut args = ""
@@ -459,6 +495,7 @@ impl Frame {
                 ByValue(_) => { args += self.read(given[i]) + ", " }
             }
         }
+        args += turn
         let f = written(m, code, callee, buffers)
         let results = code.fns[callee].results.length
         let mut v = ""
@@ -480,7 +517,19 @@ impl Frame {
     /// Writes `does` and says whether control may go past it.
     fn step(modify self, m: modify Module, code: CheckedCode, does: Action) -> Bool {
         match does {
-            Const(to, bits) => { self.make(to, constant(self.values[to].kind, bits)) }
+            Const(to, bits) => {
+                let kind = self.values[to].kind.copy()
+                let one = constant(kind, bits)
+                if let Some(n) = self.values[to].many {
+                    let mut all = ""
+                    for i in 0..n {
+                        all += one + ", "
+                    }
+                    self.make(to, "\{typeAs(kind, Some(n))}(\{all})")
+                } else {
+                    self.make(to, one)
+                }
+            }
             Unary(op, to, a) => { self.make(to, unary(op, self.values[a].kind, self.read(a))) }
             Binary(op, to, a, b) => {
                 self.make(to, binary(op, self.values[a].kind, self.read(a), self.read(b)))
@@ -490,7 +539,9 @@ impl Frame {
             }
             Bits(to, a) => { self.make(to, self.read(a)) }
             Count(to, array) => {
-                self.make(to, "vec2<u32>(slots.at[\{2 * m.buffers[self.arrays[array]].slot}], 0u)")
+                let b = m.buffers[self.arrays[array]].copy()
+                let n = if b.own { "\{b.length}u" } else { "slots.at[\{2 * b.slot}]" }
+                self.make(to, "vec2<u32>(\{n}, 0u)")
             }
             Load(to, array, at, part) => {
                 let v = self.load(m.buffers[self.arrays[array]], "\{self.read(at)}.x", part)
@@ -508,7 +559,22 @@ impl Frame {
                 self.join(m.buffers[self.arrays[array]], op, "\{self.read(at)}.x", self.read(value))
             }
             Set(to, a) => { self.make(to, self.read(a)) }
-            Call(callee, to, args) => { self.call(m, code, callee, to, args) }
+            Nth(to, of, at) => { self.make(to, "\{self.read(of)}[\{self.read(at)}.x]") }
+            SetNth(of, at, value) => {
+                self.out += "\{self.read(of)}[\{self.read(at)}.x] = \{self.read(value)};\n"
+            }
+            Call(callee, to, args) => { self.call(m, code, callee, to, args, "") }
+            ParallelCall(callee, count, args) => {
+                // A lane runs them in order. The barriers of WGSL may not stand where a value of an
+                // array decides who comes there, so its lanes cannot share the turns.
+                let most = self.temp(self.read(count))
+                self.temps += 1
+                let turn = "t\{self.temps}"
+                let long = IntKind { bits: 64, signed: true }
+                self.out += "var \{turn} = vec2<u32>();\nloop {\nif (!\{binary(Less {}, long, turn, most)}) { break; }\n"
+                self.call(m, code, callee, [], args, turn)
+                self.out += "\{turn} = \{binary(Plus {}, long, turn, constant(long, 1))};\n}\n"
+            }
             If(holds, then, other) => {
                 self.out += "if (\{self.read(holds)}) {\n"
                 let first = self.rows(m, code, then)
@@ -586,7 +652,7 @@ fn digitOf(n: UInt8) -> String {
     return "0123456789abcdef".substring(Int64(n), Int64(n) + 1)
 }
 
-fn structName(results: Array<Kind>) -> String {
+fn structName(results: Array<Answer>) -> String {
     let mut name = "R"
     for r in results {
         name += letter(r)
@@ -613,6 +679,21 @@ fn written(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>
         temps: 0,
         fails: false,
     }
+    if code.fns[at].shared.length > 0 {
+        for own in code.fns[at].shared {
+            let b = m.buffers.length
+            f.arrays.push(b)
+            for i in 0..own.element.parts.length {
+                let kind = own.element.parts[i].kind.copy()
+                m.globals += "var<private> b\{b}p\{i}: \{typeAs(kind, Some(own.length))};\n"
+                m.own += own.length * (if isLong(kind) { 8 } else { 4 })
+            }
+            m.buffers.push(Buffer {
+                name: "b\{b}", element: own.element.copy(), slot: 0, atomic: false,
+                own: true, length: own.length,
+            })
+        }
+    }
     let mut params = ""
     let mut given: Map<Int64, Bool> = [:]
     for p in code.fns[at].params {
@@ -620,17 +701,17 @@ fn written(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>
             ByArray(_, _) => {}
             ByPlace(v) => {
                 f.places[v] = true
-                params += "v\{v}: ptr<function, \{typeOf(f.values[v].kind)}>, "
+                params += "v\{v}: ptr<function, \{typeAs(f.values[v].kind, f.values[v].many)}>, "
             }
             ByValue(v) => {
-                params += "\{if f.values[v].once { "v" } else { "a" }}\{v}: \{typeOf(f.values[v].kind)}, "
+                params += "\{if f.values[v].once { "v" } else { "a" }}\{v}: \{typeAs(f.values[v].kind, f.values[v].many)}, "
                 given[v] = true
             }
         }
     }
     for v in 0..f.values.length {
         if !f.values[v].once && !(f.places[v] ?? false) {
-            f.out += "var v\{v}: \{typeOf(f.values[v].kind)}\{if given[v] ?? false { " = a\{v}" } else { "" }};\n"
+            f.out += "var v\{v}: \{typeAs(f.values[v].kind, f.values[v].many)}\{if given[v] ?? false { " = a\{v}" } else { "" }};\n"
         }
     }
     let results = code.fns[at].results.length
@@ -650,6 +731,27 @@ fn written(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>
     return id
 }
 
+/// Which of the entry's arrays array `i` is, or -1 if it is a function's own.
+fn outer(arrays: Array<Int64>, i: Int64) -> Int64 {
+    return if i < arrays.length { arrays[i] } else { -1 }
+}
+
+/// The arrays that a call of `callee` with `args` passes, of a function whose own are `arrays`.
+fn arraysOf(
+    code: CheckedCode,
+    callee: Int64,
+    arrays: Array<Int64>,
+    args: Array<Int64>,
+) -> Array<Int64> {
+    let mut given: Array<Int64> = []
+    for i in 0..args.length {
+        if let ByArray(_, _) = code.fns[callee].params[i] {
+            given.push(outer(arrays, args[i]))
+        }
+    }
+    return given
+}
+
 /// Marks in `totals` each array of the entry that function `at` joins a value to.
 fn findTotals(
     code: CheckedCode,
@@ -660,7 +762,7 @@ fn findTotals(
 ) {
     for r in rows {
         if let Join(_, array, _, _) = r.does {
-            totals[arrays[array]] = true
+            totals[outer(arrays, array)] = true
         }
         if let If(_, then, other) = r.does {
             findTotals(code, at, arrays, then, totals)
@@ -670,12 +772,11 @@ fn findTotals(
             findTotals(code, at, arrays, body, totals)
         }
         if let Call(callee, _, args) = r.does {
-            let mut given: Array<Int64> = []
-            for i in 0..args.length {
-                if let ByArray(_, _) = code.fns[callee].params[i] {
-                    given.push(arrays[args[i]])
-                }
-            }
+            let given = arraysOf(code, callee, arrays, args)
+            findTotals(code, callee, given, code.fns[callee].rows, totals)
+        }
+        if let ParallelCall(callee, _, args) = r.does {
+            let given = arraysOf(code, callee, arrays, args)
             findTotals(code, callee, given, code.fns[callee].rows, totals)
         }
     }
@@ -689,7 +790,14 @@ fn bind(m: modify Module, element: Layout, slot: Int64, writes: Bool, total: Boo
     }
     let atomic = total || writes && small
     m.globals += "@group(0) @binding(\{at + 1}) var<storage, \{if writes { "read_write" } else { "read" }}> b\{at}: array<\{if atomic { "atomic<u32>" } else { "u32" }}>;\n"
-    m.buffers.push(Buffer { name: "b\{at}", element: element.copy(), slot: slot, atomic: atomic })
+    m.buffers.push(Buffer {
+        name: "b\{at}",
+        element: element.copy(),
+        slot: slot,
+        atomic: atomic,
+        own: false,
+        length: 0,
+    })
     return at
 }
 
@@ -717,6 +825,7 @@ export gen fn wgsl(code: CheckedCode) -> Translation {
         failing: [:],
         structs: [:],
         buffers: [],
+        own: 0,
         count: 0,
     }
     let count = code.fns[0].params.length - 1
@@ -746,7 +855,17 @@ export gen fn wgsl(code: CheckedCode) -> Translation {
             "\{buffers.length} arrays, and a kernel of a web page binds at most \{MOST_BUFFERS() - 1 - results}",
         )
     }
+    if count + 1 > MOST_PARAMS() {
+        return refused(
+            0,
+            0,
+            "\{count} numbers and arrays from outside it, and a kernel takes at most \{MOST_PARAMS() - 1}",
+        )
+    }
     let callee = written(m, code, 0, buffers)
+    if m.own > MOST_OWN() {
+        return translation([])
+    }
     let mut f = Frame {
         at: 0,
         results: [],

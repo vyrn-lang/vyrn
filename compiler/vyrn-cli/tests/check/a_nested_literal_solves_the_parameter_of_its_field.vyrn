@@ -1,0 +1,10 @@
+// The elements of an inner literal answer a parameter under a compound slot, with and
+// without an annotation.
+type G<T> = { xs: Array<Array<T>> }
+
+fn main() -> Int64 {
+    let g = G { xs: [[2], [3, 4]] }
+    let h: G<Int64> = G { xs: [[2]] }
+    let words = G { xs: [["a"], []] }
+    return g.xs[1][1] + h.xs[0][0] + words.xs[1].length
+}

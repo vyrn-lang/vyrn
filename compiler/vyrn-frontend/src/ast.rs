@@ -1286,6 +1286,9 @@ pub struct ProtocolDecl {
     /// is its default, `type Output = Self`: what an impl that neither binds
     /// nor shows it has, and what a bound on the protocol asks for.
     pub assoc: Vec<(String, Option<Type>)>,
+    /// The associated types that are constants, `type Size: UInt32`, each with
+    /// its integer type. [`ProtocolDecl::assoc`] holds their names too.
+    pub sizes: Vec<(String, Type)>,
     /// Associated constants, `let SIZE: Int64`, in declaration order: each
     /// impl binds every one.
     pub consts: Vec<(String, Type)>,
@@ -1644,7 +1647,7 @@ pub struct ImplBlock {
     /// order. The parser has substituted each into the methods; the checker
     /// holds the methods to it. A walk over an impl's types reaches it through
     /// [`ImplBlock::types_mut`].
-    pub assoc: Vec<(String, Type)>,
+    pub assoc: Vec<(String, Arg)>,
     /// The associated constants this impl binds, `let SIZE: Int64 = 16`, in
     /// declaration order.
     pub consts: Vec<(String, Type, Expr)>,
@@ -1715,18 +1718,27 @@ pub const BY: char = '*';
 /// source spells it.
 pub const OWN: &str = "@own";
 
+/// [`OWN`] of the projections that give a place to change, `fn x(modify self) -> modify T`: the
+/// named parts of the type, which read as its fields do, `v.x`.
+pub const PARTS: &str = "@parts";
+
 /// The [`ImplBlock::selector`] of an operand that is a parameter of the impl.
 pub const ANY: &str = "_";
 
 impl ImplBlock {
     /// Whether it holds the projections of a type's own `impl`, which implements no protocol.
     pub fn is_own(&self) -> bool {
-        self.protocol == OWN
+        self.protocol == OWN || self.holds_parts()
+    }
+
+    /// Whether it holds the named parts of a type ([`PARTS`]).
+    pub fn holds_parts(&self) -> bool {
+        self.protocol == PARTS
     }
 
     /// The types the impl itself writes: its head's and each binding's.
     pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
-        std::iter::once(&mut self.ty).chain(self.assoc.iter_mut().map(|(_, t)| t))
+        std::iter::once(&mut self.ty).chain(self.assoc.iter_mut().filter_map(|(_, t)| t.ty_mut()))
     }
 
     /// The name its member `method` is flattened to
@@ -2183,6 +2195,23 @@ pub struct Binder {
     pub line: usize,
     pub col: usize,
     pub id: Id,
+}
+
+/// What the names of the parameters begin with in the lambda that stands for a generic function
+/// used as a value. No program can write it.
+pub const GENERIC_VALUE: &str = "@value";
+
+/// The generic function that the lambda of `params` and `body` stands for, where the program wrote
+/// the function's name ([`GENERIC_VALUE`]).
+pub fn generic_value<'a>(params: &[LambdaParam], body: &'a LambdaBody) -> Option<&'a str> {
+    let stands = params.first()?.name.starts_with(GENERIC_VALUE);
+    match body {
+        LambdaBody::Expr(e) => match &**e {
+            Expr::Call { name, .. } if stands => Some(name),
+            _ => None,
+        },
+        LambdaBody::Block(_) => None,
+    }
 }
 
 /// A lambda's parameter: a binder, and its type where the lambda writes one.
@@ -2686,7 +2715,7 @@ impl Arg {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bounded {
     pub protocol: String,
-    pub fixes: Vec<(String, Type)>,
+    pub fixes: Vec<(String, Arg)>,
 }
 
 impl Bounded {
@@ -2699,6 +2728,14 @@ impl Bounded {
 
     /// The bound with each type it fixes read through `f`.
     pub fn map_types(&self, f: &dyn Fn(&Type) -> Type) -> Bounded {
+        self.map_args(&|a| match a {
+            Arg::Type(t) => Arg::Type(f(t)),
+            a => a.clone(),
+        })
+    }
+
+    /// The bound with each type and constant it fixes read through `f`.
+    pub fn map_args(&self, f: &dyn Fn(&Arg) -> Arg) -> Bounded {
         Bounded {
             protocol: self.protocol.clone(),
             fixes: (self.fixes.iter().map(|(a, t)| (a.clone(), f(t)))).collect(),
@@ -2774,13 +2811,13 @@ impl Bounds {
     /// The types the bounds fix associated types to.
     pub fn types(&self) -> impl Iterator<Item = &Type> {
         let fixes = self.values().flatten().flat_map(|b| &b.fixes);
-        fixes.map(|(_, t)| t)
+        fixes.filter_map(|(_, t)| t.ty())
     }
 
     /// [`Bounds::types`], to rewrite.
     pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
         let fixes = self.values_mut().flatten().flat_map(|b| &mut b.fixes);
-        fixes.map(|(_, t)| t)
+        fixes.filter_map(|(_, t)| t.ty_mut())
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&String, &Vec<Bounded>) -> bool) {
@@ -3553,6 +3590,10 @@ impl<'a> std::fmt::Display for Said<'a> {
                 }
             },
             Type::App(head, args) => {
+                let aliases = self.1.map_or(&[][..], |s| &s.table.aliases);
+                if let Some(t) = aliases.iter().find_map(|a| a.of(self.0)) {
+                    return write!(f, "{}", Said(&t, self.1));
+                }
                 match head {
                     Head::Decl(n) => f.write_str(&name(n))?,
                     Head::Intrinsic(k) => write!(f, "{k}")?,
@@ -3605,6 +3646,34 @@ pub struct Spellings {
     pub paths: std::collections::BTreeMap<(String, String), String>,
     /// The root module's key, which a diagnostic's `None` file means.
     pub root: String,
+    /// Each alias of a record with arguments, `type Circle<T> = Ball<T, 2>`.
+    pub aliases: Vec<Alias>,
+}
+
+/// An alias a sentence names a type by ([`Speech::ty`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Alias {
+    pub name: String,
+    pub params: Vec<TypeParam>,
+    pub of: Type,
+}
+
+impl Alias {
+    /// `ty` by the alias's name; `None` where the alias names another type.
+    fn of(&self, ty: &Type) -> Option<Type> {
+        let mut solved = Default::default();
+        crate::types::solve_param(&self.of, ty, &mut solved);
+        if crate::types::substitute(&self.of, &solved) != *ty {
+            return None;
+        }
+        let args: Option<Vec<Arg>> = (self.params.iter())
+            .map(|p| solved.get(&p.name)?.arg())
+            .collect();
+        Some(match args? {
+            args if args.is_empty() => Type::Named(self.name.as_str().into()),
+            args => Type::App(Head::Decl(self.name.as_str().into()), args.into()),
+        })
+    }
 }
 
 impl Spellings {
@@ -4263,6 +4332,9 @@ pub enum Expr {
     /// `User { name: 1, age: 30 }`.
     StructLit {
         name: String,
+        /// The alias of the record with arguments the program built it by, `Ids` of
+        /// `type Ids = Page<Int64>`: the value takes the arguments the alias writes.
+        alias: Option<String>,
         fields: Vec<(String, Expr)>,
         line: usize,
         id: Id,
@@ -4707,6 +4779,7 @@ impl Expr {
         let fields = parts.into_iter().enumerate();
         Expr::StructLit {
             id: Id::NEW,
+            alias: None,
             name: TUPLE.to_string(),
             fields: fields.map(|(i, e)| (i.to_string(), e)).collect(),
             line,

@@ -4,7 +4,7 @@ import { Duration } from "std/time/duration"
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
 import { Renderer, View, solid } from "std/graphics/scene"
-import { Vec3, vec3 } from "std/graphics/vector"
+import { Vec3 } from "std/graphics/vector"
 import { Closed, KeyDown, KeyUp, Window, WindowInput, windowEvents } from "std/graphics/window"
 import { Game, newGame, step } from "./game"
 import {
@@ -14,10 +14,10 @@ import {
 
 /// The corners of the ship, three for each triangle.
 fn hull() -> Array<Vec3> {
-    let nose = vec3(0.0, 0.75, 0.0)
-    let left = vec3(-0.6, -0.5, 0.0)
-    let right = vec3(0.6, -0.5, 0.0)
-    let top = vec3(0.0, -0.4, 0.38)
+    let nose: Vec3 = [0.0, 0.75, 0.0]
+    let left: Vec3 = [-0.6, -0.5, 0.0]
+    let right: Vec3 = [0.6, -0.5, 0.0]
+    let top: Vec3 = [0.0, -0.4, 0.38]
     return [nose, left, top, nose, top, right, left, right, top]
 }
 
@@ -91,17 +91,17 @@ fn main() -> Int64 {
         }
 
         let sun = View.flat(
-            vec3(0.0, 4.0, 0.0) + sunward() * 20.0,
-            vec3(0.0, 4.0, 0.0),
-            vec3(0.0, 1.0, 0.0),
+            [0.0, 4.0, 0.0] + sunward() * 20.0,
+            [0.0, 4.0, 0.0],
+            [0.0, 1.0, 0.0],
             22.0,
             26.0,
             40.0,
         )
         let view = View.from(
-            vec3(0.0, -7.0, 4.5),
-            vec3(0.0, 3.0, 0.0),
-            vec3(0.0, 0.0, 1.0),
+            [0.0, -7.0, 4.5],
+            [0.0, 3.0, 0.0],
+            [0.0, 0.0, 1.0],
             50.0,
             frame.ratio(),
         )
@@ -116,12 +116,12 @@ fn main() -> Int64 {
             flown: flown,
         }
 
-        frame.into(shadows, vec3(0.0, 0.0, 0.0))
+        frame.into(shadows, [0.0, 0.0, 0.0])
         frame.draw(rockShadows, game.rocks.length * 6, sky)
         frame.draw(shipShadow, 9, sky)
 
         sky.view = view
-        frame.background(vec3(0.002, 0.003, 0.010))
+        frame.background([0.002, 0.003, 0.010])
         frame.draw(ground, 6, sky)
         frame.draw(rocks, game.rocks.length * 6, sky)
         frame.draw(ship, 9, sky)

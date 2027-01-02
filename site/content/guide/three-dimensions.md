@@ -25,8 +25,7 @@ Two functions describe a shape. One places its corners, and the other colours it
 `View.from` is a camera. Its `place` turns a place in the world into a place in the window:
 
 ```vyrn
-let eye = vec3(0.0, -7.0, 4.5)
-let view = View.from(eye, vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), 50.0, frame.ratio())
+let view = View.from([0.0, -7.0, 4.5], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 50.0, frame.ratio())
 ```
 
 The numbers are the place of the camera, what it looks at, which way is up, how many degrees it sees from bottom to top, and the shape of the window.
@@ -50,7 +49,7 @@ The numbers are the place of the camera, what it looks at, which way is up, how 
 ```vyrn
 fn wood(scene: Scene, c: Corner, pixel: Pixel) -> Ink {
     let w = scene.planks.at(c.across, c.down, pixel)
-    return ink(vec3(w.x, w.y, w.z))
+    return ink([w.x, w.y, w.z])
 }
 ```
 

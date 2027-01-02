@@ -134,6 +134,11 @@ impl Expansions {
         self.picks.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Whether the table holds the place of an array literal ([`Expansions::from_items`]).
+    pub fn has_arrays(&self) -> bool {
+        !self.read().arrays.is_empty()
+    }
+
     /// Forbids making a tree until the guard drops, for a section that builds
     /// bodies on many threads: there a tree's ids would depend on the thread
     /// order, so a site typing did not expand panics instead. An unshared
@@ -264,19 +269,21 @@ fn memo<T>(
     Ok(tree)
 }
 
+/// The place `e` is a field or an element of.
+fn inner(e: &Expr) -> Option<&Expr> {
+    match e {
+        Expr::Field { expr, .. } => Some(expr),
+        Expr::Call { name, args, .. } if (name == AT || name == ELEM) && args.len() == 2 => {
+            args.first()
+        }
+        _ => None,
+    }
+}
+
 /// The operands of each `x[i]` step of the place `recv` a program wrote, the
 /// last step first, with the number of steps after it.
 fn indexed(recv: &Expr) -> impl Iterator<Item = (usize, &[Expr])> {
-    fn base<'e>(e: &&'e Expr) -> Option<&'e Expr> {
-        match *e {
-            Expr::Field { expr, .. } => Some(expr),
-            Expr::Call { name, args, .. } if (name == AT || name == ELEM) && args.len() == 2 => {
-                args.first()
-            }
-            _ => None,
-        }
-    }
-    (std::iter::successors(Some(recv), base).enumerate()).filter_map(|(after, e)| match e {
+    (std::iter::successors(Some(recv), |e| inner(e)).enumerate()).filter_map(|(after, e)| match e {
         Expr::Call { name, args, .. } if name == AT && args.len() == 2 => Some((after, &args[..])),
         _ => None,
     })
@@ -295,7 +302,24 @@ impl Expansions {
         args: &[Expr],
         line: usize,
     ) -> Result<Option<&'static Projection>, String> {
-        self.site_at(recv_expr.id(), impls, recv, method, recv_expr, args, line)
+        let m = member(impls, recv, method);
+        self.site_at(recv_expr.id(), m, method, recv_expr, args, line)
+    }
+
+    /// The place the named part `field` of `recv`, a value of `ty`, is, expanded once for the
+    /// node `anchor`.
+    pub fn part(
+        &self,
+        impls: &Impls,
+        ty: &Type,
+        field: &str,
+        anchor: NodeId,
+        recv: &Expr,
+        line: usize,
+    ) -> Option<&'static Expr> {
+        let m = member_of(impls.part(ty, field)?, ty)?;
+        let p = self.site_at(anchor, Some(m), field, recv, &[], line);
+        p.ok().flatten().map(|p| &p.place)
     }
 
     /// [`Expansions::site`] anchored at `anchor`, for a receiver the caller
@@ -304,21 +328,28 @@ impl Expansions {
     fn site_at(
         &self,
         anchor: NodeId,
-        impls: &Impls,
-        recv: Option<&Type>,
+        m: Option<(String, Member)>,
         method: &str,
         recv_expr: &Expr,
         args: &[Expr],
         line: usize,
     ) -> Result<Option<&'static Projection>, String> {
-        let Some((key, m)) = member(impls, recv, method).filter(|(_, m)| !is_optional(m.f)) else {
+        let Some((key, m)) = m.filter(|(_, m)| !is_optional(m.f)) else {
             return Ok(None);
+        };
+        // A store names its parts at one node, and each is as deep as its receiver.
+        let deep = match m.of.as_ref().is_some_and(|(i, _)| i.holds_parts()) {
+            true => format!(
+                "{method}{}",
+                std::iter::successors(Some(recv_expr), |e| inner(e)).count()
+            ),
+            false => method.to_string(),
         };
         memo(
             self,
             |t| &t.sites,
             |t| &mut t.sites,
-            (anchor, key, method.to_string()),
+            (anchor, key, deep),
             line,
             |tag| {
                 let p = inline(&m, recv_expr, args, line, tag)?;
@@ -441,6 +472,11 @@ impl Expansions {
         for (_, b) in t.stores.iter_mut().filter(|(k, _)| held(k)) {
             put(b, &mut f);
         }
+        for (_, made) in t.arrays.iter_mut().filter(|(k, _)| held(k)) {
+            for (_, e) in made {
+                put(e, |e| expr(e, &mut f));
+            }
+        }
     }
 
     /// Returns the literal [`Expansions::schema`] expanded for `call`.
@@ -543,16 +579,9 @@ impl Expansions {
                     Expr::call(AT, vec![e, Expr::var(tmp, line)], line)
                 }
             });
-        let Some(p) = self.site_at(
-            index.id(),
-            impls,
-            Some(aty),
-            "atSet",
-            &recv,
-            std::slice::from_ref(index),
-            line,
-        )?
-        else {
+        let m = member(impls, Some(aty), "atSet");
+        let args = std::slice::from_ref(index);
+        let Some(p) = self.site_at(index.id(), m, "atSet", &recv, args, line)? else {
             return Ok(None);
         };
         let mut before = p.prologue.clone();
@@ -728,9 +757,16 @@ fn stored_at(place: &Expr, rest: &[Step], value: &Expr, line: usize) -> Option<S
 /// The receiver's type key and its user projection named `method`; `None`
 /// for a builtin container, which indexes through the seeded row.
 fn member<'a>(impls: &'a Impls, recv: Option<&Type>, method: &str) -> Option<(String, Member<'a>)> {
-    let (imp, f) = impls.place(recv?, method)?;
-    let key = crate::types::type_key(recv?)?.into_owned();
-    let recv = recv?.clone();
+    member_of(impls.place(recv?, method)?, recv?)
+}
+
+/// [`member`] of the projection `f` of `imp`.
+fn member_of<'a>(
+    (imp, f): (&'a ImplBlock, &'a Function),
+    recv: &Type,
+) -> Option<(String, Member<'a>)> {
+    let key = crate::types::type_key(recv)?.into_owned();
+    let recv = recv.clone();
     Some((
         key,
         Member {
@@ -826,6 +862,20 @@ fn inline(
     Ok(Projection { prologue, place })
 }
 
+/// Whether the named part `f` gives one place inside `self`, its only parameter, to change.
+pub fn is_part(f: &Function) -> bool {
+    let only = f.params.len() == 1 && f.params[0].capability == crate::ast::Capability::Modify;
+    let body = f.body.written().filter(|_| only);
+    body.is_some_and(|b| match b.stmts.as_slice() {
+        [Stmt::Return { value: Some(e), .. }] => {
+            let root = crate::parser::place_steps(e);
+            root.is_some_and(|(_, n, at)| n == "self" && !at.is_empty())
+                && count_uses(b, "self", false) == 1
+        }
+        _ => false,
+    })
+}
+
 /// Renames the body's own bindings, substitutes the receiver and arguments,
 /// and returns the argument-temporary prologue and the substituted statements.
 fn substituted(
@@ -870,7 +920,11 @@ fn substituted(
     let mut prologue = Vec::new();
     let mut place = recv.clone();
     let later = args.iter().any(calls);
-    settle(&mut place, once("self"), later, tag, line, &mut prologue);
+    // A named part is one place, which the access is written as, so it has no prologue.
+    let part = (m.of.as_ref()).is_some_and(|(i, _)| i.holds_parts());
+    if !(part && once("self")) {
+        settle(&mut place, once("self"), later, tag, line, &mut prologue);
+    }
     map.insert("self".to_string(), place);
     for (i, (p, a)) in f.params[1..].iter().zip(args).enumerate() {
         if once(&p.name) && !args[i..].iter().any(calls) {

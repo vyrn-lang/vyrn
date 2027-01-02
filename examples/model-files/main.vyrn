@@ -5,8 +5,6 @@ import { print } from "std/io"
 import { readFileBytes } from "std/files"
 import { openModel } from "std/graphics/gltf"
 import { Model, ModelRefused } from "std/graphics/model"
-import { vec3 } from "std/graphics/vector"
-import { max, min } from "std/math"
 import { readObj } from "./obj"
 import { readStl } from "./stl"
 
@@ -45,8 +43,8 @@ fn main() -> Int64 {
                 let mut low = parts.corners[0].at
                 let mut high = low
                 for c in parts.corners {
-                    low = vec3(min(low.x, c.at.x), min(low.y, c.at.y), min(low.z, c.at.z))
-                    high = vec3(max(high.x, c.at.x), max(high.y, c.at.y), max(high.z, c.at.z))
+                    low = low.min(c.at)
+                    high = high.max(c.at)
                 }
                 let size = high - low
                 print("  \{size.x} by \{size.y} by \{size.z} meters")

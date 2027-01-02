@@ -1,0 +1,18 @@
+// A named part is one place inside `self` that a program reads and changes, so it takes nothing
+// else, computes nothing and is no field.
+type P = { a: Int64, b: Array<Int64> }
+
+impl P {
+    fn a(modify self) -> modify Int64 { return self.b[0] }
+    fn each(modify self, i: Int64) -> modify Int64 { return self.b[i] }
+    fn picked(modify self) -> modify Int64 { return self.b[self.a] }
+    fn first(modify self) -> modify Int64 { return self.b[0] }
+}
+
+impl P {
+    fn first(modify self) -> modify Int64 { return self.b[1] }
+    fn round(modify self) -> modify Int64 { return self.trip }
+    fn trip(modify self) -> modify Int64 { return self.round }
+}
+
+fn main() -> Int64 { return 0 }

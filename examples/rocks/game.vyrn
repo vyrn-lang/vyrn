@@ -1,6 +1,6 @@
 /// The rules of Rocks: a ship moves aside, and rocks fly at it. Nothing here draws.
 import { assert, assertEq } from "std/assert"
-import { Vec2, vec2 } from "std/graphics/vector"
+import { Vec2 } from "std/graphics/vector"
 
 export type Rock = { export at: Vec2, export size: Float32, export shape: Float32 }
 
@@ -21,7 +21,7 @@ fn chance(i: Int64) -> Float32 { return Float32((i * 7919 + 13) % 97) / 96.0 }
 
 fn rock(i: Int64, y: Float32) -> Rock {
     return Rock {
-        at: vec2((chance(i) * 2.0 - 1.0) * side(), y),
+        at: [(chance(i) * 2.0 - 1.0) * side(), y],
         size: 0.45 + chance(i + 31) * 0.5,
         shape: chance(i + 7),
     }
@@ -45,7 +45,7 @@ export fn step(game: modify Game, seconds: Float32) {
     let count = game.rocks.length
     for i in 0..count {
         game.rocks[i].at.y -= (6.0 + Float32(game.passed) * 0.05) * seconds
-        let gone = game.rocks[i].at - vec2(game.ship, 0.0)
+        let gone = game.rocks[i].at - [game.ship, 0.0]
         if gone.length() < game.rocks[i].size + 0.4 {
             game.over = true
         }
@@ -58,7 +58,7 @@ export fn step(game: modify Game, seconds: Float32) {
 
 test "a rock in the way ends the game" {
     let mut game = newGame(0)
-    game.rocks.push(Rock { at: vec2(0.0, 2.0), size: 0.5, shape: 0.0 })
+    game.rocks.push(Rock { at: [0.0, 2.0], size: 0.5, shape: 0.0 })
     step(game, 0.1)
     assert(!game.over)
     step(game, 0.2)
@@ -67,7 +67,7 @@ test "a rock in the way ends the game" {
 
 test "a ship that moves aside lets it pass" {
     let mut game = newGame(0)
-    game.rocks.push(Rock { at: vec2(0.0, 6.0), size: 0.5, shape: 0.0 })
+    game.rocks.push(Rock { at: [0.0, 6.0], size: 0.5, shape: 0.0 })
     game.move = 1.0
     for _ in 0..150 {
         step(game, 0.016)

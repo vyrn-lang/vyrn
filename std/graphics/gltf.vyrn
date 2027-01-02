@@ -18,37 +18,34 @@ import {
 import { Image } from "std/graphics/image"
 import { readImages } from "std/graphics/image-files"
 import {
-    Bone, Bones, Change, ModelCorner, Joint, Limb, Look, Model, ModelParts, ModelRefused, Motion,
+    Bone, Bones, ModelCorner, Joint, Limb, Look, Model, ModelParts, ModelRefused, Motion,
     Moves, Steps,
     Track, limb, model,
 } from "std/graphics/model"
 import { Pose, Turn, turnOf } from "std/graphics/pose"
-import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
+import { Transform } from "std/graphics/transform"
+import { Vec, Vec3, Vec4 } from "std/graphics/vector"
 import { isSome } from "std/option"
 
 fn refused<T>(place: consume String, why: consume String) -> Result<T, ModelRefused> {
     return Err(ModelRefused { place: place, why: why })
 }
 
-fn vec3At(b: Array<UInt8>, r: Numbers, i: Int64) -> Vec3 {
-    return vec3(numberAt(b, r, i, 0), numberAt(b, r, i, 1), numberAt(b, r, i, 2))
-}
-
-fn vec4At(b: Array<UInt8>, r: Numbers, i: Int64) -> Vec4 {
-    return vec4(
-        numberAt(b, r, i, 0),
-        numberAt(b, r, i, 1),
-        numberAt(b, r, i, 2),
-        numberAt(b, r, i, 3),
-    )
+/// The first `N` numbers of the row `i`.
+fn vecAt<N: UInt32>(b: Array<UInt8>, r: Numbers, i: Int64) -> Vec<Float32, N> {
+    let mut out: Vec<Float32, N> = Vec.all(Float32(0.0))
+    for k in 0..Int64(N) {
+        out.parts[k] = numberAt(b, r, i, k)
+    }
+    return out
 }
 
 /// The numbers of a list of the JSON, or those of `other` where it has too few.
 fn vecOf(xs: Option<Array<Float32>>, other: Vec4) -> Vec4 {
     let Some(v) = xs else { return other }
     return match v.length {
-        3 => vec4(v[0], v[1], v[2], other.w),
-        4 => vec4(v[0], v[1], v[2], v[3]),
+        3 => [v[0], v[1], v[2], other.w],
+        4 => [v[0], v[1], v[2], v[3]],
         _ => other,
     }
 }
@@ -57,25 +54,23 @@ fn vecOf(xs: Option<Array<Float32>>, other: Vec4) -> Vec4 {
 fn restOf(node: Node) -> Limb {
     if let Some(m) = node.matrix {
         if m.length == 16 {
-            let (x, y, z) = (
-                vec3(m[0], m[1], m[2]),
-                vec3(m[4], m[5], m[6]),
-                vec3(m[8], m[9], m[10])
-            )
+            let x: Vec3 = [m[0], m[1], m[2]]
+            let y: Vec3 = [m[4], m[5], m[6]]
+            let z: Vec3 = [m[8], m[9], m[10]]
             let side: Float32 = if x.cross(y).dot(z) < 0.0 { -1.0 } else { 1.0 }
             let turn = turnOf(x.unit() * side, y.unit(), z.unit())
             return limb(
-                Pose { at: vec3(m[12], m[13], m[14]), turn: turn },
-                vec3(x.length() * side, y.length(), z.length()),
+                Pose { at: [m[12], m[13], m[14]], turn: turn },
+                [x.length() * side, y.length(), z.length()],
             )
         }
     }
-    let at = vecOf(node.translation, vec4(0.0, 0.0, 0.0, 0.0))
-    let turn = vecOf(node.rotation, vec4(0.0, 0.0, 0.0, 1.0))
-    let size = vecOf(node.scale, vec4(1.0, 1.0, 1.0, 0.0))
+    let at = vecOf(node.translation, [0.0, 0.0, 0.0, 0.0])
+    let turn = vecOf(node.rotation, [0.0, 0.0, 0.0, 1.0])
+    let size = vecOf(node.scale, [1.0, 1.0, 1.0, 0.0])
     return limb(
-        Pose { at: vec3(at.x, at.y, at.z), turn: Turn.of(turn.x, turn.y, turn.z, turn.w) },
-        vec3(size.x, size.y, size.z),
+        Pose { at: [at.x, at.y, at.z], turn: Turn.of(turn) },
+        [size.x, size.y, size.z],
     )
 }
 
@@ -126,15 +121,15 @@ fn lookOf(json: Gltf, m: Material) -> Result<Look, ModelRefused> {
         roughnessFactor: None,
         metallicRoughnessTexture: None,
     }
-    let color = vecOf(metal.baseColorFactor, vec4(1.0, 1.0, 1.0, 1.0))
-    let glow = vecOf(m.emissiveFactor, vec4(0.0, 0.0, 0.0, 0.0))
+    let color = vecOf(metal.baseColorFactor, [1.0, 1.0, 1.0, 1.0])
+    let glow = vecOf(m.emissiveFactor, [0.0, 0.0, 0.0, 0.0])
     let alpha = m.alphaMode.copy() ?? "OPAQUE"
     return Ok(Look {
-        color: vec3(color.x, color.y, color.z),
+        color: [color.x, color.y, color.z],
         alpha: color.w,
         metal: metal.metallicFactor ?? 1.0,
         rough: metal.roughnessFactor ?? 1.0,
-        glow: vec3(glow.x, glow.y, glow.z),
+        glow: [glow.x, glow.y, glow.z],
         colors: pictureOf(json, metal.baseColorTexture)?,
         surface: pictureOf(json, metal.metallicRoughnessTexture)?,
         bumps: pictureOf(json, m.normalTexture)?,
@@ -173,22 +168,17 @@ fn bonesOf(
     bones: modify Array<Bone>,
 ) -> Result<Int64, ModelRefused> {
     let skin = item(file.json.skins, i, "skins")?
-    let mut back: Array<Change> = Array.filled(skin.joints.length, Change.none())
+    let same: Transform<Float32, 3> = Transform.none()
+    let mut back: Bones = Array.filled(skin.joints.length, same)
     if let Some(a) = skin.inverseBindMatrices {
         let r = file.row(a, 16, "a skin")?
         if r.count < skin.joints.length {
             return refused("skins[\{i}]", "it has more joints than matrices")
         }
         for j in 0..skin.joints.length {
-            let mut m: Array<Float32> = []
-            for k in 0..16 {
-                m.push(numberAt(file.bytes, r, j, k))
-            }
-            // The file has the matrix by columns.
-            back[j] = Change {
-                x: vec4(m[0], m[4], m[8], m[12]),
-                y: vec4(m[1], m[5], m[9], m[13]),
-                z: vec4(m[2], m[6], m[10], m[14]),
+            // The file has the matrix by columns, the last row left at 0, 0, 0, 1.
+            for k in 0..12 {
+                back[j].rows[k % 3].parts[k / 3] = numberAt(file.bytes, r, j, k / 3 * 4 + k % 3)
             }
         }
     }
@@ -236,34 +226,28 @@ fn cornerAt(
     bone: Int64,
     many: Int64,
 ) -> Option<ModelCorner> {
-    let mut bones = Bones { a: Int32(bone), b: Int32(bone), c: Int32(bone), d: Int32(bone) }
-    let mut pull = vec4(1.0, 0.0, 0.0, 0.0)
+    let mut bones: Vec<Int32, 4> = Vec.all(Int32(bone))
+    let mut pull: Vec4 = [1.0, 0.0, 0.0, 0.0]
     if let Some(j) = rows.pulled {
         if let Some(w) = rows.pulls {
-            let (ja, jb) = (wholeAt(b, j, i, 0), wholeAt(b, j, i, 1))
-            let (jc, jd) = (wholeAt(b, j, i, 2), wholeAt(b, j, i, 3))
-            for one in [ja, jb, jc, jd] {
+            for k in 0..4 {
+                let one = wholeAt(b, j, i, k)
                 if one < 0 || one >= many {
                     return None
                 }
+                bones.parts[k] = Int32(bone + one)
             }
-            bones = Bones {
-                a: Int32(bone + ja),
-                b: Int32(bone + jb),
-                c: Int32(bone + jc),
-                d: Int32(bone + jd),
-            }
-            pull = vec4At(b, w, i)
+            pull = vecAt(b, w, i)
             // Rounded weights may miss 1 by a little, which would shrink the model.
             let all = pull.x + pull.y + pull.z + pull.w
-            pull = if all > 0.0 { pull * (1.0 / all) } else { vec4(1.0, 0.0, 0.0, 0.0) }
+            pull = if all > 0.0 { pull * (1.0 / all) } else { [1.0, 0.0, 0.0, 0.0] }
         }
     }
     return Some(ModelCorner {
-        at: vec3At(b, rows.places, i),
+        at: vecAt(b, rows.places, i),
         normal: match rows.normals {
-            Some(r) => vec3At(b, r, i),
-            None => vec3(0.0, 0.0, 0.0),
+            Some(r) => vecAt(b, r, i),
+            None => [0.0, 0.0, 0.0],
         },
         u: match rows.spots {
             Some(r) => numberAt(b, r, i, 0),
@@ -434,13 +418,13 @@ fn motionOf(
                     track.times.push(numberAt(file.bytes, times, k, 0))
                 }
                 for k in 0..values.count {
-                    let v = vec3At(file.bytes, values, k)
+                    let v: Vec3 = vecAt(file.bytes, values, k)
                     let w: Float32 = if wide == 4 {
                         numberAt(file.bytes, values, k, 3)
                     } else {
                         0.0
                     }
-                    track.values.push(vec4(v.x, v.y, v.z, w))
+                    track.values.push([v.x, v.y, v.z, w])
                 }
                 let last = track.times[track.times.length - 1]
                 end = if last > end { last } else { end }
@@ -517,7 +501,7 @@ export fn readGltf(
             if let Some(s) = nodes[i].skin {
                 many = bonesOf(file, s, went, parts.bones)?
             } else {
-                parts.bones.push(Bone { limb: went[i], back: Change.none() })
+                parts.bones.push(Bone { limb: went[i], back: Transform.none() })
             }
             for p in mesh.primitives {
                 addPart(parts, file, p, bone, many, looks.length - 1, "meshes[\{m}]")?

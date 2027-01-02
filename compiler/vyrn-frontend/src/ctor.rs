@@ -480,7 +480,7 @@ impl RecordVisit for RecordForms<'_> {
         if !fits {
             return true;
         }
-        let (id, name, line, mut fields) = match std::mem::replace(e, Expr::int(0)) {
+        let (id, name, line, alias, mut fields) = match std::mem::replace(e, Expr::int(0)) {
             Expr::Call {
                 id,
                 name,
@@ -489,15 +489,16 @@ impl RecordVisit for RecordForms<'_> {
                 ..
             } => {
                 let names = open().map(|f| f.name.clone());
-                (id, name, line, names.zip(args).collect())
+                (id, name, line, None, names.zip(args).collect())
             }
-            Expr::Var { id, name, line } => (id, name, line, Vec::new()),
+            Expr::Var { id, name, line } => (id, name, line, None, Vec::new()),
             Expr::StructLit {
                 id,
                 name,
+                alias,
                 fields,
                 line,
-            } => (id, name, line, fields),
+            } => (id, name, line, alias, fields),
             _ => unreachable!("matched above"),
         };
         for f in shape {
@@ -511,6 +512,7 @@ impl RecordVisit for RecordForms<'_> {
         *e = Expr::StructLit {
             id,
             name,
+            alias,
             fields,
             line,
         };
@@ -646,6 +648,16 @@ fn write_aliases_out(program: &mut Program) {
         .map(|d| (d.name.clone(), d.clone()))
         .collect();
     if !records.is_empty() {
+        let aliases = program
+            .type_decls
+            .iter()
+            .filter(|d| records.contains_key(&d.name));
+        let aliases = aliases.map(|d| crate::ast::Alias {
+            name: d.name.clone(),
+            params: d.type_params.clone(),
+            of: d.base.clone(),
+        });
+        std::sync::Arc::make_mut(&mut program.spellings).aliases = aliases.collect();
         build_by_alias(program, &records);
     }
 }
@@ -662,9 +674,9 @@ fn build_by_alias(program: &mut Program, aliases: &HashMap<String, TypeDecl>) {
         .map(|f| f.name.to_string())
         .collect();
     let mut build = |e: &mut Expr| match e {
-        Expr::StructLit { name, .. } => {
+        Expr::StructLit { name, alias, .. } => {
             if let Some((r, _)) = record(name) {
-                *name = r;
+                *alias = Some(std::mem::replace(name, r));
             }
         }
         Expr::Call {
@@ -1255,7 +1267,7 @@ pub fn derive_members(program: &mut Program) {
                 .map(|i| crate::prelude::protocol(i).assoc.clone())
         })
         .unwrap_or_default();
-        let bound = decl_assoc.into_iter().map(|(a, _)| (a, imp.ty.clone()));
+        let bound = (decl_assoc.into_iter()).map(|(a, _)| (a, Arg::Type(imp.ty.clone())));
         imp.assoc = bound.collect();
         imp.derived = true;
         let members = &mut program.functions[next..next + count];
@@ -1427,6 +1439,7 @@ fn forwarded_to(
                 .collect();
             let case = Expr::StructLit {
                 id: Id::NEW,
+                alias: None,
                 name: crate::types::decl_name(m).unwrap_or_default().to_string(),
                 fields,
                 line,
@@ -1443,7 +1456,14 @@ fn forwarded_to(
                     .collect(),
                 line,
             );
-            if let Expr::Call { form, mark, .. } = &mut call {
+            if let Expr::Call {
+                form,
+                mark,
+                type_args,
+                ..
+            } = &mut call
+            {
+                *type_args = passed_types(sig);
                 *form = crate::ast::CallForm::Protocol(protocol.as_str().into());
                 *mark = marked(awaits(program, protocol, m, name));
             }
@@ -1562,6 +1582,15 @@ fn awaits(program: &Program, protocol: &str, ty: &Type, name: &str) -> bool {
     })
 }
 
+/// The type arguments a forwarded call of `sig` writes: the member's own, which
+/// its arguments may not fix. None where one is a constructor, which no call
+/// writes.
+fn passed_types(sig: &crate::ast::MethodSig) -> Vec<Arg> {
+    let written = (sig.type_params.iter()).filter(|p| !p.name.contains('.'));
+    let args = written.map(|p| p.bound().arg()).collect::<Option<_>>();
+    args.unwrap_or_default()
+}
+
 fn marked(waits: bool) -> crate::ast::Mark {
     match waits {
         true => crate::ast::Mark::Await,
@@ -1595,7 +1624,14 @@ fn any_arm(
         let args = params[1..].iter().map(|p| Expr::var(&p.name, line));
         let args = std::iter::once(Expr::var(on, line)).chain(args).collect();
         let mut call = Expr::call(sig.name.clone(), args, line);
-        if let Expr::Call { form, mark, .. } = &mut call {
+        if let Expr::Call {
+            form,
+            mark,
+            type_args,
+            ..
+        } = &mut call
+        {
+            *type_args = passed_types(sig);
             *form = CallForm::Protocol(protocol.into());
             *mark = marked(waits);
         }
@@ -1615,6 +1651,7 @@ fn any_arm(
         });
         let value = Expr::StructLit {
             id: Id::NEW,
+            alias: None,
             name: case.to_string(),
             fields: vec![(crate::any::VALUE.to_string(), Expr::var("@one", line))],
             line,
@@ -3014,7 +3051,7 @@ fn named_consts(program: &mut Program) {
     }
     for i in &mut program.impls {
         in_type(&mut i.ty, &i.type_params);
-        for (_, t) in &mut i.assoc {
+        for t in i.assoc.iter_mut().filter_map(|(_, t)| t.ty_mut()) {
             in_type(t, &i.type_params);
         }
     }

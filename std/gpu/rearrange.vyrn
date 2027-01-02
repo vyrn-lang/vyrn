@@ -1,0 +1,306 @@
+/// Running folds, filters and sorts of arrays on a device, which stay there. Each is a `parallel`
+/// loop, so a program can write the next one the same way.
+
+import { Device, Gpu } from "std/gpu"
+import { Cpu, DeviceArray, DeviceGroup, Kernels, Shares, elementsOf } from "std/gpu/kernels"
+import { before, Elem, Order, sort } from "std/sorting"
+
+/// A device that gives the elements of an array in another order, or some of them, or their
+/// running folds. Each gives the same answer.
+export protocol Rearranges: Kernels {
+    /// The running folds of `xs` by `f`: element `i` of the answer is `xs[0]` to `xs[i]`
+    /// folded. Where `f` rounds, each device still gives one answer: a run of 64 elements
+    /// folds from its first, and the answers of the runs before it are scanned the same way.
+    fn scan<T>(self, xs: DeviceArray<T>, f: fn(T, T) -> T effects trap) -> DeviceArray<T>
+
+    /// The elements of `xs` that `f` holds for, in order.
+    fn filter<T>(self, xs: DeviceArray<T>, f: fn(T) -> Bool effects trap) -> DeviceArray<T>
+
+    /// The elements of `xs` in the order `O` of `std/sorting`, such as `Asc<Person, age>`.
+    /// Two that tie stay in the order they had.
+    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>>
+}
+
+impl<F> Rearranges for Gpu<F> {
+    fn scan<T>(self, xs: DeviceArray<T>, f: fn(T, T) -> T) -> DeviceArray<T> {
+        return await scanThere(self, xs, f)
+    }
+
+    fn filter<T>(self, xs: DeviceArray<T>, f: fn(T) -> Bool) -> DeviceArray<T> {
+        return await filterThere(self, xs, f)
+    }
+
+    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>> {
+        return await sortThere<O>(self, xs)
+    }
+}
+
+// The first device does it: each step reads all that the last one made.
+impl<D: Shares> Rearranges for DeviceGroup<D> {
+    fn scan<T>(self, xs: DeviceArray<T>, f: fn(T, T) -> T) -> DeviceArray<T> {
+        return await scanThere(self[0], xs, f)
+    }
+
+    fn filter<T>(self, xs: DeviceArray<T>, f: fn(T) -> Bool) -> DeviceArray<T> {
+        return await filterThere(self[0], xs, f)
+    }
+
+    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>> {
+        return await sortThere<O>(self[0], xs)
+    }
+}
+
+impl<F> Rearranges for Device<F> {}
+
+// One thread does these: a step for each element costs less than handing it to another.
+impl Rearranges for Cpu {
+    fn scan<T>(
+        self,
+        xs: DeviceArray<T>,
+        f: fn(T, T) -> T effects alloc + trap + unbounded
+    ) -> DeviceArray<T> {
+        return self.send(scanned(elementsOf(xs), f))
+    }
+
+    fn filter<T>(
+        self,
+        xs: DeviceArray<T>,
+        f: fn(T) -> Bool effects alloc + trap + unbounded
+    ) -> DeviceArray<T> {
+        let mut out: Array<T> = []
+        for x in elementsOf(xs) {
+            if f(x) {
+                out.push(x)
+            }
+        }
+        return self.send(out)
+    }
+
+    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>> {
+        return self.send(sort<O>(elementsOf(xs)))
+    }
+}
+
+/// The running folds of `xs` by `f`, by runs of 64 elements as `scan` of `std/gpu/rearrange`.
+fn scanned<T>(xs: Array<T>, f: fn(T, T) -> T effects alloc + trap + unbounded) -> Array<T> {
+    // Each run folded from its first element on, and then the last of each.
+    let mut out: Array<T> = []
+    out.reserve(xs.length)
+    let mut ends: Array<T> = []
+    for i in 0..xs.length {
+        out.push(if i % 64 == 0 { xs[i].copy() } else { f(out[i - 1], xs[i]) })
+        if i % 64 == 63 || i == xs.length - 1 {
+            ends.push(out[i].copy())
+        }
+    }
+    if ends.length < 2 {
+        return out
+    }
+    let prior = scanned(ends, f)
+    for i in 64..out.length {
+        out[i] = f(prior[i / 64 - 1], out[i])
+    }
+    return out
+}
+
+// Each loop has a turn per run of elements, and a turn writes the run of `out` that is its own.
+
+/// The elements of run `k` of `xs` folded by `f`.
+fn folded<T>(xs: DeviceArray<T>, k: Int64, f: fn(T, T) -> T effects trap) -> T {
+    let mut run = xs[k * 64].copy()
+    for j in 1..64 {
+        if k * 64 + j < xs.length {
+            run = f(run, xs[k * 64 + j])
+        }
+    }
+    return run
+}
+
+/// The member `scan` of a device that is not the CPU: folds each run of 64 elements, scans those
+/// answers the same way, and joins the answer before a run to each fold in it.
+fn scanThere<T, D: Kernels>(
+    dev: D,
+    xs: DeviceArray<T>,
+    f: fn(T, T) -> T effects trap,
+) -> DeviceArray<T> {
+    let n = xs.length
+    let runs = (n + 63) / 64
+    let mut out = await dev.keep(n, i -> xs[i].copy())
+    if runs < 2 {
+        await parallel k in dev.lanes(runs) {
+            let mut run = xs[k * 64].copy()
+            for j in 1..64 {
+                if k * 64 + j < n {
+                    run = f(run, xs[k * 64 + j])
+                    out[k * 64 + j] = run.copy()
+                }
+            }
+        }
+        return out
+    }
+    let ends = await dev.keep(runs, k -> folded(xs, k, f))
+    let prior = await scanThere(dev, ends, f)
+    await parallel k in dev.lanes(runs) {
+        let mut run = xs[k * 64].copy()
+        for j in 0..64 {
+            if k * 64 + j < n {
+                if j > 0 {
+                    run = f(run, xs[k * 64 + j])
+                }
+                out[k * 64 + j] = if k > 0 { f(prior[k - 1], run) } else { run.copy() }
+            }
+        }
+    }
+    return out
+}
+
+/// How many elements of run `k` of `xs` `f` holds for.
+fn counted<T>(xs: DeviceArray<T>, k: Int64, f: fn(T) -> Bool effects trap) -> Int64 {
+    let mut n = 0
+    for j in 0..256 {
+        if k * 256 + j < xs.length && f(xs[k * 256 + j]) {
+            n += 1
+        }
+    }
+    return n
+}
+
+/// The first of `ends`, which never fall, that is above `i`; their count if none is.
+fn firstAbove(ends: DeviceArray<Int64>, i: Int64) -> Int64 {
+    let mut low = 0
+    let mut high = ends.length
+    while low < high {
+        let middle = low + (high - low) / 2
+        if ends[middle] > i {
+            high = middle
+        } else {
+            low = middle + 1
+        }
+    }
+    return low
+}
+
+/// The member `filter` of such a device: counts what each run of 256 elements keeps, and then each
+/// turn finds the run its 64 elements begin in.
+fn filterThere<T, D: Kernels>(
+    dev: D,
+    xs: DeviceArray<T>,
+    f: fn(T) -> Bool effects trap,
+) -> DeviceArray<T> {
+    let n = xs.length
+    let runs = (n + 255) / 256
+    let counts = await dev.keep(runs, k -> counted(xs, k, f))
+    let ends = await scanThere(dev, counts, (a, b) -> a + b)
+    let kept = if runs > 0 { await ends.get(runs - 1) } else { 0 }
+    let mut out = await dev.keep(kept, i -> xs[i].copy())
+    await parallel c in dev.lanes((kept + 63) / 64) {
+        let run = firstAbove(ends, c * 64)
+        // The elements of the run that turns before this one have.
+        let mut skip = c * 64 - if run > 0 { ends[run - 1] } else { 0 }
+        let mut at = run * 256
+        let mut j = 0
+        while j < 64 && at < n {
+            if f(xs[at]) {
+                if skip > 0 {
+                    skip -= 1
+                } else {
+                    out[c * 64 + j] = xs[at].copy()
+                    j += 1
+                }
+            }
+            at += 1
+        }
+    }
+    return out
+}
+
+fn least(a: Int64, b: Int64) -> Int64 {
+    return if a < b { a } else { b }
+}
+
+/// How many of the first `want` elements of two sorted runs joined are of the first one: the runs
+/// are the `na` elements of `xs` from `a` on and the `nb` from `b` on. One of the first
+/// run goes before its tie in the second.
+fn ofFirst<O: Order>(
+    xs: DeviceArray<Elem<O>>,
+    a: Int64,
+    na: Int64,
+    b: Int64,
+    nb: Int64,
+    want: Int64,
+) -> Int64 {
+    let mut low = if want > nb { want - nb } else { 0 }
+    let mut high = least(want, na)
+    while low < high {
+        let middle = low + (high - low) / 2
+        if before<O>(xs[b + want - middle - 1], xs[a + middle]) {
+            high = middle
+        } else {
+            low = middle + 1
+        }
+    }
+    return low
+}
+
+/// Joins each two sorted runs of `width` elements of `xs` into one in `out`. A turn writes 8 of
+/// them: on a Tesla T4, 16 took twice as long and 32 five times.
+fn joinRuns<O: Order, D: Kernels>(
+    dev: D,
+    xs: DeviceArray<Elem<O>>,
+    out: modify DeviceArray<Elem<O>>,
+    width: Int64,
+) {
+    let n = xs.length
+    await parallel c in dev.lanes((n + 7) / 8) {
+        let a = c * 8 / (width * 2) * (width * 2)
+        let na = least(width, n - a)
+        let b = a + na
+        let nb = least(width, n - b)
+        let mut i = ofFirst<O>(xs, a, na, b, nb, c * 8 - a)
+        let mut k = c * 8 - a - i
+        for j in 0..8 {
+            if c * 8 + j < n {
+                if k >= nb || i < na && !before<O>(xs[b + k], xs[a + i]) {
+                    out[c * 8 + j] = xs[a + i].copy()
+                    i += 1
+                } else {
+                    out[c * 8 + j] = xs[b + k].copy()
+                    k += 1
+                }
+            }
+        }
+    }
+}
+
+/// The member `sort` of such a device: sorts runs of 32 elements, and then joins two and two.
+fn sortThere<O: Order, D: Kernels>(
+    dev: D,
+    xs: DeviceArray<Elem<O>>,
+) -> DeviceArray<Elem<O>> {
+    let n = xs.length
+    let mut out = await dev.keep(n, i -> xs[i].copy())
+    await parallel c in dev.lanes((n + 31) / 32) {
+        for j in 1..32 {
+            if c * 32 + j < n {
+                let x = out[c * 32 + j].copy()
+                let mut k = j
+                while k > 0 && before<O>(x, out[c * 32 + k - 1]) {
+                    out[c * 32 + k] = out[c * 32 + k - 1].copy()
+                    k -= 1
+                }
+                out[c * 32 + k] = x.copy()
+            }
+        }
+    }
+    let mut width = 32
+    if width >= n {
+        return out
+    }
+    let mut other = await dev.keep(n, i -> xs[i].copy())
+    while width < n {
+        await joinRuns<O>(dev, out, other, width)
+        await joinRuns<O>(dev, other, out, width * 2)
+        width = width * 4
+    }
+    return out
+}

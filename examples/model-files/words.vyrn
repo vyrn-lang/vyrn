@@ -1,7 +1,7 @@
 /// The words of a text file, line after line, for formats that put a word and its numbers on a line.
 
 import { assertEq } from "std/assert"
-import { Vec3, vec3 } from "std/graphics/vector"
+import { Vec3 } from "std/graphics/vector"
 
 /// A text that is read from its start. `line` counts from 1.
 export type Words = { bytes: Array<UInt8>, at: Int64, line: Int64 }
@@ -64,14 +64,14 @@ impl Words {
 
     fn place(modify self) -> Option<Vec3> {
         let (x, y, z) = (self.number()?, self.number()?, self.number()?)
-        return Some(vec3(x, y, z))
+        return Some([x, y, z])
     }
 }
 
 test "words, numbers and lines" {
     let mut w = Words.of("v 1 -2.5e1 \t3\r\nmap a b.png \n".bytes())
     assertEq(w.next(), Some("v"))
-    assertEq(w.place(), Some(vec3(1.0, -25.0, 3.0)))
+    assertEq(w.place(), Some([1.0, -25.0, 3.0]))
     assertEq(w.next(), None)
     w.nextLine()
     assertEq(w.next(), Some("map"))

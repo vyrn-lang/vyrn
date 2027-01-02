@@ -4,7 +4,7 @@ import { print } from "std/io"
 import { Gpu } from "std/gpu"
 import { DeviceArray, Kernels } from "std/gpu/kernels"
 import { Ink, Pixel, Placed, Renderer, flat, ink } from "std/graphics/scene"
-import { Vec4, vec3 } from "std/graphics/vector"
+import { Vec4 } from "std/graphics/vector"
 
 type Page = { columns: DeviceArray<Int32>, wide: Int64 }
 
@@ -24,7 +24,7 @@ fn corner(page: Page, i: Int64) -> Corner {
     return Corner { at: flat(x, if up { high } else { -1.0 }) }
 }
 
-fn white(page: Page, c: Corner, pixel: Pixel) -> Ink { return ink(vec3(1.0, 1.0, 1.0)) }
+fn white(page: Page, c: Corner, pixel: Pixel) -> Ink { return ink([1.0, 1.0, 1.0]) }
 
 fn main() -> Int64 {
     let Some(gpu) = Gpu.open() else { return 1 }

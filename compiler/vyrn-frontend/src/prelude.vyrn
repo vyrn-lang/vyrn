@@ -468,6 +468,11 @@ protocol FromItems {
     fn fromItems<N: UInt32>(items: consume Array<Item, N>) -> Self
 }
 
+protocol FromArray {
+    type Items
+    fn fromArray(items: consume Items) -> Self
+}
+
 protocol Div {
     type Other = Self
     type Output = Self

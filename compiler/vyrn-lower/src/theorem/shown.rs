@@ -391,6 +391,7 @@ impl<'a> Elab<'a> {
                 let vals = shown(&args[(num_params as usize).min(args.len())..]);
                 if vals.len() == fs.len() {
                     return Expr::StructLit {
+                        alias: None,
                         name: written(&d.name),
                         fields: fs.iter().map(|f| f.name.clone()).zip(vals).collect(),
                         line: 0,

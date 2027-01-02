@@ -1,0 +1,13 @@
+// An alias of a record with arguments builds the record with the arguments the alias writes, and
+// a message names a value by it.
+type Ball<T, N: UInt32> = { at: Array<T, N>, radius: T }
+type Circle<T> = Ball<T, 2>
+type Small = Ball<Int8, 3>
+fn area(c: Circle<Float64>) -> Float64 { return c.radius }
+
+fn main() -> Int64 {
+    let small = Small { at: [1, 2, 3], radius: 4 }
+    let sized: Int8 = small.radius
+    let wrong = Circle { at: [1.0, 2.0, 3.0], radius: 1.0 }
+    return area(small)
+}

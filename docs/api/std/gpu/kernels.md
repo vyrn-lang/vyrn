@@ -124,8 +124,9 @@ type DeviceArray<T> = { xs: Array<T> }
 ```
 
 An array a device holds. A kernel of that device reads `a[i]` with no copy. Elsewhere
-`await a.get(i)` brings one element back and `await a.toArray()` all of them. It never
-changes, so where its elements are shows in the time alone.
+`await a.get(i)` brings one element back and `await a.toArray()` all of them. The
+turns of a `parallel` loop may write their own elements of it, and on its device these
+stay there too. Where its elements are shows in the time alone.
 
 ## DeviceArray.get
 
@@ -135,6 +136,18 @@ fn DeviceArray.get<T>(self: DeviceArray<T>, i: Int64) -> T
 
 Element `i`, which comes back by itself if the device alone has the array.
 
+## DeviceArray.share
+
+```vyrn
+fn DeviceArray.share<T>(self: DeviceArray<T>) -> Result<SharedMemory, String>
+```
+
+Opens the array's memory to another graphics or compute API on the same GPU, such as
+OpenGL, CUDA or a second user of Vulkan, which then reads and writes the elements with no
+copy. The first call moves the array once to memory that can be shared. Later loops change
+the elements in that memory. Nothing orders the two APIs: wait for the other one before a
+kernel reads the array.
+
 ## DeviceArray.toArray
 
 ```vyrn
@@ -142,6 +155,27 @@ fn DeviceArray.toArray<T>(consume self: DeviceArray<T>) -> Array<T>
 ```
 
 The elements as an array of the program's, and the end of the device's hold.
+
+## SharedMemory
+
+```vyrn
+type SharedMemory = { handle: Int64, bytes: Int64, device: String }
+```
+
+Memory of a GPU that another API can open. Its elements lie as in an array of the program's.
+
+### `handle: Int64`
+
+A descriptor of a file, or on Windows a `HANDLE`. The API that opens it takes it over: call
+`share` again for a second one.
+
+### `bytes: Int64`
+
+The bytes to open, which may be more than the elements take.
+
+### `device: String`
+
+The `id` of the GPU's `DeviceInfo`, by which the other API finds the same GPU.
 
 ## Started
 

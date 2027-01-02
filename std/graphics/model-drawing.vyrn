@@ -13,12 +13,12 @@ import { assertEq } from "std/assert"
 import { Gpu } from "std/gpu"
 import { DeviceArray, Shares } from "std/gpu/kernels"
 import {
-    Change, Look, Model, ModelCorner, ModelParts, corner, look, solidModel,
+    Bones, Look, Model, ModelCorner, ModelParts, corner, look, solidModel,
 } from "std/graphics/model"
 import {
     Ink, Picture, Pixel, Placed, Renderer, SceneRefused, View, ink, nothing,
 } from "std/graphics/scene"
-import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
+import { Vec3, Vec4 } from "std/graphics/vector"
 
 /// A look with its pictures on the GPU. One that a look lacks is white.
 type Coat = {
@@ -37,7 +37,7 @@ type Coat = {
 }
 
 /// A model that stays in the GPU's memory. A draw of it needs `corners`, and one of its see-through
-/// parts `glass` more. `bones` is how many changes of `bones` one model in the world reads.
+/// parts `glass` more. `bones` is how many of `bones` one model in the world reads.
 export type ShownModel = {
     all: DeviceArray<ModelCorner>,
     order: DeviceArray<Int32>,
@@ -74,7 +74,7 @@ export type Matter = {
     export normal: Vec3,
 }
 
-/// Light from one side, such as the sun's, and from all around.
+/// Light from one side, such as the sun's, and from all around. `toward` points to the sun.
 export type Light = {
     export toward: Vec3,
     export sun: Vec3,
@@ -184,12 +184,12 @@ fn pictured(
 
 impl ShownModel {
     /// The corner `i` of a model whose bones start at `first` in `bones`.
-    fn corner(self, i: Int64, bones: Array<Change>, first: Int64, view: View) -> ModelSurface {
+    fn corner(self, i: Int64, bones: Bones, first: Int64, view: View) -> ModelSurface {
         let c = self.all[Int64(self.order[i])]
-        let mut b = bones[first + Int64(c.bones.a)].times(c.pull.x)
-        b = b.plus(bones[first + Int64(c.bones.b)].times(c.pull.y))
-        b = b.plus(bones[first + Int64(c.bones.c)].times(c.pull.z))
-        b = b.plus(bones[first + Int64(c.bones.d)].times(c.pull.w))
+        let mut b = bones[first + Int64(c.bones.x)].times(c.pull.x)
+        b = b.plus(bones[first + Int64(c.bones.y)].times(c.pull.y))
+        b = b.plus(bones[first + Int64(c.bones.z)].times(c.pull.z))
+        b = b.plus(bones[first + Int64(c.bones.w)].times(c.pull.w))
         let world = b.point(c.at)
         return ModelSurface {
             at: view.place(world),
@@ -202,7 +202,7 @@ impl ShownModel {
     }
 
     /// The corner `i` of the see-through parts, as `corner` gives those of the others.
-    fn glassCorner(self, i: Int64, bones: Array<Change>, first: Int64, view: View) -> ModelSurface {
+    fn glassCorner(self, i: Int64, bones: Bones, first: Int64, view: View) -> ModelSurface {
         return self.corner(self.corners + i, bones, first, view)
     }
 
@@ -215,8 +215,8 @@ impl ShownModel {
         let glow = c.glows.at(s.u, s.v, pixel)
         let shade = c.shade.at(s.u, s.v, pixel)
         // The slopes of the surface say which way its picture lies, so a file needs no tangents.
-        let right = vec3(pixel.dx(s.world.x), pixel.dx(s.world.y), pixel.dx(s.world.z))
-        let down = vec3(pixel.dy(s.world.x), pixel.dy(s.world.y), pixel.dy(s.world.z))
+        let right: Vec3 = [pixel.dx(s.world.x), pixel.dx(s.world.y), pixel.dx(s.world.z)]
+        let down: Vec3 = [pixel.dy(s.world.x), pixel.dy(s.world.y), pixel.dy(s.world.z)]
         let (ux, uy, vx, vy) = (pixel.dx(s.u), pixel.dy(s.u), pixel.dx(s.v), pixel.dy(s.v))
         let n = s.normal.unit()
         let (a, b) = (down.cross(n), n.cross(right))
@@ -233,11 +233,11 @@ impl ShownModel {
         let alpha = c.alpha * color.w
         return Matter {
             there: alpha >= c.cut,
-            color: c.color.times(vec3(color.x, color.y, color.z)),
+            color: c.color.times([color.x, color.y, color.z]),
             alpha: alpha,
             metal: c.metal * surface.z,
             rough: c.rough * surface.y,
-            glow: c.glow.times(vec3(glow.x, glow.y, glow.z)),
+            glow: c.glow.times([glow.x, glow.y, glow.z]),
             shade: shade.x,
             normal: if pixel.front { normal } else { normal * -1.0 },
         }
@@ -261,7 +261,7 @@ impl Matter {
     fn lit(self, world: Vec3, eye: Vec3, light: Light, sunlit: Float32 = 1.0) -> Vec3 {
         let n = self.normal
         let v = (eye - world).unit()
-        let l = light.toward
+        let l = light.toward.unit()
         let h = (v + l).unit()
         let nl = above(n.dot(l), 0.0)
         let nv = above(n.dot(v), 0.001)
@@ -272,21 +272,23 @@ impl Matter {
         let spread = a * a / (3.14159265 * d * d)
         let k = a * 0.5
         let hidden = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k))
-        let base = vec3(0.04, 0.04, 0.04).mix(self.color, self.metal)
-        let edge = base + (vec3(1.0, 1.0, 1.0) - base) * five(above(h.dot(v), 0.0))
+        let dark: Vec3 = [0.04, 0.04, 0.04]
+        let white: Vec3 = [1.0, 1.0, 1.0]
+        let base = dark.mix(self.color, self.metal)
+        let edge = base + (white - base) * five(above(h.dot(v), 0.0))
         let body = self.color * ((1.0 - self.metal) / 3.14159265)
         let sun = light.sun.times(body + edge * (spread * hidden)) * (nl * sunlit)
         // What a rough mirror sees of the sky is close to what the whole side sees.
         let back = n * (2.0 * n.dot(v)) - v
         let seen = around(light, back.mix(n, a).unit())
         let sides = self.color.times(around(light, n)) * (1.0 - self.metal)
-        let mirror = (base + (vec3(1.0, 1.0, 1.0) - base) * (five(nv) * (1.0 - rough))).times(seen)
+        let mirror = (base + (white - base) * (five(nv) * (1.0 - rough))).times(seen)
         return sun + (sides + mirror) * self.shade + self.glow
     }
 }
 
 test "see-through triangles come last, and a part with two sides has both" {
-    let n = vec3(0.0, 0.0, 1.0)
+    let n: Vec3 = [0.0, 0.0, 1.0]
     let mut glass = look(n)
     glass.seeThrough = true
     let mut leaf = look(n)
@@ -294,7 +296,7 @@ test "see-through triangles come last, and a part with two sides has both" {
     let mut corners: Array<ModelCorner> = []
     for l in 0..3 {
         for k in 0..3 {
-            corners.push(corner(vec3(Float32(k), 0.0, 0.0), n, look: Int32(l)))
+            corners.push(corner([Float32(k), 0.0, 0.0], n, look: Int32(l)))
         }
     }
     let Ok(m) = solidModel(corners, [0, 1, 2, 3, 4, 5, 6, 7, 8], [glass, leaf, look(n)]) else {

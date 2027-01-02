@@ -4,7 +4,7 @@
 import { assertEq, panic } from "std/assert"
 import { readUInt } from "std/bytes"
 import { Model, ModelCorner, ModelRefused, corner, look, solidModel } from "std/graphics/model"
-import { Vec3, vec3 } from "std/graphics/vector"
+import { Vec3 } from "std/graphics/vector"
 import { float32FromBits } from "std/numbers"
 import { Words } from "./words"
 
@@ -26,7 +26,7 @@ export fn readStl(bytes: Array<UInt8>, unit: Float32 = 0.001) -> Result<Model, M
             corners.push(corner(p * unit, normal))
         }
     }
-    return solidModel(corners, order, [look(vec3(0.6, 0.6, 0.65))])
+    return solidModel(corners, order, [look([0.6, 0.6, 0.65])])
 }
 
 /// Whether the file is as long as its count of triangles says. Some binary files start with `solid`,
@@ -36,11 +36,11 @@ fn isBinary(b: Array<UInt8>) -> Bool {
 }
 
 fn placeAt(b: Array<UInt8>, at: Int64) -> Vec3 {
-    return vec3(
+    return [
         float32FromBits(readUInt<32>(b, at)),
         float32FromBits(readUInt<32>(b, at + 4)),
         float32FromBits(readUInt<32>(b, at + 8)),
-    )
+    ]
 }
 
 /// The corners of a binary file, three for each triangle.
@@ -89,7 +89,7 @@ test "a binary triangle in millimeters" {
     b[110] = 122
     b[111] = 68
     let Ok(m) = readStl(b) else { panic("it was not read") }
-    assertEq(m.parts().corners[1].at, vec3(1.0, 0.0, 0.0))
+    assertEq(m.parts().corners[1].at, [1.0, 0.0, 0.0])
     assertEq(m.parts().order, [0, 1, 2])
 }
 

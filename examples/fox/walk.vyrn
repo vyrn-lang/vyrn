@@ -4,7 +4,6 @@ import { assert, assertEq } from "std/assert"
 import { Model, Stance } from "std/graphics/model"
 import { modelNames } from "std/graphics/model-names"
 import { Pose, Turn, pose } from "std/graphics/pose"
-import { vec3 } from "std/graphics/vector"
 import { max, min } from "std/math"
 import { motion } from modelNames("./fox.glb")
 
@@ -21,7 +20,7 @@ export type Walk = {
 
 export fn newWalk() -> Walk {
     return Walk {
-        pose: pose(vec3(0.0, 0.0, 0.0)),
+        pose: pose([0.0, 0.0, 0.0]),
         steer: 0.0,
         hurry: 0.0,
         pace: 0.0,
@@ -40,7 +39,7 @@ export fn go(walk: modify Walk, seconds: Float32) {
     // A walk goes 1 meter in a second and a run 2.6.
     let speed = if walk.pace < 1.0 { walk.pace } else { 1.0 + (walk.pace - 1.0) * 1.6 }
     let left = walk.steer * seconds * 110.0 * min(walk.pace, 1.0)
-    let turn = Turn.around(vec3(0.0, 1.0, 0.0), Float64(left)).then(walk.pose.turn)
+    let turn = Turn.around([0.0, 1.0, 0.0], left).then(walk.pose.turn)
     walk.pose = pose(walk.pose.at + walk.pose.ahead() * (speed * seconds), turn)
     // Both motions are two steps, one of 0.71 seconds and one of 1.16.
     walk.part += seconds * (1.4 - 0.5 * max(walk.pace - 1.0, 0.0))

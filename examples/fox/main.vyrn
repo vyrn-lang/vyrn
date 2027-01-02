@@ -3,15 +3,15 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
 import { openModel } from "std/graphics/gltf"
-import { Change, ModelRefused, limb } from "std/graphics/model"
+import { ModelRefused, limb } from "std/graphics/model"
 import { Light, shown } from "std/graphics/model-drawing"
 import { Renderer, SceneRefused, View, solid } from "std/graphics/scene"
-import { vec3 } from "std/graphics/vector"
 import {
     Closed, KeyDown, KeyUp, NoScreen, NoWindowLibrary, Window, WindowError, WindowRefused,
     windowEvents,
 } from "std/graphics/window"
 import { min } from "std/math"
+import { Vec3 } from "std/graphics/vector"
 import { Duration } from "std/time/duration"
 import { World, color, corner, groundColor, groundCorner, haze, nearness } from "./shaders"
 import { go, newWalk, stance } from "./walk"
@@ -59,8 +59,8 @@ fn play() -> Result<Bool, Failed> {
     let shade = renderer.pipeline(corner, nearness, solid().bothSides())?
     let grass = renderer.pipeline(groundCorner, groundColor)?
 
-    let up = vec3(0.0, 1.0, 0.0)
-    let toward = vec3(0.45, 0.62, -0.35).unit()
+    let up: Vec3 = [0.0, 1.0, 0.0]
+    let toward: Vec3 = [0.45, 0.62, -0.35]
     let mut keys = Keys { up: false, left: false, right: false, shift: false }
     let mut walk = newWalk()
     let mut behind = walk.pose
@@ -71,9 +71,9 @@ fn play() -> Result<Bool, Failed> {
         eye: toward,
         light: Light {
             toward: toward,
-            sun: vec3(3.0, 2.8, 2.4),
-            sky: vec3(0.45, 0.58, 0.8),
-            ground: vec3(0.16, 0.2, 0.1),
+            sun: [3.0, 2.8, 2.4],
+            sky: [0.45, 0.58, 0.8],
+            ground: [0.16, 0.2, 0.1],
         },
         shadows: shadows,
         fox: drawn,
@@ -97,17 +97,17 @@ fn play() -> Result<Bool, Failed> {
 
         // The camera follows the fox a little late.
         behind = behind.mix(walk.pose, min(frame.step * 3.0, 1.0))
-        world.eye = behind.point(vec3(0.0, 1.3, -3.2))
+        world.eye = behind.point([0.0, 1.3, -3.2])
         let at = walk.pose.at
         world.sun = View.flat(at + toward * 20.0, at, up, 12.0, 12.0, 40.0)
-        let view = View.from(world.eye, behind.point(vec3(0.0, 0.5, 0.6)), up, 45.0, frame.ratio())
+        let view = View.from(world.eye, behind.point([0.0, 0.5, 0.6]), up, 45.0, frame.ratio())
         world.bones = []
         // The file is in centimeters.
-        fox.put(world.bones, stance(fox, walk), limb(walk.pose, vec3(0.01, 0.01, 0.01)))
+        fox.put(world.bones, stance(fox, walk), limb(walk.pose, [0.01, 0.01, 0.01]))
 
         // First how far the sun sees, then the picture itself.
         world.view = world.sun
-        frame.into(shadows, vec3(0.0, 0.0, 0.0))
+        frame.into(shadows, [0.0, 0.0, 0.0])
         frame.draw(shade, world.fox.corners, world)
 
         world.view = view

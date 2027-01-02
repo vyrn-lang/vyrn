@@ -1716,7 +1716,7 @@ fn contract_verdict(
             stmts: vec![Stmt::ret(lit, 0)],
         });
     }
-    prog.number();
+    vyrn_frontend::number_again(&mut prog);
     let bytes = p.compile("why-contract.vyrn", &prog, vyrn_lower::analyze(&prog))?;
     let out = wasmrun::run(
         &bytes,
@@ -1912,7 +1912,7 @@ fn mounted_routes_wasm(
         0,
         false,
     ));
-    prog.number();
+    vyrn_frontend::number_again(&mut prog);
     let bytes = p.compile(path, &prog, vyrn_lower::analyze(&prog))?;
     let out = wasmrun::run(
         &bytes,
@@ -4319,7 +4319,7 @@ import {{ benchOne }} from \"std/test/benchmark\"
     ));
     program.benches.clear();
     program.tests.clear();
-    program.number();
+    vyrn_frontend::number_again(&mut program);
     // As a test host: the lifted bodies are checked again for the lowering's
     // record, and outside a host `blackBox` is refused, so the core cannot
     // lower the bodies and their locals leak.

@@ -1,0 +1,2 @@
+a_named_part_past_the_end_is_refused.vyrn:12:0: `V<2>` has no `z`: it is an element past the end of an array of 2
+a_named_part_past_the_end_is_refused.vyrn:13:12: `V<2>` has no `z`: it is an element past the end of an array of 2
