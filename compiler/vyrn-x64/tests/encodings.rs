@@ -520,3 +520,25 @@ fn a_condition_turns_and_swaps() {
     assert_eq!(Cond::L.inverse(), Cond::Ge);
     assert_eq!(Cond::B.swapped(), Cond::A);
 }
+
+#[test]
+fn code_put_in_between_moves_what_is_behind_it() {
+    let mut a = Asm::new();
+    let (top, last) = (a.label(), a.label());
+    a.bind(top);
+    a.jcc(Cond::Ne, last);
+    let mark = a.mark();
+    a.bind(last);
+    a.jmp(top);
+    a.call(7);
+    a.insert(mark, &[0xC3; 3]);
+    let (code, relocs) = a.finish().unwrap();
+    let back = [0xE9, 0xF2, 0xFF, 0xFF, 0xFF];
+    let want = [
+        &[0x0F, 0x85, 3, 0, 0, 0, 0xC3, 0xC3, 0xC3][..],
+        &back,
+        &[0xE8, 0, 0, 0, 0],
+    ];
+    assert_eq!(code, want.concat());
+    assert_eq!(relocs.iter().map(|r| r.at).collect::<Vec<_>>(), [15]);
+}

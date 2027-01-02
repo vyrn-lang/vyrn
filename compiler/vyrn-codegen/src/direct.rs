@@ -257,7 +257,30 @@ pub fn compile(
         return Err("a compile needs the load's shared projection expansions".to_string());
     }
     crate::check_instantiations(program, &world)?;
-    let made = compile_inner(program, world, false, translate);
+    let made = compile_inner(program, world, For::Build, translate);
+    Ok(made.map_err(|e| program.spellings.unlinked(e))?.0)
+}
+
+/// [`compile`], for the engine in this process, which runs a chain of tests faster than a jump
+/// through a table.
+///
+/// # Errors
+///
+/// As [`compile`].
+///
+/// # Panics
+///
+/// As [`compile`].
+pub fn compile_to_run(
+    program: &Program,
+    world: Arc<vyrn_lower::World>,
+    translate: Translate<'_>,
+) -> Result<Vec<u8>, String> {
+    if !program.expansions.is_shared() {
+        return Err("a compile needs the load's shared projection expansions".to_string());
+    }
+    crate::check_instantiations(program, &world)?;
+    let made = compile_inner(program, world, For::Run, translate);
     Ok(made.map_err(|e| program.spellings.unlinked(e))?.0)
 }
 
@@ -276,7 +299,7 @@ pub fn compile_debug(
     }
     crate::check_instantiations(program, &world)?;
     world.keep_loops();
-    compile_inner(program, world, true, translate).map_err(|e| program.spellings.unlinked(e))
+    compile_inner(program, world, For::Debug, translate).map_err(|e| program.spellings.unlinked(e))
 }
 
 /// Compiles `program` as an entry of a session: a module that runs in the session's memory
@@ -292,7 +315,7 @@ pub fn compile_entry(
     translate: Translate<'_>,
 ) -> Result<(Vec<u8>, Left), String> {
     crate::check_instantiations(program, &world)?;
-    let made = compile_linked(program, world, false, Some(link), translate);
+    let made = compile_linked(program, world, For::Run, Some(link), translate);
     let (bytes, _, left) = made.map_err(|e| program.spellings.unlinked(e))?;
     Ok((bytes, left))
 }
@@ -350,21 +373,32 @@ pub fn compile_gen_host(program: &Program) -> Result<Vec<u8>, GenError> {
         typed => typed.to_vec(),
     };
     match refused.is_empty() {
-        true => (compile_inner(program, world, false, &no_translator))
+        true => (compile_inner(program, world, For::Run, &no_translator))
             .map(|made| made.0)
             .map_err(GenError::Failed),
         false => Err(GenError::Refused(refused)),
     }
 }
 
-/// The module, and what a debugger reads of it, empty unless `debug`.
+/// What a module is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum For {
+    /// A file, for a browser, another engine, or a native program.
+    Build,
+    /// The engine in this process.
+    Run,
+    /// The same engine, with what a debugger reads beside the module.
+    Debug,
+}
+
+/// The module, and what a debugger reads of it, empty unless it is for one.
 fn compile_inner(
     program: &Program,
     world: Arc<vyrn_lower::World>,
-    debug: bool,
+    made_for: For,
     translate: Translate<'_>,
 ) -> Result<(Vec<u8>, debug::Info), String> {
-    let (bytes, info, _) = compile_linked(program, world, debug, None, translate)?;
+    let (bytes, info, _) = compile_linked(program, world, made_for, None, translate)?;
     Ok((bytes, info))
 }
 
@@ -372,11 +406,12 @@ fn compile_inner(
 fn compile_linked(
     program: &Program,
     world: Arc<vyrn_lower::World>,
-    debug: bool,
+    made_for: For,
     link: Option<&Link>,
     translate: Translate<'_>,
 ) -> Result<(Vec<u8>, debug::Info, Left), String> {
     let _cg = vyrn_frontend::prof::phase("codegen");
+    let debug = made_for == For::Debug;
     // Imports share the function index space with definitions and take its bottom, so the
     // module is made of them once the last is declared.
     let mut imports = Imports::default();
@@ -575,6 +610,9 @@ fn compile_linked(
     }
     if program.host.cover {
         m.count_lines();
+    }
+    if made_for == For::Build {
+        m.write_tables();
     }
 
     // The first `body_of` of a function decides its checks, about a fifth of this compile. The
@@ -13025,7 +13063,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// join: the switch carries no value, and each arm stores its own into the name the reader
     /// bound. A layout the arm reads out of the scrutinee binds as its address inside the
     /// scrutinee; any other payload moves into a slot.
-    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     fn core_switch(
         &mut self,

@@ -2176,6 +2176,23 @@ pub struct Binder {
     pub id: Id,
 }
 
+/// What the names of the parameters begin with in the lambda that stands for a generic function
+/// used as a value. No program can write it.
+pub const GENERIC_VALUE: &str = "@value";
+
+/// The generic function that the lambda of `params` and `body` stands for, where the program wrote
+/// the function's name ([`GENERIC_VALUE`]).
+pub fn generic_value<'a>(params: &[LambdaParam], body: &'a LambdaBody) -> Option<&'a str> {
+    let stands = params.first()?.name.starts_with(GENERIC_VALUE);
+    match body {
+        LambdaBody::Expr(e) => match &**e {
+            Expr::Call { name, .. } if stands => Some(name),
+            _ => None,
+        },
+        LambdaBody::Block(_) => None,
+    }
+}
+
 /// A lambda's parameter: a binder, and its type where the lambda writes one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LambdaParam {
