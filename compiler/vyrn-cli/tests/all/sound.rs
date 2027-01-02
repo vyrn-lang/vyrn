@@ -87,3 +87,19 @@ fn a_clip_of_another_mixer_is_refused_at_the_call() {
         );
     }
 }
+
+/// An Ogg Vorbis file is read as it was encoded, starts again if asked, and no damage traps.
+#[test]
+fn an_ogg_vorbis_file_is_read() {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sound");
+    let out = (vyrn().arg("run").arg("vorbis.vyrn").current_dir(from))
+        .output()
+        .expect("run vyrn");
+    assert_eq!(
+        norm(&out.stdout),
+        "16000 4800 4800\ntrue\ntrue\n1 true\ntrue\n\
+         the file is no Ogg Vorbis file, or a damaged one\n",
+        "{}",
+        norm(&out.stderr)
+    );
+}

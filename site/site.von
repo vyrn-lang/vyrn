@@ -298,6 +298,7 @@ Site {
                         "sockets",
                         "sound",
                         "sound/speakers",
+                        "sound/vorbis",
                         "sorting",
                         "task",
                         "task/permits",

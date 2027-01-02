@@ -109,6 +109,7 @@
 - [std/sorting](std/sorting.md) — Orders, the comparison under one, and the functions that sort by one.
 - [std/sound](std/sound.md) — Sounds, and a mixer that plays many at once. `std/sound/speakers` lets them be heard.
 - [std/sound/speakers](std/sound/speakers.md) — The machine's speakers, which play what a mixer of `std/sound` makes.
+- [std/sound/vorbis](std/sound/vorbis.md) — Ogg Vorbis files, read from the Vorbis I specification.
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
 - [std/strings](std/strings.md)
 - [std/task](std/task.md) — Waiting for the host: `sleep`, the host's timer, and the run queue.

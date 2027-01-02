@@ -73,6 +73,27 @@ mixer.resume(music)
 mixer.setGroup(music, 0.2)
 ```
 
+## Music from a file {#music}
+
+Music is read from an Ogg Vorbis file while it plays, so a long song takes little memory beyond its file:
+
+```vyrn
+import { VorbisFile } from "std/sound/vorbis"
+
+let Ok(file) = readFileBytes("music.ogg") else { return 1 }
+let Ok(song) = VorbisFile.open(file, again: true) else { return 1 }
+let playing = mixer.stream(song, volume: 0.5, group: music)
+```
+
+With `again: true` the song starts anew at its end.
+
+A short sound in this format is decoded once and then played as a clip:
+
+```vyrn
+let Ok(steps) = VorbisFile.sound(file) else { return 1 }
+let step = mixer.add(steps)
+```
+
 ## Effects and sound of your own {#own}
 
 An effect changes what a group plays. This one makes it quieter on the right:
