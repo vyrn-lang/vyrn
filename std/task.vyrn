@@ -994,6 +994,9 @@ fn taskTrapped() -> Int64 {
     }
     cancelling = 0
     running = 0
+    // The trap may have come while `String`s went to the arena. Two swaps keep the arena
+    // and end that.
+    regionSwap(regionSwap(0))
     let mut host: Int64 = 0
     let mut i: Int64 = 0
     while i < runs.length {

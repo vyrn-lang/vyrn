@@ -641,6 +641,186 @@ import { Request, Response } from "std/http"
     }
 }
 
+/// The KiB that a server holds, or 0 on a system with no `/proc`.
+fn resident(s: &Serve) -> u64 {
+    let status = std::fs::read_to_string(format!("/proc/{}/status", s.server.child.id()));
+    let status = status.unwrap_or_default();
+    let line = status.lines().find(|l| l.starts_with("RssAnon:"));
+    line.and_then(|l| l.split_whitespace().nth(1))
+        .map_or(0, |n| n.parse().expect("a number"))
+}
+
+/// A stack that overflows while a region builds a text leaves the runtime half way through it.
+/// The requests after it keep their texts: a helper's text outlives the region of its caller, and
+/// what a request made is freed.
+#[test]
+fn a_trap_in_a_region_leaves_the_texts_of_later_requests_alone() {
+    let src = r#"
+let mut names: Array<String> = []
+
+fn name(k: Int64) -> String {
+    return "name \{k} of a text that a helper makes"
+}
+
+fn note(k: Int64) {
+    names.push(name(k))
+}
+
+fn deeper(s: String, n: Int64) -> Int64 {
+    let mut m = 0
+    region {
+        let t = s + s
+        m = t.byteLength
+    }
+    return (deeper(s, n + 1) * 31 + n + m) % 1000003
+}
+
+fn big(s: String) -> Int64 {
+    let mut total = 0
+    for k in 0..50 {
+        let x = "\{k}" + "z".repeat(20000) + s
+        total += x.byteLength
+    }
+    return total
+}
+
+fn handle(req: Request) -> Response {
+    if req.path == "/overflow" {
+        let mut t = 0
+        region { t = deeper(req.path, 0) }
+        return Response.text(200, "text/plain", t.toString())
+    }
+    if req.path == "/big" {
+        return Response.text(200, "text/plain", big(req.path).toString())
+    }
+    for k in 0..5 {
+        region { note(k) }
+    }
+    return Response.text(200, "text/plain", String.join(names, ","))
+}
+import { Request, Response } from "std/http"
+"#;
+    let want: Vec<String> = (0..5)
+        .map(|k| format!("name {k} of a text that a helper makes"))
+        .collect();
+    for s in servers(src) {
+        let port = s.server.port;
+        assert!(get(port, "/overflow").0.contains("500"));
+        assert!(get(port, "/big").0.contains("200"));
+        let before = resident(&s);
+        // These make 100 MB of texts.
+        for _ in 0..100 {
+            assert!(get(port, "/big").0.contains("200"));
+        }
+        let after = resident(&s);
+        assert!(after < before + 20_000, "{before} KiB, then {after} KiB");
+        assert!(get(port, "/overflow").0.contains("500"));
+        assert_eq!(get(port, "/note").1, want.join(","));
+    }
+}
+
+/// A value of a region with an allocator, kept in module state by a request that trapped: the
+/// request that frees it asks no allocator, for that one went with its frame.
+#[test]
+fn a_value_kept_past_a_trap_is_freed_without_its_allocator() {
+    let src = r#"
+type Counted = { size: Int64, used: Int64, freed: Int64 }
+
+impl Places for Counted {
+    fn room(self) -> Int64 { return self.size }
+    fn place(modify self, units: Int64) -> Option<Int64> {
+        let at = self.used
+        self.used = at + units
+        return Some(at)
+    }
+    fn free(modify self, at: Int64, units: Int64) { self.freed = self.freed + units }
+    fn reset(modify self) { self.used = 0 }
+}
+
+let mut kept: Array<String> = []
+
+fn text(n: Int64) -> String { return "text number \{n} of many" }
+
+fn boom(n: Int64) {
+    let mut a = Counted { size: units(100000), used: 0, freed: 0 }
+    region in a {
+        kept = [text(1), text(2), text(3)]
+        if kept.length > n { panic("left inside") }
+    }
+}
+
+type Account = { a: Int64, b: Int64, c: Int64, d: Int64 }
+
+fn touch(x: modify Account, n: Int64) {
+    if n > 1000000 {
+        x.a = n
+        x.b = n
+        x.c = n
+    }
+}
+
+fn pay(n: Int64) -> String {
+    let mut x = Account { a: 100, b: 100, c: 100, d: 100 }
+    touch(x, n)
+    kept = []
+    return "\{x.a} \{x.b} \{x.c} \{x.d}"
+}
+
+fn handle(req: Request) -> Response {
+    if req.path == "/boom" { boom(2) }
+    return Response.text(200, "text/plain", pay(req.path.byteLength))
+}
+import { panic } from "std/assert"
+import { Request, Response } from "std/http"
+import { Places, units } from "std/allocators"
+"#;
+    for s in servers(src) {
+        let port = s.server.port;
+        assert_eq!(get(port, "/").1, "100 100 100 100");
+        assert!(get(port, "/boom").0.contains("500"));
+        assert_eq!(get(port, "/").1, "100 100 100 100");
+    }
+}
+
+/// The word that names the open region holds an address of 64 bits in a native program, and a
+/// trap puts all of them back. 4.8 GB is reserved and never written.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_trap_in_a_region_past_4_gb_answers() {
+    let src = r#"
+let mut held: Array<Array<Int64>> = []
+
+fn text(n: Int64) -> String { return "text number \{n} of many" }
+
+fn boom() {
+    let mut a = Bump.of(units(40000000))
+    region in a {
+        if text(1).byteLength > 2 { panic("left inside") }
+    }
+}
+
+fn handle(req: Request) -> Response {
+    if req.path == "/fill" {
+        for _ in 0..3 {
+            let mut xs: Array<Int64> = []
+            xs.reserve(200000000)
+            held.push(xs)
+        }
+    }
+    if req.path == "/boom" { boom() }
+    return Response.text(200, "text/plain", "\{held.length} \{text(5)}")
+}
+import { panic } from "std/assert"
+import { Request, Response } from "std/http"
+import { Bump, units } from "std/allocators"
+"#;
+    let [_, native] = servers(src);
+    let port = native.server.port;
+    assert_eq!(get(port, "/fill").1, "3 text number 5 of many");
+    assert!(get(port, "/boom").0.contains("500"));
+    assert_eq!(get(port, "/").1, "3 text number 5 of many");
+}
+
 #[test]
 fn garbage_request_yields_400_without_reaching_vyrn() {
     let s = start_server();

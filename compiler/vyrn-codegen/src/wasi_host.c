@@ -907,14 +907,14 @@ static int overflowed(int trap) {
 #ifdef VYRN_SOCKET
 /* The shadow stack's pointer and the nesting of regions before the last wake. */
 static guest g_top;
-static u32 g_depth;
+static guest g_depth;
 #endif
 
 static void wake(int64_t id, u64 payload) {
 #ifdef VYRN_SOCKET
     if (vyrn_serving()) {
         g_top = *w2c_prog_0x5F_stack_pointer(&g_inst);
-        g_depth = *(u32*)mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), 4);
+        g_depth = *(guest*)mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), sizeof g_depth);
         g_guarded = 1;
         w2c_prog_0x5F_vyrn_wake(&g_inst, (u64)id, 0, payload);
         g_guarded = 0;
@@ -1008,7 +1008,7 @@ static void guarded_turns(void) {
             g_exit = 1;
         }
         *sp = g_top;
-        *(u32*)mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), 4) = g_depth;
+        *(guest*)mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), sizeof g_depth) = g_depth;
         /* A trap in this call would jump into the setjmp above, again and again. */
         if (WASM_RT_SETJMP(g_wasm_rt_jmp_buf)) exit(1);
         if ((int64_t)w2c_prog_0x5F_vyrn_trapped(&g_inst) < 0) exit(g_exit);

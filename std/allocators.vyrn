@@ -3,10 +3,11 @@
 import { free as heapFree, malloc as heapMalloc } from "std/runtime"
 import { Addr, UAddr } from "std/runtime/address"
 import {
-    addr, addrBytes, adopt, fieldBytes, fullRegion, load32, load32At, load64, load64At, loadAddr,
-    loadAddrAt, partAt, regionWord, store32, store32At, store64, store64At, storeAddr, storeAddrAt,
+    addr, addrBytes, adopt, copy, fieldBytes, fill, fullRegion, heapBase, load32, load32At, load64,
+    load64At, loadAddr, loadAddrAt, partAt, regionWord, store32, store32At, store64, store64At,
+    storeAddr, storeAddrAt,
 } from "std/runtime/memory"
-import { panic } from "std/assert"
+import { assertEq, panic } from "std/assert"
 
 /// How many units `bytes` bytes make. A unit is 16 bytes, and a block takes its
 /// size and one unit more, rounded up.
@@ -257,12 +258,18 @@ export to "std/runtime" fn close(word: Addr) {
 }
 
 /// Asks the allocator of the buffer `r`. What the allocator itself allocates
-/// comes from outside its region.
+/// comes from outside its region. `std/runtime` may be about to copy the digits of a number out
+/// of its cell, so they come back after an allocator that writes a number of its own.
 fn put(r: Addr, question: Int32, at: Int64, count: Int64) -> Int64 {
     let word = loadAddr(regionWord())
     storeAddr(regionWord(), loadAddrAt(r, "Region.outer"))
+    let cell = partAt(heapBase(), "Heap.memory")
+    let digits = [load64(cell + 8), load64(cell + 16), load64(cell + 24)]
     let ask: fn(Addr, Int32, Int64, Int64) -> Int64 = adopt(partAt(r, "Region.ask"))
     let answer = ask(loadAddrAt(r, "Region.of"), question, at, count)
+    store64(cell + 8, digits[0])
+    store64(cell + 16, digits[1])
+    store64(cell + 24, digits[2])
     storeAddr(regionWord(), word)
     return answer
 }
@@ -392,6 +399,49 @@ export to "std/runtime" fn release(p: Addr) {
         }
         return
     }
-    markFree(r, at, at + count)
-    put(r, 1, at, count)
+    if nested(r) {
+        markFree(r, at, at + count)
+        put(r, 1, at, count)
+    }
+}
+
+/// Whether the region of `r` is one of those open here. A trap leaves a region without
+/// [`close`], and its allocator went with the frames it left. So its buffer stays, as every
+/// block of a call that trapped does, and a value of it that module state kept is freed
+/// without a question.
+fn nested(r: Addr) -> Bool {
+    let mut at = loadAddr(regionWord()) & -256
+    while at != 0 && at != r {
+        at = loadAddrAt(at, "Region.outer") & -256
+    }
+    return at == r
+}
+
+test "a block kept past a trap asks no allocator" {
+    // A region as a trap leaves it: open, and not in the region word. Its units stay taken.
+    let r = heapMalloc(512)
+    fill(r, 0, 512)
+    store32At(r, "Region.open", 1)
+    store32At(r, "Region.blocks", 1)
+    let p = r + 256
+    storeAddrAt(r, "Region.units", p)
+    storeAddrAt(p, "Unit.of", r)
+    store32At(p, "Unit.count", 2)
+    store32(p + 12, 1)
+    release(p + 16)
+    assertEq(load64(wordOf(r, 0)), 0)
+    heapFree(r)
+}
+
+test "an allocator that writes a number leaves the digits of another" {
+    let r = heapMalloc(512)
+    fill(r, 0, 512)
+    let ask: fn(Addr, Int32, Int64, Int64) -> Int64 = (a, question, at, count) ->
+        "\{count}".byteLength
+    copy(partAt(r, "Region.ask"), addr(ask), 16)
+    let cell = partAt(heapBase(), "Heap.memory") + 24
+    store64(cell, 1234)
+    assertEq(put(r, 0, 0, 7654321), 7)
+    assertEq(load64(cell), 1234)
+    heapFree(r)
 }

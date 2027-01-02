@@ -509,7 +509,11 @@ fn arenaAlloc(n: Int64, base: Addr) -> Addr {
 /// `region_enter`'s arena half: the bump top, which `regionExit` restores. The
 /// nesting depth and its trap stay with the emitter.
 export fn regionEnter() -> Addr {
-    return loadAddrAt(heapBase(), "Heap.next")
+    let base = heapBase()
+    // A trap between the emitter's two writes leaves the flag up, and a server runs on:
+    // the texts of a callee would then die with this region.
+    store32At(base, "Heap.routed", 0)
+    return loadAddrAt(base, "Heap.next")
 }
 
 /// `region_exit`: frees everything bumped since `mark`, down to the chunk
@@ -543,8 +547,10 @@ export fn regionExit(mark: Addr) {
 
 /// Makes `a` the arena and returns the one it replaced; with `join`, the
 /// replaced arena's chunks go behind the oldest chunk of `a`, which holds one.
+/// It lowers the flag, as `regionEnter` does.
 export to "./task" fn arenaSwap(a: Int64, join: Bool) -> Int64 {
     let base = heapBase()
+    store32At(base, "Heap.routed", 0)
     let was = loadAddrAt(base, "Heap.chunk")
     if was != 0 {
         storeAddrAt(was, "Chunk.next", loadAddrAt(base, "Heap.next"))
@@ -910,8 +916,10 @@ fn mapReserve(hdr: Addr, ks: Addr, esz: Addr) {
     copy(nv, ov, Addr(len) * esz)
     free(ov)
     storeAddrAt(hdr, "Map.vals", nv)
-    store32At(hdr, "Map.cap", UInt32(nc))
     let ni = malloc(Int64(nc) * 16)
+    // After the last `malloc`: one that traps leaves a map that a server's next
+    // request may read.
+    store32At(hdr, "Map.cap", UInt32(nc))
     let oi = loadAddrAt(hdr, "Map.idx")
     fill(ni, 0, Addr(nc) * 8)
     let hashes = ni + Addr(nc) * 8
@@ -1168,14 +1176,15 @@ export fn boundedPush(at: Addr, n: Int64) -> Int64 {
 /// `reserve`: room for `n` more elements, grown once to exactly `len + n`.
 export fn arrReserve(h: Addr, stride: Addr, n: Int64) -> Addr {
     let len = Int64(load64At(h, "Array.len"))
-    let need = len + n
-    if need <= Int64(load64At(h, "Array.cap")) {
+    if n <= Int64(load64At(h, "Array.cap")) - len {
         return h
     }
-    // Past the length limit `need * stride` can wrap before `malloc` sees it.
-    if need > 2147483647 {
+    // `len + n` can wrap, and past the length limit `need * stride` can before `malloc`
+    // sees it.
+    if n > 2147483647 - len {
         panic("out of memory")
     }
+    let need = len + n
     let grown = arrBlock(need, stride)
     copy(grown + 16, h + 16, Addr(len) * stride)
     store64At(grown, "Array.len", UInt64(len))
@@ -1215,8 +1224,10 @@ export fn arrCopyFrom(h: Addr, stride: Addr, x: Addr) -> Addr {
     let xlen = Int64(load64At(x, "Array.len"))
     let mut r = h
     if xlen > Int64(load64At(h, "Array.cap")) {
-        free(h)
+        // The new block first: a `malloc` that traps leaves the receiver whole, which a
+        // server's next request may read.
         r = arrBlock(xlen, stride)
+        free(h)
     }
     if x != r {
         copy(r + 16, x + 16, Addr(xlen) * stride)
@@ -2261,4 +2272,33 @@ export fn trapAt(rule: Int32, v: Int64, table: Addr) {
     let at = digitsAt(buf, 31, v, true)
     writeAll(2, at, buf + 32 - at)
     trap(post + 16, Addr(load64At(post, "Array.len")))
+}
+
+// A trap ends one request of a server, and the next one runs in the same memory.
+
+test "a region begins with the flag down" {
+    let heap = heapBase()
+    store32At(heap, "Heap.routed", 1)
+    regionEnter()
+    let entered = load32At(heap, "Heap.routed")
+    store32At(heap, "Heap.routed", 1)
+    arenaSwap(arenaSwap(0, false), false)
+    let swapped = load32At(heap, "Heap.routed")
+    store32At(heap, "Heap.routed", 0)
+    if entered != 0 || swapped != 0 {
+        panic("a callee's text would die with the region")
+    }
+}
+
+test "copyFrom asks for its block before it frees the old one" {
+    let old = arrBlock(9, 8)
+    let more = arrBlock(10, 8)
+    store64At(more, "Array.len", 10)
+    let filled = arrCopyFrom(old, 8, more)
+    free(more)
+    free(filled)
+    // Both blocks have one size class, so a block freed first would be the answer.
+    if filled == old {
+        panic("the receiver was free when `malloc` ran")
+    }
 }

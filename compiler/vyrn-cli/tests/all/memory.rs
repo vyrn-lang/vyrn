@@ -5855,3 +5855,66 @@ fn a_field_taken_to_be_read_is_freed() {
         want,
     );
 }
+
+/// A map in module state asks for all its new memory before it changes. Each test of a module runs
+/// on the memory that the one before left, and the first stops where a grown map finds no room.
+#[test]
+fn a_map_that_found_no_memory_still_answers() {
+    let dir = common::scratch("map-out-of-memory");
+    let src = r#"
+let mut kept: Map<Int64, Bool> = [:]
+let mut ballast: Array<Array<UInt8>> = []
+
+fn hold(bytes: Int64) {
+    let mut b: Array<UInt8> = []
+    b.reserve(bytes)
+    ballast.push(b)
+}
+
+test "a fill" {
+    for i in 0..1000 { kept[i] = true }
+    for _ in 0..7 { hold(500_000_000) }
+    hold(160_000_000)
+    let mut i = 1000
+    while true {
+        kept[i] = true
+        i += 1
+    }
+}
+
+test "b the map still answers" {
+    let mut missing = 0
+    for i in 0..kept.length { if !(kept[i] ?? false) { missing += 1 } }
+    assertEq(missing, 0)
+    assert(kept.length >= 1000)
+}
+import { assert, assertEq } from "std/assert"
+"#;
+    std::fs::write(dir.join("full.vyrn"), src).unwrap();
+    let out = common::vyrn()
+        .arg("test")
+        .arg(dir.join("full.vyrn"))
+        .output();
+    let out = out.expect("vyrn test");
+    let said =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("out of memory"), "{said}");
+    assert!(said.contains("1 passed, 1 failed"), "{said}");
+}
+
+/// A number of elements near the greatest `Int64` is no small number once those held are added.
+#[test]
+fn a_reserve_past_all_memory_stops() {
+    let dir = common::scratch("reserve-past-memory");
+    for held in ["[]", "[1]"] {
+        let file = dir.join("huge.vyrn");
+        let src = format!(
+            "fn main() -> Int64 {{ let mut xs: Array<Int64> = {held} xs.reserve(Int64(9223372036854775807)) return 0 }}"
+        );
+        std::fs::write(&file, src).unwrap();
+        let out = common::vyrn().arg("run").arg(&file).output();
+        let out = out.expect("vyrn run");
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(err.contains("out of memory"), "{held}: {err}");
+    }
+}
