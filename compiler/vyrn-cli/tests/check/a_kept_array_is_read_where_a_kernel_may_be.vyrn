@@ -27,6 +27,13 @@ test "a sum" {
     assert(summed(kept) == 285)
 }
 
+// A store is refused on its own line too, by `=` and by `+=`.
+test "a store" {
+    let mut kept = Cpu.threads().keep(10, i -> i * i)
+    kept[3] = 4
+    kept[4] += 4
+}
+
 fn main() -> Int64 {
     let cpu = Cpu.threads()
     let kept = cpu.keep(10, i -> i * i)

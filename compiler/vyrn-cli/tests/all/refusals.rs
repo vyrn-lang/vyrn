@@ -1457,7 +1457,7 @@ fn census() -> Vec<Row> {
         row(
             "r417_a_kept_array_read_outside_a_kernel.vyrn",
             "the elements may be on the device alone, and an index cannot wait for them",
-            "`main` reads what a device holds, and only a kernel may",
+            "`main` reads or writes what a device holds, and only a kernel may",
             Kernel::Its,
         ),
     ]
