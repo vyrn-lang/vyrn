@@ -155,7 +155,10 @@ fn finish_for<T: Target>(
         if !used {
             *c = Code::default();
         }
-        end = (end + c.bytes.len()).next_multiple_of(16);
+        end = match std::env::var("TRY_SHIFT") {
+            Ok(by) => (end + c.bytes.len()).next_multiple_of(64) + by.parse::<usize>().unwrap(),
+            Err(_) => (end + c.bytes.len()).next_multiple_of(16),
+        };
     }
     let mut own = head(m, stack, stack_pointer, nesting, |e| {
         entries[e].map_or(0, |k| starts[k] as u32)

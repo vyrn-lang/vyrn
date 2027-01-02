@@ -5,13 +5,18 @@ import os, pathlib, subprocess, sys, time
 here = pathlib.Path(__file__).resolve().parent
 root = here.parent
 seconds = float(sys.argv[1])
-ways = {pathlib.Path(p).name: str(pathlib.Path(p).resolve()) for p in sys.argv[2:]}
+ways = {}
+for a in sys.argv[2:]:
+    at, _, shift = a.partition("+")
+    ways[pathlib.Path(at).name[5:] + shift] = (str(pathlib.Path(at).resolve()), shift)
 base = next(iter(ways))
 out = root / "try-out"
 out.mkdir(exist_ok=True)
-programs = [p.stem for p in sorted(here.glob("*.vyrn"))]
-for way, vyrn in ways.items():
+programs = os.environ.get("TRY_ONLY", "").split() or [p.stem for p in sorted(here.glob("*.vyrn"))]
+for way, (vyrn, shift) in ways.items():
     env = dict(os.environ, VYRN_STD=str(root / "std"), VYRN_WEB=str(root / "web"), HOME=str(out / ("home-" + way)))
+    if shift:
+        env["TRY_SHIFT"] = shift
     os.makedirs(env["HOME"], exist_ok=True)
     start = time.time()
     for p in programs:
