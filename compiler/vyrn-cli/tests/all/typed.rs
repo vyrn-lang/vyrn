@@ -388,7 +388,7 @@ fn run_corpus() {
 /// Names the rule `to` carries: a named type's `where` through `validate::of`,
 /// or a sized integer's narrowing rows. Whether a store crossed it is the
 /// judgment's.
-fn validated(to: &Type, types: &std::collections::HashMap<String, TypeDecl>) -> Option<String> {
+fn validated(to: &Type, types: &vyrn_frontend::hash::QuickMap<String, TypeDecl>) -> Option<String> {
     match to {
         // `of`, not `required`: `required` exempts a store of a name already
         // of the type, which must still be judged and land as `by-name`.
@@ -411,7 +411,7 @@ fn validated(to: &Type, types: &std::collections::HashMap<String, TypeDecl>) -> 
 /// integer is judged by width: a producer of the same width and signedness
 /// crosses nothing.
 mod judgment {
-    use std::collections::{HashMap, HashSet};
+    use vyrn_frontend::hash::{QuickMap, QuickSet};
 
     use vyrn_frontend::ast::Type;
     use vyrn_frontend::core::{rows, Arg, Body, Callee, Name, Place, Rhs, St, Val};
@@ -509,8 +509,8 @@ mod judgment {
             let mut w = Walk {
                 body: b,
                 index: i,
-                born: HashMap::new(),
-                matched: HashSet::new(),
+                born: QuickMap::default(),
+                matched: QuickSet::default(),
                 validated,
                 step,
                 aliased,
@@ -525,10 +525,10 @@ mod judgment {
         body: &'a Body,
         index: usize,
         /// What bound each name: the use-def edge.
-        born: HashMap<Name, &'a Rhs>,
+        born: QuickMap<Name, &'a Rhs>,
         /// The names a `match` took apart. The one field an arm binds in place
         /// reads as the name itself, so its type is the binder's, not the union's.
-        matched: HashSet<Name>,
+        matched: QuickSet<Name>,
         validated: &'b mut dyn FnMut(&Type) -> Option<String>,
         step: &'b mut dyn FnMut(Option<&Type>, Step) -> Option<Type>,
         aliased: &'b mut dyn FnMut(&Type) -> Option<Type>,

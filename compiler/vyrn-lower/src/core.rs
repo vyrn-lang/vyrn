@@ -12,8 +12,9 @@
 //! the instance counts as unlowered.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use crate::effects::Waiting;
 use vyrn_frontend::ast::Bound;
@@ -26,7 +27,6 @@ use vyrn_frontend::ast::{
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
 use vyrn_frontend::effects::Walked;
-use vyrn_frontend::hash::QuickMap;
 use vyrn_frontend::layout::{self, Leaf, Width};
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey, Refusal};
 use vyrn_frontend::own::{Bucket, DropKind, EdgeRow, Exit, Linear, MemoryRow, Ownership, Release};
@@ -323,7 +323,7 @@ fn reads_a_part(e: &Expr) -> bool {
 /// heapless types too.
 fn take_names_a_place(
     e: &Expr,
-    places: &HashSet<String>,
+    places: &QuickSet<String>,
     line: usize,
     by_loop: bool,
 ) -> Result<(), Gap> {
@@ -949,7 +949,7 @@ pub fn gaps(body: &Body) -> Vec<String> {
             }
         });
     }
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = vyrn_frontend::hash::QuickSet::default();
     out.retain(|t| seen.insert(t.clone()));
     out
 }
@@ -1014,11 +1014,11 @@ fn holds_return(s: &Stmt) -> bool {
     impl ReturnVisit<'_> for Seen {
         const SCOPED: bool = false;
 
-        fn stmt(&mut self, s: &Stmt, _: &std::collections::HashSet<String>) {
+        fn stmt(&mut self, s: &Stmt, _: &vyrn_frontend::hash::QuickSet<String>) {
             self.0 |= matches!(s, Stmt::Return { .. });
         }
 
-        fn expr(&mut self, e: &Expr, _: &std::collections::HashSet<String>) -> bool {
+        fn expr(&mut self, e: &Expr, _: &vyrn_frontend::hash::QuickSet<String>) -> bool {
             !matches!(e, Expr::Lambda { .. })
         }
     }
@@ -1203,7 +1203,7 @@ fn build_from<'a>(
 /// together, because it alone decides which slots share bytes.
 fn frame_holds(
     body: &Body,
-    types: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    types: &QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     fname: &str,
     folded: Option<String>,
 ) -> Result<(), Gap> {
@@ -1321,7 +1321,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 _ => 64,
             };
             let Some(vyrn_frontend::consteval::ConstVal::Int(amt)) =
-                vyrn_frontend::consteval::eval(rhs, &HashMap::new())
+                vyrn_frontend::consteval::eval(rhs, &QuickMap::default())
             else {
                 return None;
             };
@@ -1538,7 +1538,7 @@ fn unbound(facts: &NodeTypes<'_>, own: &Ownership, program: &Program, sp: &Speec
 
 /// The fields of a record type, by name and type, in declaration order;
 /// `None` for any other type.
-fn fields_of(t: &Type, decls: &HashMap<String, TypeDecl>) -> Option<Vec<(String, Type)>> {
+fn fields_of(t: &Type, decls: &QuickMap<String, TypeDecl>) -> Option<Vec<(String, Type)>> {
     let fs = vyrn_frontend::types::record_fields(t, decls)?;
     Some(fs.iter().map(|f| (f.name.clone(), f.ty.clone())).collect())
 }
@@ -1550,7 +1550,7 @@ fn fields_of(t: &Type, decls: &HashMap<String, TypeDecl>) -> Option<Vec<(String,
 /// the top of a value only, so no field of either needs a rebuild. A record
 /// with a rule is one its literal checked, so any other record is rebuilt as
 /// that literal.
-fn wider(from: &Type, to: &Type, decls: &HashMap<String, TypeDecl>) -> bool {
+fn wider(from: &Type, to: &Type, decls: &QuickMap<String, TypeDecl>) -> bool {
     use vyrn_frontend::types::record_fields;
     if from == to {
         return false;
@@ -1626,7 +1626,7 @@ fn fn_slot(
     line: usize,
     solved: &[(String, Bound)],
     types: &NodeMap<Type>,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     bound: &dyn Fn(&str) -> bool,
     sp: &Speech,
 ) -> Option<Said> {
@@ -1634,7 +1634,7 @@ fn fn_slot(
     let recorded = |e: &Expr| types.get(&e.id()).filter(|t| **t != Type::Err);
     let (_, f) = fns.declared(program, target)?;
     let ([], [callee]) = sp.say([], [prelude::method_surface(name).trim_start_matches('@')]);
-    let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
+    let subst: QuickMap<String, Bound> = solved.iter().cloned().collect();
     let mut slots = f.params.iter().zip(args).enumerate();
     slots.find_map(|(i, (p, arg))| {
         let slot = substitute(&p.ty, &subst);
@@ -1735,7 +1735,7 @@ fn stored_slot(
     lambda: Option<&Type>,
     f: Option<&Function>,
     exp: &Type,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     sp: &Speech,
 ) -> Option<Rule> {
     let says = match (lambda, f) {
@@ -1798,7 +1798,7 @@ fn seeded<'a>(
             // `map<Int64, Int64>`'s `f` is `fn(Int64) -> Int64`, the shape
             // stored sources are keyed by. Every other type comes substituted
             // in the rows.
-            let subst: HashMap<String, Bound> = inst.subst.clone().into_iter().collect();
+            let subst: QuickMap<String, Bound> = inst.subst.clone().into_iter().collect();
             b.frame.ret = Some(vyrn_frontend::types::substitute(&f.ret, &subst));
             // A declared release (`impl Owned for T { fn release(consume self) }`)
             // owns what `self` holds, under the type `T` stands for: the end of
@@ -2218,9 +2218,9 @@ struct Builder<'a> {
     /// coercion (see [`Rhs`]); `types` holds what the value must end up as.
     produced: &'a NodeMap<Type>,
     solved: &'a NodeMap<Vec<(String, Bound)>>,
-    placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
+    placed: QuickMap<(Exit, NodeId), Vec<&'a Release>>,
     /// The instance's const parameters, by name, each read as its constant.
-    consts: HashMap<String, Bound>,
+    consts: QuickMap<String, Bound>,
     /// The instance's solution, by parameter name: `T.unit()` calls the impl
     /// member of the type or constructor it fixes `T` to.
     statics: Option<&'a BTreeMap<String, Bound>>,
@@ -2296,7 +2296,7 @@ struct Frame<'a> {
     /// ([`appends_to`]).
     appends: Option<NodeId>,
     /// The names the body stores into whole ([`rebound`]).
-    rebound: std::collections::HashSet<String>,
+    rebound: vyrn_frontend::hash::QuickSet<String>,
     scope: Vec<(String, Name)>,
     /// The statement being built ([`NameInfo::stmt`]).
     stmt: NodeId,
@@ -2359,7 +2359,7 @@ struct Frame<'a> {
     /// A join's result, and the name an arm handed out of it from outside the
     /// enclosing loop. [`Builder::loop_alias`] refuses where something owns
     /// the result and releases it once per turn.
-    loop_aliased: HashMap<Name, (String, Option<Spelled>)>,
+    loop_aliased: QuickMap<Name, (String, Option<Spelled>)>,
     /// Whether the value being lowered is a rebind's. The slot is released by
     /// its final value, so the temporary the value passes through owns
     /// nothing and the back edge repeats no release (`std/html.vyrn`'s
@@ -2458,7 +2458,7 @@ impl<'a> Builder<'a> {
         // The plan's own rows, not the instance's copy: the copy predates the
         // rows [`augment`] places. The copy adds only the substituted type a
         // `Deep` walks, and nothing below reads a kind.
-        let mut placed: HashMap<(Exit, NodeId), Vec<&Release>> = HashMap::new();
+        let mut placed: QuickMap<(Exit, NodeId), Vec<&Release>> = QuickMap::default();
         for r in rows
             .and_then(|id| own.releases.get(&id))
             .into_iter()
@@ -2481,7 +2481,7 @@ impl<'a> Builder<'a> {
                 })
                 .map(|(p, a)| (p.clone(), a.clone()))
                 .collect(),
-            _ => HashMap::new(),
+            _ => QuickMap::default(),
         };
         let statics = match source {
             Source::Instance(inst) => Some(&inst.subst),
@@ -2536,9 +2536,9 @@ impl<'a> Builder<'a> {
                 unbound_drops: Vec::new(),
                 refused,
                 mistyped,
-                ends: HashMap::new(),
-                consumes: HashMap::new(),
-                consumed: HashMap::new(),
+                ends: QuickMap::default(),
+                consumes: QuickMap::default(),
+                consumed: QuickMap::default(),
             },
             frame: Frame::default(),
             temps: 0,
@@ -3987,7 +3987,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The type arguments of the instance the body is, where it is one.
-    fn subst(&self) -> Option<HashMap<String, Bound>> {
+    fn subst(&self) -> Option<QuickMap<String, Bound>> {
         let given = self.statics.filter(|s| !s.is_empty())?;
         Some(given.iter().map(|(p, b)| (p.clone(), b.clone())).collect())
     }
@@ -6763,7 +6763,7 @@ impl<'a> Builder<'a> {
         }
         take_rows(l, &mut |s| t.takes(s));
         // An `if` reads the one test; any other row keeps its own name for it.
-        let mut read = HashSet::new();
+        let mut read = QuickSet::default();
         each_row_mut(l, &mut |s| match s {
             St::If {
                 cond: Val::Name(c), ..
@@ -7110,7 +7110,7 @@ impl<'a> Builder<'a> {
         args: impl IntoIterator<Item = Option<Cow<'t, Type>>>,
         ret: Option<&Type>,
         checked: &[(String, Bound)],
-        on: Option<&HashMap<String, Bound>>,
+        on: Option<&QuickMap<String, Bound>>,
     ) -> Option<Vec<(String, Bound)>> {
         let (_, g) = self.declared(f)?;
         if g.type_params.is_empty() {
@@ -9588,14 +9588,14 @@ impl<'a> Builder<'a> {
                 unbound_drops: Vec::new(),
                 refused: Vec::new(),
                 mistyped: Vec::new(),
-                ends: HashMap::new(),
-                consumes: HashMap::new(),
-                consumed: HashMap::new(),
+                ends: QuickMap::default(),
+                consumes: QuickMap::default(),
+                consumed: QuickMap::default(),
             },
         );
         self.body.name = key;
         self.body.id = self.fns.id(&self.body.name);
-        let mut rebound_names = std::collections::HashSet::new();
+        let mut rebound_names = vyrn_frontend::hash::QuickSet::default();
         if let LambdaBody::Block(b) = body {
             rebound(b, &mut rebound_names);
         }
@@ -10919,7 +10919,7 @@ impl<'a> Builder<'a> {
                             passed.push((Arg::Val(v), Capability::Read));
                         }
                     }
-                    let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
+                    let subst: QuickMap<String, Bound> = solved.iter().cloned().collect();
                     for t in targets.iter_mut() {
                         if let Target::Lambda(_, _, slot, _) = t {
                             *slot = vyrn_frontend::types::substitute(slot, &subst);
@@ -12148,7 +12148,7 @@ impl<'a> Builder<'a> {
                 return None;
             };
             b.crosses(&b.body.names[n.index()].ty, to).then(|| {
-                let solved: HashMap<String, Bound> = at_call.iter().cloned().collect();
+                let solved: QuickMap<String, Bound> = at_call.iter().cloned().collect();
                 vyrn_frontend::types::substitute(to, &solved)
             })
         };
@@ -12423,7 +12423,7 @@ impl<'a> Builder<'a> {
             record_fields(&self.body.names[n.index()].ty, decls)?;
         }
         let sig = prelude::signature(name)?;
-        let mut subst = HashMap::new();
+        let mut subst = QuickMap::default();
         vyrn_frontend::types::solve_param(&sig.params.first()?.ty, &recv, &mut subst);
         Some(vyrn_frontend::types::substitute(
             &sig.params.get(k)?.ty,
@@ -12508,7 +12508,7 @@ impl<'a> Builder<'a> {
 
     /// The impl member `f.name(..)` calls in this instance: the static
     /// member `name` of the impl of the constructor `f` is bound to.
-    fn static_member(&self, f: &str, name: &str) -> Option<(String, HashMap<String, Bound>)> {
+    fn static_member(&self, f: &str, name: &str) -> Option<(String, QuickMap<String, Bound>)> {
         let b = self.statics?.get(f)?;
         (self.program.impls).static_member(b, name, self.proto.types())
     }
@@ -12651,17 +12651,17 @@ fn reads_place(vars: &[&Expr], base: &str) -> bool {
 /// its first parameters in it.
 fn lambda_captures(
     body: &LambdaBody,
-    locals: std::collections::HashSet<String>,
+    locals: vyrn_frontend::hash::QuickSet<String>,
     is_local: &dyn Fn(&str) -> bool,
 ) -> Vec<String> {
     struct CapturesOf<'a> {
         out: Vec<String>,
-        seen: std::collections::HashSet<String>,
+        seen: vyrn_frontend::hash::QuickSet<String>,
         is_local: &'a dyn Fn(&str) -> bool,
     }
 
     impl CapturesOf<'_> {
-        fn take(&mut self, n: &str, locals: &std::collections::HashSet<String>) {
+        fn take(&mut self, n: &str, locals: &vyrn_frontend::hash::QuickSet<String>) {
             if locals.contains(n) || self.seen.contains(n) {
                 return;
             }
@@ -12674,7 +12674,7 @@ fn lambda_captures(
     }
 
     impl BodyVisit<'_> for CapturesOf<'_> {
-        fn expr(&mut self, e: &Expr, locals: &std::collections::HashSet<String>) -> bool {
+        fn expr(&mut self, e: &Expr, locals: &vyrn_frontend::hash::QuickSet<String>) -> bool {
             match e {
                 Expr::Var { name, .. } => self.take(place_base(name), locals),
                 // A call captures a callee that names an enclosing local:
@@ -12691,7 +12691,7 @@ fn lambda_captures(
 
     let mut v = CapturesOf {
         out: Vec::new(),
-        seen: std::collections::HashSet::new(),
+        seen: vyrn_frontend::hash::QuickSet::default(),
         is_local,
     };
     let mut locals = locals;
@@ -12707,17 +12707,17 @@ fn lambda_captures(
 /// for a local and one read of a field of it whether the closure may hold that field.
 fn field_reads<'e>(
     body: &'e LambdaBody,
-    locals: std::collections::HashSet<String>,
+    locals: vyrn_frontend::hash::QuickSet<String>,
     keeps: &dyn Fn(&str, &Expr) -> bool,
 ) -> Vec<(String, String, &'e Expr)> {
     struct Reads<'e, 'k> {
         fields: Vec<(String, String, &'e Expr)>,
-        whole: std::collections::HashSet<String>,
+        whole: vyrn_frontend::hash::QuickSet<String>,
         keeps: &'k dyn Fn(&str, &Expr) -> bool,
     }
 
     impl<'e> BodyVisit<'e> for Reads<'e, '_> {
-        fn expr(&mut self, e: &'e Expr, locals: &std::collections::HashSet<String>) -> bool {
+        fn expr(&mut self, e: &'e Expr, locals: &vyrn_frontend::hash::QuickSet<String>) -> bool {
             match e {
                 Expr::Field { .. } => {
                     let Some((root, path)) = vyrn_frontend::ast::place_path(e) else {
@@ -12745,7 +12745,7 @@ fn field_reads<'e>(
 
     let mut v = Reads {
         fields: Vec::new(),
-        whole: std::collections::HashSet::new(),
+        whole: vyrn_frontend::hash::QuickSet::default(),
         keeps,
     };
     let mut locals = locals;
@@ -12767,7 +12767,7 @@ fn mentions_in_lambda(body: &LambdaBody) -> Vec<&Expr> {
     struct Mentions<'e>(Vec<&'e Expr>);
 
     impl<'e> BodyVisit<'e> for Mentions<'e> {
-        fn expr(&mut self, e: &'e Expr, locals: &std::collections::HashSet<String>) -> bool {
+        fn expr(&mut self, e: &'e Expr, locals: &vyrn_frontend::hash::QuickSet<String>) -> bool {
             if let Expr::Var { name, .. } = e {
                 if !locals.contains(place_base(name)) {
                     self.0.push(e);
@@ -12778,7 +12778,7 @@ fn mentions_in_lambda(body: &LambdaBody) -> Vec<&Expr> {
     }
 
     let mut v = Mentions(Vec::new());
-    let mut locals = std::collections::HashSet::new();
+    let mut locals = vyrn_frontend::hash::QuickSet::default();
     match body {
         LambdaBody::Expr(e) => body_expr(e, &locals, &mut v),
         LambdaBody::Block(b) => body_block(b, &mut locals, &mut v),
@@ -13346,7 +13346,7 @@ pub fn extent_ends(ss: &[St], occurs: &[u32]) -> Vec<Vec<Name>> {
 /// another result keeps its own. The emitter passes a `consume` parameter
 /// this names in the caller's storage (`docs/memory.md`).
 pub fn returned_param(body: &Body) -> Option<Name> {
-    let from: HashMap<Name, Name> = rows(&body.stmts)
+    let from: QuickMap<Name, Name> = rows(&body.stmts)
         .filter_map(|(r, _)| match r {
             St::Let(n, Rhs::Val(Val::Name(x))) => Some((*n, *x)),
             _ => None,
@@ -13422,15 +13422,15 @@ fn header_reads(ss: &mut [St], rebase: Option<(&Place, Name)>, out: &mut Vec<Pla
 #[derive(Default)]
 struct Tests {
     /// A header the loop rebinds, by the one it is a borrow of.
-    headers: HashMap<Name, Name>,
+    headers: QuickMap<Name, Name>,
     /// The held header each length is read of, not moved until a test needs it.
-    lengths: HashMap<Name, Name>,
+    lengths: QuickMap<Name, Name>,
     /// The names whose rows move, and the joins of the `if`s that do.
-    held: HashSet<Name>,
+    held: QuickSet<Name>,
     /// A test that an earlier one answers, by that one's name.
-    same: HashMap<Name, Name>,
+    same: QuickMap<Name, Name>,
     /// How many rows of the loop store into each name, counted at the first pick.
-    stores: Option<HashMap<Name, usize>>,
+    stores: Option<QuickMap<Name, usize>>,
     /// The rows to put before the loop, in order.
     moved: Vec<St>,
 }
@@ -13486,7 +13486,7 @@ impl Tests {
                     return;
                 };
                 let stores = self.stores.get_or_insert_with(|| {
-                    let mut n = HashMap::new();
+                    let mut n = QuickMap::default();
                     for (s, _) in of.iter().flat_map(St::rows) {
                         if let St::Store {
                             place: Place::Name(j),
@@ -13661,7 +13661,7 @@ pub fn names_bound(s: &St, out: &mut Vec<Name>) {
 /// blocks and statement-position `match` arms too. A rebuild's write-back
 /// (`xs.push(v)`, `xs = push(xs, v)`) is no such store: it hands the receiver
 /// back, and the kernel refuses it on a borrow.
-fn rebound(b: &Block, out: &mut std::collections::HashSet<String>) {
+fn rebound(b: &Block, out: &mut vyrn_frontend::hash::QuickSet<String>) {
     for s in &b.stmts {
         match s {
             Stmt::Assign {
@@ -13855,7 +13855,7 @@ fn implied_fns(
 /// The laws `body` calls ([`vyrn_frontend::core::Law`]).
 fn laws(
     program: &Program,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     body: &Body,
 ) -> Vec<vyrn_frontend::core::Law> {
     let mut out: Vec<vyrn_frontend::core::Law> = Vec::new();
@@ -13930,7 +13930,7 @@ pub(crate) fn law_step(f: &vyrn_frontend::ast::Function) -> Option<vyrn_frontend
 /// parameters, where it requires one ([`Body::requires`]).
 fn requires(
     program: &Program,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     body: &Body,
 ) -> Vec<(FnId, Vec<vyrn_frontend::core::check::Stated>)> {
     let mut out: Vec<(FnId, Vec<_>)> = Vec::new();
@@ -13995,7 +13995,7 @@ fn solve_atoms<'a>(
         let Some(f) = f.filter(|f| ts.is_empty() && f.ret == Type::PROP) else {
             continue;
         };
-        let mut sub = HashMap::new();
+        let mut sub = QuickMap::default();
         for (p, a) in f.params.iter().zip(&st.atom.args) {
             let Term::Side(s) = a else { continue };
             let of = s
@@ -14024,7 +14024,7 @@ fn solve_atoms<'a>(
 /// arguments.
 fn quantified(
     program: &Program,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     f: &vyrn_frontend::ast::Function,
 ) -> Vec<vyrn_frontend::core::check::Bounded> {
     let mut post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
@@ -14042,7 +14042,7 @@ fn quantified(
 /// one ([`Body::called`]).
 fn called_posts(
     program: &Program,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     body: &Body,
 ) -> Vec<(FnId, Vec<vyrn_frontend::core::check::Bounded>)> {
     let mut out: Vec<(FnId, Vec<_>)> = Vec::new();
@@ -14102,7 +14102,7 @@ fn called_posts(
 /// type arguments ([`Body::ensured`]).
 fn ensured(
     program: &Program,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     body: &Body,
 ) -> Vec<vyrn_frontend::core::Ensured> {
     let mut out: Vec<vyrn_frontend::core::Ensured> = Vec::new();
@@ -14163,13 +14163,13 @@ fn fold_frames(
     own: &Ownership,
     out: &mut Facts,
     fns: &mut Fns,
-    bodies: &mut HashMap<FnId, Option<Stated>>,
+    bodies: &mut QuickMap<FnId, Option<Stated>>,
 ) {
     let ids: Vec<Vec<FnId>> = tops.iter_mut().map(|top| fns.number(top)).collect();
     let frames: Vec<(&Body, FnId)> = (tops.iter().zip(ids))
         .flat_map(|(top, ids)| top.frames().into_iter().zip(ids))
         .collect();
-    let mut folds: HashMap<FnId, usize> = HashMap::new();
+    let mut folds: QuickMap<FnId, usize> = QuickMap::default();
     for (_, id) in &frames {
         *folds.entry(*id).or_default() += 1;
     }
@@ -14207,7 +14207,7 @@ fn fold_frame(body: &Body, own: &Ownership, out: &mut Facts) {
     fold_facts(body, proto, out);
     out.loop_buffer_only
         .extend(body.loop_buffers.iter().copied());
-    let released: std::collections::HashSet<Name> = (rows(&body.stmts))
+    let released: vyrn_frontend::hash::QuickSet<Name> = (rows(&body.stmts))
         .filter_map(|(s, _)| match s {
             St::Drop(n, ..) => Some(*n),
             _ => None,
@@ -14296,7 +14296,7 @@ pub(crate) fn std_modules(program: &Program) -> impl Iterator<Item = &str> {
 }
 
 /// [`std_modules`], for a reader that asks for many.
-pub(crate) fn std_keys(program: &Program) -> HashSet<&str> {
+pub(crate) fn std_keys(program: &Program) -> QuickSet<&str> {
     std_modules(program).collect()
 }
 
@@ -14642,14 +14642,14 @@ fn refuse_gap(g: Gap, file: &Option<vyrn_frontend::ast::Name>, body: &str, r: &m
 struct Refused<'p> {
     kernel: Vec<Refusal>,
     /// What [`World::passed`] holds.
-    passed: HashMap<FnId, Vec<String>>,
+    passed: QuickMap<FnId, Vec<String>>,
     typed: Vec<Diagnostic>,
     /// The statements the typed judgment refused.
     seen: NodeSet,
     /// The declared types only a proof holds a value of.
     logic: vyrn_frontend::ast::LogicTypes<'p>,
     /// [`std_keys`].
-    std: HashSet<&'p str>,
+    std: QuickSet<&'p str>,
 }
 
 /// Places the releases the plan did not place. For every body the core can
@@ -14697,7 +14697,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // pass wrote a row for. A row's node belongs to one function, so only
     // those need a rebuild.
     let mut built: Vec<Option<Body>> = Vec::with_capacity(lowered.instances.len());
-    let mut touched: std::collections::HashSet<FnId> = Default::default();
+    let mut touched: vyrn_frontend::hash::QuickSet<FnId> = Default::default();
     let mut names = NameMemo::default();
     // Every body is built before any is placed: the kernel asks the effect
     // judgment, which joins every body, whether a callee writes module state.
@@ -14750,7 +14750,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // The call relation, from the first build of every body, in job order;
     // the writes below add the bodies built for the judgment alone.
     let by_name = crate::by_name(program);
-    let mut calls: HashMap<FnId, Vec<FnId>> = HashMap::new();
+    let mut calls: QuickMap<FnId, Vec<FnId>> = QuickMap::default();
     for s in &states {
         if let Made::Built(_, Ok(top)) = &s.made {
             crate::world::add_callees(top, &by_name, calls.entry(s.job.id()).or_default());
@@ -14855,7 +14855,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 .zip(served_at)
                 .filter(|(_, at)| does_nothing(**at))
                 .map(|(s, _)| s.job.id());
-            let quiet: HashSet<FnId> = (refs.iter().enumerate())
+            let quiet: QuickSet<FnId> = (refs.iter().enumerate())
                 .filter(|(at, _)| does_nothing(*at))
                 .filter_map(|(_, b)| b.id)
                 .chain(served_quiet)
@@ -14866,8 +14866,8 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 .zip(served_at)
                 .filter(|(_, at)| allocs(**at))
                 .filter_map(|(s, _)| Some((s.job.id(), s.job.module().as_deref()?)));
-            let mut files: HashMap<&str, Arc<str>> = HashMap::new();
-            let allocating: HashMap<FnId, Arc<str>> = (refs.iter().enumerate())
+            let mut files: QuickMap<&str, Arc<str>> = QuickMap::default();
+            let allocating: QuickMap<FnId, Arc<str>> = (refs.iter().enumerate())
                 .filter(|(at, _)| allocs(*at))
                 .filter_map(|(_, b)| Some((b.id?, b.file.as_deref()?)))
                 .chain(served_files)
@@ -14965,7 +14965,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             }
             // Each function that states its own effects, at its declaration: a generic
             // one once, by its first instance that does more.
-            let mut told: HashSet<&str> = HashSet::new();
+            let mut told: QuickSet<&str> = QuickSet::default();
             // The protocol's member whose clause `f` has.
             let member = |f: &Function| {
                 program.impls.iter().find_map(|i| {
@@ -15324,7 +15324,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // worklist follows ([`crate::dispatched`]) only once the row is in the
     // plan, so a program whose rows name an instance it does not hold is
     // lowered again below. The instances it holds had their callees followed.
-    let mut had: HashSet<Cow<str>> = lowered.instances.iter().map(Instance::spelling).collect();
+    let mut had: QuickSet<Cow<str>> = lowered.instances.iter().map(Instance::spelling).collect();
     as_declared(program, own, &w.fns, &mut names, &mut added, &owing);
     drop(owing);
     let placed: Vec<Release> = added.iter().flat_map(|(_, rows)| rows).cloned().collect();
@@ -15785,7 +15785,7 @@ fn report(
     // "reclaimed at block exit". A whole-value row counts whichever table
     // `place_frames` files it under (exit, edge, arm binder); a returned
     // `match` holds a value at one edge row per arm.
-    let mut exits: HashMap<Name, Vec<String>> = HashMap::new();
+    let mut exits: QuickMap<Name, Vec<String>> = QuickMap::default();
     for m in missing {
         match m.kind {
             crate::kernel::MissingKind::Exit
@@ -16054,7 +16054,7 @@ fn place_frames(
     owner: FnId,
     own: &mut Ownership,
     added: &mut Added,
-    touched: &mut std::collections::HashSet<FnId>,
+    touched: &mut vyrn_frontend::hash::QuickSet<FnId>,
     refusals: &mut Vec<Refusal>,
     trace: bool,
 ) {

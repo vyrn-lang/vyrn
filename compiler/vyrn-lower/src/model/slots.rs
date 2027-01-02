@@ -443,7 +443,7 @@ pub(super) struct Rel {
 pub(super) struct Called {
     row: FnId,
     /// The call's type arguments, by the callee's parameter name.
-    pub(super) solved: HashMap<String, Bound>,
+    pub(super) solved: QuickMap<String, Bound>,
     pub(super) post: Vec<Bounded>,
     /// What theorems show of a function to `Prop`.
     pub(super) claims: Claims,
@@ -452,7 +452,7 @@ pub(super) struct Called {
 /// The implications of law `l` at a call's type arguments `solved`.
 /// `st` with each type argument of its call at `solved`.
 pub(super) fn at_solved(st: &Stated, solved: &[(String, Bound)]) -> Stated {
-    let sub: HashMap<String, Bound> = solved.iter().cloned().collect();
+    let sub: QuickMap<String, Bound> = solved.iter().cloned().collect();
     let mut st = st.clone();
     if let Head::Call(_, ts) = &mut st.atom.head {
         for t in ts.iter_mut() {
@@ -463,7 +463,7 @@ pub(super) fn at_solved(st: &Stated, solved: &[(String, Bound)]) -> Stated {
 }
 
 pub fn law_implied(l: &vyrn_frontend::core::Law, solved: &[(String, Bound)]) -> Vec<Implied> {
-    let sub: HashMap<String, Bound> = solved.iter().cloned().collect();
+    let sub: QuickMap<String, Bound> = solved.iter().cloned().collect();
     let at = |st: &Stated| -> Stated {
         let mut st = st.clone();
         if let Head::Call(_, ts) = &mut st.atom.head {
@@ -484,8 +484,8 @@ pub fn law_implied(l: &vyrn_frontend::core::Law, solved: &[(String, Bound)]) -> 
 
 /// The functions `a` calls, at their type arguments after `sub`, in order,
 /// once each.
-fn called(a: &Arms, sub: &HashMap<String, Bound>, out: &mut Vec<Rel>) {
-    fn arm(t: &Arm, sub: &HashMap<String, Bound>, out: &mut Vec<Rel>) {
+fn called(a: &Arms, sub: &QuickMap<String, Bound>, out: &mut Vec<Rel>) {
+    fn arm(t: &Arm, sub: &QuickMap<String, Bound>, out: &mut Vec<Rel>) {
         match t {
             Arm::Call(n, ts, xs) => {
                 let args: Vec<Bound> = ts.iter().map(|b| substitute_bound(b, sub)).collect();
@@ -653,7 +653,7 @@ impl Slots {
             } => i.bounded.as_slice(),
             _ => &[],
         }));
-        let own = HashMap::new();
+        let own = QuickMap::default();
         for q in quants {
             for (l, _, r) in &q.atoms {
                 called(l, &own, &mut rels);
@@ -678,7 +678,7 @@ impl Slots {
             let Some((_, post)) = body.called.iter().find(|(h, _)| h == g) else {
                 continue;
             };
-            let solved: HashMap<String, Bound> = solved.iter().cloned().collect();
+            let solved: QuickMap<String, Bound> = solved.iter().cloned().collect();
             if calls.iter().any(|c| c.row == *g && c.solved == solved) {
                 continue;
             }
@@ -762,7 +762,7 @@ impl Slots {
                 g.and_then(|(_, g, ps)| Some((ps, body.called.iter().find(|(h, _)| h == g)?)));
             match post {
                 Some((ps, (g, post))) if ps.len() == ts.len() => {
-                    let solved: HashMap<String, Bound> =
+                    let solved: QuickMap<String, Bound> =
                         ps.iter().cloned().zip(ts.iter().cloned()).collect();
                     if !calls.iter().any(|c| c.row == *g && c.solved == solved) {
                         for q in post {
@@ -932,7 +932,7 @@ impl Slots {
     /// The call number of the function `g` at the type arguments `solved`,
     /// whose result clause states a quantifier.
     pub(super) fn call(&self, g: FnId, solved: &[(String, Bound)]) -> Option<usize> {
-        let solved: HashMap<String, Bound> = solved.iter().cloned().collect();
+        let solved: QuickMap<String, Bound> = solved.iter().cloned().collect();
         self.calls
             .iter()
             .position(|c| c.row == g && c.solved == solved)

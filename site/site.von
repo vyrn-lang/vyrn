@@ -22,14 +22,35 @@ Site {
             cmd: "powershell -c \"irm {origin}install.ps1|iex\"",
         },
     ],
-    description: "Vyrn is a systems language with the expressiveness of TypeScript. Write the rule, and the compiler proves it, checks it, or tells you why not. No garbage collector.",
+    description: "Vyrn is a systems language: types with rules, proofs at compile time, no garbage collector, one function for CPU and GPU, and your own language in the code.",
     menu: [
-        MenuRow { path: "/guide", label: "Docs" },
+        MenuRow { path: "/language", label: "Docs" },
         MenuRow { path: "/vyx", label: "Vyx" },
         MenuRow { path: "/explore", label: "Explore" },
         MenuRow { path: "/play", label: "Play" },
     ],
     areas: [
+        Area {
+            path: "/language",
+            label: "Language",
+            icon: "book",
+            shelf: Some(Shelf {
+                heading: "Language reference",
+                unit: "Page",
+                suffix: "Vyrn language reference",
+                intro: "The rules of the language, one topic on each page. Each program is checked by the compiler. To learn Vyrn step by step, start with [the guide](/guide.html).",
+                notes: [],
+            }),
+            groups: [
+                Group { name: "Values", icon: "edit", modules: [] },
+                Group { name: "Data", icon: "archive", modules: [] },
+                Group { name: "Functions", icon: "code", modules: [] },
+                Group { name: "Conditions", icon: "checkmark", modules: [] },
+                Group { name: "Abstraction", icon: "settings", modules: [] },
+                Group { name: "At the same time", icon: "clock", modules: [] },
+                Group { name: "Programs", icon: "activity", modules: [] },
+            ],
+        },
         Area {
             path: "/guide",
             label: "Guide",
@@ -337,8 +358,8 @@ Site {
     pages: [
         PageRow {
             path: "/",
-            title: "Vyrn — a systems language with the expressiveness of TypeScript",
-            description: "Write the rule, and the compiler proves it, checks it, or tells you why not. A systems language with no garbage collector, for WebAssembly and native code.",
+            title: "Vyrn, a systems language",
+            description: "Types with rules, proofs at compile time, no garbage collector, one function for CPU and GPU, and your own language in the code.",
             landing: true,
             place: None,
         },
@@ -353,6 +374,13 @@ Site {
             path: "/howto",
             title: "How-to — Vyrn",
             description: "Short programs to copy: sort records, walk a directory, call a server. And three projects to build: a calculator, a to-do list and a guest book.",
+            landing: false,
+            place: None,
+        },
+        PageRow {
+            path: "/language",
+            title: "Language reference — Vyrn",
+            description: "The rules of the Vyrn language on short pages: types, text, patterns, functions, conditions, proofs, protocols, tasks and modules.",
             landing: false,
             place: None,
         },

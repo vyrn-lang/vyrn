@@ -11,7 +11,7 @@
 //! parses integers exactly, and runs every `where` clause; failures
 //! accumulate as `Issue`s instead of trapping.
 
-use std::collections::HashMap;
+use crate::hash::QuickMap;
 
 use crate::ast::*;
 use crate::consteval::{self, ConstVal};
@@ -168,7 +168,7 @@ pub fn constant(e: &Expr, ty: &Type, types: &dyn Decls) -> Option<String> {
         Some(xs.collect::<Option<Vec<_>>>()?.join(","))
     };
     let object = |key: &str, value: String| format!("{{{}:{value}}}", quoted(key));
-    let folded = || consteval::eval(e, &HashMap::new());
+    let folded = || consteval::eval(e, &QuickMap::default());
     match wire(ty, types, true).ok()? {
         Wire::IntN { signed: false, .. } => match folded()? {
             ConstVal::Int(n) => Some((n as u64).to_string()),
@@ -195,7 +195,7 @@ pub fn constant(e: &Expr, ty: &Type, types: &dyn Decls) -> Option<String> {
         Wire::Map(_, value) => match e {
             Expr::MapLit { entries, .. } => {
                 let mut xs = entries.iter().map(|(k, v)| {
-                    let k = match consteval::eval(k, &HashMap::new())? {
+                    let k = match consteval::eval(k, &QuickMap::default())? {
                         ConstVal::Str(s) => s,
                         k => k.to_string(),
                     };
@@ -423,7 +423,7 @@ fn payload_offender(p: &Type, variant: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use crate::hash::QuickMap;
 
     /// One inhabitant of every variant of [`Type`], kept complete by
     /// [`Type::VARIANTS`] and [`Type::variant_name`].
@@ -474,14 +474,14 @@ mod tests {
             Type::Never,
             Type::Err,
             Type::Order(Box::new(
-                crate::order::Order::asc(Type::Int, &[], &HashMap::<String, TypeDecl>::new())
+                crate::order::Order::asc(Type::Int, &[], &QuickMap::<String, TypeDecl>::default())
                     .expect("an integer orders by its value"),
             )),
             Type::Elem(b(Type::Param("O".into()))),
         ]
     }
 
-    fn seed_types() -> HashMap<String, TypeDecl> {
+    fn seed_types() -> QuickMap<String, TypeDecl> {
         let d = |name: &str, base: Type, params: Vec<String>| TypeDecl {
             proved: false,
             type_bounds: Default::default(),
@@ -505,7 +505,7 @@ mod tests {
             measure: None,
             line: 0,
         };
-        let mut m = HashMap::new();
+        let mut m = QuickMap::default();
         m.insert(
             "R".to_string(),
             d(
@@ -721,7 +721,7 @@ mod tests {
     /// A `Map<K, V>` of a key with one text is codable exactly when `V` is.
     #[test]
     fn map_codability_follows_the_value_type() {
-        let types = HashMap::new();
+        let types = QuickMap::default();
         let ok = Type::map(Type::string(), Type::Int);
         assert!(encodable(&ok, &types).is_ok());
         assert!(decodable(&ok, &types).is_ok());

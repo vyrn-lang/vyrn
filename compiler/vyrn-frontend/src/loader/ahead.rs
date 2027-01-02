@@ -44,7 +44,7 @@ impl Call {
         if !program.imports.iter().any(|i| i.names.iter().any(bound)) {
             return None;
         }
-        let empty = HashMap::new();
+        let empty = QuickMap::default();
         let consts = args.iter().map(|a| crate::consteval::eval(a, &empty));
         Some(Call {
             importer: importer.to_string(),
@@ -65,7 +65,7 @@ impl Call {
         root_key: &str,
         opts: &LoadOptions,
         resolver: &dyn ModuleResolver,
-        read: &mut HashMap<String, Option<String>>,
+        read: &mut QuickMap<String, Option<String>>,
     ) -> bool {
         let call = gen_call(&self.importer, &self.consts, root_key, opts);
         let keys = generator_cache_keys(&self.target, &self.name, &call, opts);
@@ -102,7 +102,10 @@ pub(super) fn run(
 ) {
     let (root_key, text) = root;
     let mut next: Vec<Next> = vec![(root_key.to_string(), Some(text.to_string()))];
-    let (mut followed, mut ran) = (HashSet::from([root_key.to_string()]), HashSet::new());
+    let (mut followed, mut ran) = (
+        QuickSet::from_iter([root_key.to_string()]),
+        QuickSet::default(),
+    );
     // Measure: a key and a call are taken once, and the load's own cap on
     // generated modules in generated modules bounds both.
     while !next.is_empty() {
@@ -136,7 +139,7 @@ pub(super) fn run(
             |of| HEAVY * of.len(),
             || (),
             |(), of| {
-                let mut held = (HashMap::new(), CheckedGens::new());
+                let mut held = (QuickMap::default(), CheckedGens::new());
                 crate::movecheck::hosted(host, || {
                     let runs = of.iter();
                     runs.filter_map(|c| written(c, root_key, opts, resolver, engine, &mut held))
@@ -187,7 +190,7 @@ fn imports(
     // The load leaves out a module imported for its generators alone, and with
     // it what that module imports.
     let hand = generated_importer(key).is_none();
-    let (mut real, mut read) = (HashMap::new(), HashMap::new());
+    let (mut real, mut read) = (QuickMap::default(), QuickMap::default());
     for (imp, target) in program.imports.iter().zip(targets) {
         let Some(target) = target else { continue };
         let held = (key.as_str(), &*parsed, &program);
@@ -206,7 +209,7 @@ fn written(
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
     engine: Option<&crate::gen::GenEngine>,
-    (read, checked): &mut (HashMap<String, Option<String>>, CheckedGens),
+    (read, checked): &mut (QuickMap<String, Option<String>>, CheckedGens),
 ) -> Option<Next> {
     let made = run_resolved(
         &call.importer,

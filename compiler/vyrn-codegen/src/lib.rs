@@ -13,7 +13,7 @@ pub mod toolchain;
 mod vector;
 pub mod wasm;
 
-use std::collections::HashMap;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::ast::*;
 use vyrn_frontend::types::solve_param;
@@ -372,7 +372,7 @@ pub fn check_inst_depth<'a>(
     name: &str,
     args: impl Iterator<Item = &'a Type>,
     line: usize,
-    types: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    types: &QuickMap<String, vyrn_frontend::ast::TypeDecl>,
 ) -> Result<(), String> {
     for a in args {
         let d = vyrn_frontend::types::type_depth(a);
@@ -520,8 +520,8 @@ pub(crate) fn solve_type_args(
     type_params: &[TypeParam],
     declared: &[Type],
     actual: &[Type],
-) -> (HashMap<String, Bound>, Vec<Option<Bound>>) {
-    let mut subst: HashMap<String, Bound> = HashMap::new();
+) -> (QuickMap<String, Bound>, Vec<Option<Bound>>) {
+    let mut subst: QuickMap<String, Bound> = QuickMap::default();
     for (d, a) in declared.iter().zip(actual) {
         solve_param(d, a, &mut subst);
     }
@@ -540,7 +540,7 @@ pub(crate) use vyrn_frontend::validate::required as validation_required;
 /// resolves to `| None | Some(T)` and `Result<T, E>` to `| Err(E) | Ok(T)`.
 pub(crate) fn sum_variants_of(
     ty: &Type,
-    types: &HashMap<String, TypeDecl>,
+    types: &QuickMap<String, TypeDecl>,
 ) -> Option<Vec<EnumVariant>> {
     match vyrn_frontend::types::resolve(ty, types) {
         Type::Enum(vs) => Some(vs),
@@ -574,7 +574,7 @@ mod tests {
             payload,
         };
         let solved = |p: Type, a: Type| {
-            let mut s = HashMap::new();
+            let mut s = QuickMap::default();
             solve_param(&p, &a, &mut s);
             s.get("T").and_then(Bound::ty).cloned()
         };

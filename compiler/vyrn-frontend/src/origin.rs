@@ -7,7 +7,8 @@
 //! note.
 
 use crate::diagnostics::{Diagnostic, Severity};
-use std::collections::{BTreeMap, HashMap};
+use crate::hash::QuickMap;
+use std::collections::BTreeMap;
 
 /// What a generated module's origins resolve under.
 pub struct Context<'a> {
@@ -59,7 +60,7 @@ pub struct OriginMaps {
     /// Module key to its regions' starts, sorted by `gen_line`.
     modules: BTreeMap<String, Vec<Directive>>,
     /// Generated line count per module, for the last region's end.
-    module_lines: HashMap<String, usize>,
+    module_lines: QuickMap<String, usize>,
 }
 
 impl OriginMaps {

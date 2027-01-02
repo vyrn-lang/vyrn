@@ -3,7 +3,7 @@
 //! predicates against constant arguments with it, and the backends ask whether
 //! a validated-type construction needs a runtime check.
 
-use std::collections::HashMap;
+use crate::hash::QuickMap;
 
 use crate::ast::*;
 use crate::prim::Cmp;
@@ -46,7 +46,7 @@ impl ConstVal {
 /// Evaluates `expr` to a constant in the environment `env` (such as `value`
 /// bound to a candidate). `None` if it is not a compile-time constant: a call,
 /// an unbound variable, a division by zero.
-pub fn eval(expr: &Expr, env: &HashMap<String, ConstVal>) -> Option<ConstVal> {
+pub fn eval(expr: &Expr, env: &QuickMap<String, ConstVal>) -> Option<ConstVal> {
     match expr {
         Expr::Int(n, _) => Some(ConstVal::Int(*n)),
         Expr::Forall { .. } | Expr::Bounded { .. } => None,
@@ -151,7 +151,7 @@ struct Calls<'a>(Option<Vec<&'a Expr>>);
 impl<'a> BodyVisit<'a> for Calls<'a> {
     const SCOPED: bool = false;
 
-    fn expr(&mut self, e: &'a Expr, _: &std::collections::HashSet<String>) -> bool {
+    fn expr(&mut self, e: &'a Expr, _: &crate::hash::QuickSet<String>) -> bool {
         let Some(calls) = &mut self.0 else {
             return false;
         };
@@ -173,17 +173,17 @@ impl<'a> BodyVisit<'a> for Calls<'a> {
 /// if it holds a lambda or a block match arm.
 pub fn calls(expr: &Expr) -> Option<Vec<&Expr>> {
     let mut v = Calls(Some(Vec::new()));
-    body_expr(expr, &std::collections::HashSet::new(), &mut v);
+    body_expr(expr, &crate::hash::QuickSet::default(), &mut v);
     v.0
 }
 
 /// Records each name a predicate reads other than through its length.
-struct Whole(std::collections::HashSet<String>);
+struct Whole(crate::hash::QuickSet<String>);
 
 impl BodyVisit<'_> for Whole {
     const SCOPED: bool = false;
 
-    fn expr(&mut self, e: &Expr, _: &std::collections::HashSet<String>) -> bool {
+    fn expr(&mut self, e: &Expr, _: &crate::hash::QuickSet<String>) -> bool {
         match e {
             Expr::Field { expr, field, .. }
                 if matches!(&**expr, Expr::Var { .. }) && crate::prelude::is_length(field) =>
@@ -201,8 +201,8 @@ impl BodyVisit<'_> for Whole {
 
 /// The names `expr` reads other than as `name.length` or `name.byteLength`.
 /// A store into an element of an array field outside them keeps the rule.
-pub fn whole_reads(expr: &Expr) -> std::collections::HashSet<String> {
-    let mut v = Whole(std::collections::HashSet::new());
-    body_expr(expr, &std::collections::HashSet::new(), &mut v);
+pub fn whole_reads(expr: &Expr) -> crate::hash::QuickSet<String> {
+    let mut v = Whole(crate::hash::QuickSet::default());
+    body_expr(expr, &crate::hash::QuickSet::default(), &mut v);
     v.0
 }

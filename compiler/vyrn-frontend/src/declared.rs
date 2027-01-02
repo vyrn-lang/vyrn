@@ -4,7 +4,7 @@
 //! declaration. `None` means "do not release" and "does not move", so an
 //! unnamed type leaks, which is safe.
 
-use std::collections::HashMap;
+use crate::hash::QuickMap;
 
 use crate::ast::*;
 use crate::own::{DropKind, Linear};
@@ -18,18 +18,18 @@ use crate::types::Decls;
 #[derive(Clone, Default)]
 pub struct Owned {
     /// Type key to its flattened `release`, one per `impl Owned for T`.
-    impls: HashMap<String, String>,
+    impls: QuickMap<String, String>,
     /// Type key to its flattened `copy`, one per `impl Copy for T`.
-    copies: HashMap<String, String>,
+    copies: QuickMap<String, String>,
     /// Type keys with `impl MustUse for T`, each with whether it copies
     /// ([`Linear::copies`]).
-    linear: HashMap<String, bool>,
+    linear: QuickMap<String, bool>,
     /// Shared with each [`Owned::as_written`] copy; fixed by [`Owned::new`].
-    types: std::sync::Arc<HashMap<String, TypeDecl>>,
+    types: std::sync::Arc<QuickMap<String, TypeDecl>>,
     /// Whether a type parameter answers as a String does ([`Owned::as_written`]).
     params_own: bool,
     /// The type keys whose `impl Owned` is generic, as `impl<T> Owned for Slots<T>` is.
-    generic: std::collections::HashSet<String>,
+    generic: crate::hash::QuickSet<String>,
 }
 
 /// The two walks of a value's parts that run what a type inside declares.
@@ -46,7 +46,7 @@ type NameFacts = (bool, Option<crate::own::Linear>, Vec<String>, Vec<String>);
 /// [`Owned::name_facts`] of one program's tables by type, indexed by
 /// `params_own`. The caller owns it, so each thread that builds bodies keeps
 /// its own.
-pub type NameMemo = [HashMap<Type, NameFacts>; 2];
+pub type NameMemo = [QuickMap<Type, NameFacts>; 2];
 
 impl Owned {
     pub fn new(program: &Program) -> Self {
@@ -260,7 +260,7 @@ impl Owned {
 
     /// The program's type declarations. Use this rather than calling
     /// [`crate::types::decl_map`], which clones them all, per node.
-    pub fn types(&self) -> &HashMap<String, TypeDecl> {
+    pub fn types(&self) -> &QuickMap<String, TypeDecl> {
         &self.types
     }
 
@@ -341,7 +341,7 @@ impl Owned {
         }
     }
 
-    fn table(&self, walk: Walk) -> &HashMap<String, String> {
+    fn table(&self, walk: Walk) -> &QuickMap<String, String> {
         match walk {
             Walk::Release => &self.impls,
             Walk::Copy => &self.copies,
@@ -982,7 +982,7 @@ mod tests {
     #[test]
     fn a_self_referring_type_owns_heap() {
         use crate::ast::{EnumVariant, TypeDecl};
-        let mut types: HashMap<String, TypeDecl> = HashMap::new();
+        let mut types: QuickMap<String, TypeDecl> = QuickMap::default();
         types.insert(
             "Tree".to_string(),
             TypeDecl {

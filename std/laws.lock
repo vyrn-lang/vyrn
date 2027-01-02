@@ -253,6 +253,7 @@ gpu	laneTurns
 gpu	arraySend
 gpu	askDevice
 gpu	sharedDevice
+graph	findPath
 graphics/png	readPng	most: value >= 0
 graphics/png	png	across: value > 0
 graphics/scene	runLanes
@@ -502,6 +503,8 @@ logic/map-model	inList
 logic/permutations	perm
 logic	append
 logic	reverse
+map	find
+map	insert
 map	Map.remove	-> !self.has(k)	-> forall j: K, j != k ==> (self.has(j) == old(self).has(j))
 map	Map.keys	-> value.length == self.length	-> all(i in 0..value.length, value[i] == nth(self, i))	-> all(i in 0..value.length, self.has(value[i]))	-> forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
 map	Map.tally
@@ -689,6 +692,7 @@ runtime/memory	fdReaddir
 runtime/memory	genRead
 runtime/memory	genFetch
 runtime	strLen
+runtime	strSame
 runtime	strCmp
 runtime	starts
 runtime	intStr

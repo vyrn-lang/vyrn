@@ -31,9 +31,10 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::any;
 use vyrn_frontend::ast::{Arg, Body, Bound, Function, Head, Intrinsic, Name, Norm, Program, Type};
@@ -59,11 +60,11 @@ const TAG: &str = "stdrows16";
 pub struct Given {
     /// By linked name: the row of each function of the program whose module's
     /// entry holds one, the given functions and a std module's impl methods.
-    rows: HashMap<Name, Stored>,
+    rows: QuickMap<Name, Stored>,
     /// By linked name: the row of each instance of a given generic function,
     /// with its type arguments. The entries of the modules whose given bodies
     /// call them hold these.
-    instances: HashMap<Name, Vec<(Vec<Bound>, Stored)>>,
+    instances: QuickMap<Name, Vec<(Vec<Bound>, Stored)>>,
     /// The function values the given bodies store and pass.
     pub(crate) sources: Vec<StoredSource>,
     /// The types that enter an `any P` in the given bodies, with `P`.
@@ -99,7 +100,7 @@ impl Given {
             .collect();
         // A module whose closed entry the load lacked has its own load write
         // both entries, once.
-        let mut fresh: HashMap<&str, Arc<Entry>> = HashMap::new();
+        let mut fresh: QuickMap<&str, Arc<Entry>> = QuickMap::default();
         for owner in &program.unclosed {
             fresh.insert(owner, entry(owner, program, opts, resolver, engine)?);
         }
@@ -108,10 +109,10 @@ impl Given {
         }
         let _p = vyrn_frontend::prof::phase("std rows: read");
         // Each declaration's name in `program`, by its written name and module.
-        let linked: HashMap<(&str, &str), &str> = (program.spellings.decls.iter())
+        let linked: QuickMap<(&str, &str), &str> = (program.spellings.decls.iter())
             .map(|(l, (w, m))| ((w.as_str(), m.as_str()), l.as_str()))
             .collect();
-        let mut entries: BTreeMap<&str, (Arc<Entry>, HashMap<String, Name>)> = BTreeMap::new();
+        let mut entries: BTreeMap<&str, (Arc<Entry>, QuickMap<String, Name>)> = BTreeMap::new();
         for f in &given {
             let m = f.module.as_deref().expect("a given function is imported");
             let owner = loader::generated_importer(m).unwrap_or(m);
@@ -120,7 +121,7 @@ impl Given {
                     Some(e) => e,
                     None => entry(owner, program, opts, resolver, engine)?,
                 };
-                let names: HashMap<String, Name> = (e.homes())
+                let names: QuickMap<String, Name> = (e.homes())
                     .filter_map(|(own, w, m)| {
                         // A short function is linked under its full one's name.
                         let to = short_or_full(w, |f| linked.get(&(f, m)).copied().unwrap_or(f));
@@ -267,7 +268,7 @@ impl Given {
 }
 
 /// The calls out of a body, each callee with its solved type parameters.
-type Calls = Vec<(String, HashMap<String, Bound>)>;
+type Calls = Vec<(String, QuickMap<String, Bound>)>;
 
 /// The name an entry keeps the row of `f` under: as its module wrote it. A short function
 /// ([`vyrn_frontend::ast::short_name`]) has a row of its own beside its full one's.
@@ -284,7 +285,7 @@ fn short_or_full<'a>(f: &'a str, to: impl Fn(&'a str) -> &'a str) -> Cow<'a, str
 }
 
 /// Renames `n` to the name `names` gives it, if any.
-fn rename(names: &HashMap<String, Name>, n: &mut dyn Spelt) {
+fn rename(names: &QuickMap<String, Name>, n: &mut dyn Spelt) {
     if let Some(to) = names.get(n.text()) {
         n.set(to);
     }
@@ -336,7 +337,7 @@ thread_local! {
     /// The entries this thread read or wrote, by key: the cache key, or the
     /// module and its text hash where `VYRN_NO_GEN_CACHE` keys no file. Either
     /// names the module and its text, so an entry here is never stale.
-    static ENTRIES: RefCell<HashMap<String, Arc<Entry>>> = RefCell::new(HashMap::new());
+    static ENTRIES: RefCell<QuickMap<String, Arc<Entry>>> = RefCell::new(QuickMap::default());
 }
 
 /// The entry of std module `owner` as `program` links it: kept, read or
@@ -633,7 +634,7 @@ impl Entry {
         let mut calls: Vec<StoredCall> = (rows.values().flat_map(BTreeMap::values))
             .flat_map(|s: &Stored| s.judgment.calls.iter().cloned())
             .collect();
-        let mut met = std::collections::HashSet::new();
+        let mut met = vyrn_frontend::hash::QuickSet::default();
         while let Some((callee, subst)) = calls.pop() {
             let Some((_, f)) = by_name.get(callee.as_str()).copied() else {
                 continue;
@@ -849,7 +850,7 @@ impl Entry {
 /// Keeps the first of each run of equal sources, in their order.
 fn once_each(sources: &mut Vec<StoredSource>) {
     let keep: Vec<bool> = {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = vyrn_frontend::hash::QuickSet::default();
         sources.iter().map(|s| seen.insert(s)).collect()
     };
     let mut keep = keep.into_iter();
@@ -984,7 +985,7 @@ impl Written {
 #[derive(Default)]
 struct Enc<'a> {
     out: String,
-    ids: HashMap<&'a str, usize>,
+    ids: QuickMap<&'a str, usize>,
     names: Vec<&'a str>,
 }
 

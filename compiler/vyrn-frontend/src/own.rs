@@ -4,7 +4,7 @@
 //! where. Nodes are keyed by [`NodeId`], which a clone keeps.
 
 use crate::ast::{NodeMap, NodeSet};
-use std::collections::HashMap;
+use crate::hash::QuickMap;
 
 use crate::ast::*;
 use crate::declared::Owned;
@@ -135,16 +135,16 @@ pub enum Bucket {
 pub struct Ownership {
     /// Per function, every `let` in source order and its fate, written by the
     /// placer. Empty without a placer and for a body the core does not lower.
-    pub memory: HashMap<FnId, Vec<MemoryRow>>,
+    pub memory: QuickMap<FnId, Vec<MemoryRow>>,
     /// The table this analysis decided with, so an explicit `drop x` asks the
     /// same question as the automatic path.
     pub proto: Owned,
     /// Per function, every release step in run order, grouped by
     /// [`Release::site`].
-    pub releases: HashMap<FnId, Vec<Release>>,
+    pub releases: QuickMap<FnId, Vec<Release>>,
     /// The names a call reads as a user projection
     /// ([`crate::project::place_names`]), which the core reads as element reads.
-    pub place_names: std::collections::HashSet<String>,
+    pub place_names: crate::hash::QuickSet<String>,
     /// See [`crate::declared::ArgCaps`].
     pub arg_caps: crate::declared::ArgCaps,
     /// What the kernel decided over the placer's first build of each body,
@@ -173,7 +173,7 @@ pub struct Ownership {
 /// Per frame ([`crate::core::Body::id`]), each callee name that may store
 /// into module state, with the globals it may store into. The kernel ends a
 /// borrow of one of them at the call.
-pub type StateCallees = HashMap<FnId, StateRow>;
+pub type StateCallees = QuickMap<FnId, StateRow>;
 
 /// One frame's callees that may store into module state.
 pub type StateRow = Vec<StateCall>;
@@ -216,7 +216,7 @@ pub struct EdgeRow {
 pub struct Placed {
     /// `(switch site, arm) -> [(binder, holes)]`: the payload binders still
     /// held where their arm ends.
-    pub arms: HashMap<(NodeId, u32), Vec<(String, Vec<String>)>>,
+    pub arms: QuickMap<(NodeId, u32), Vec<(String, Vec<String>)>>,
     /// Per join node, the releases one edge owes because another edge took
     /// the name. A sub-place row is spelled `d.line`.
     pub edges: NodeMap<Vec<EdgeRow>>,
@@ -240,15 +240,15 @@ pub fn analyze(program: &Program, record: std::sync::Arc<crate::checker::Recorde
     let proto = Owned::new(program);
     drop(ps);
     Ownership {
-        memory: HashMap::new(),
+        memory: QuickMap::default(),
         proto,
         // Only the placer writes release rows.
-        releases: HashMap::new(),
+        releases: QuickMap::default(),
         place_names: crate::project::place_names(program),
         arg_caps: crate::declared::ArgCaps::new(program),
         placed: Placed::default(),
         record,
-        state_callees: HashMap::new(),
+        state_callees: QuickMap::default(),
         copied: Vec::new(),
         owned: Vec::new(),
         ruled: Vec::new(),

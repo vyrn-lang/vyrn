@@ -19,7 +19,7 @@
 //! declaration; the loader stamps no site onto it (see [`crate::loader`]'s
 //! runtime-module rule), so every engine prints the same bytes.
 
-use std::collections::{HashMap, HashSet};
+use crate::hash::{QuickMap, QuickSet};
 
 use crate::ast::{
     Arg, BinOp, Binder, Block, Bound, CallForm, ContractMemberKind, Expr, Field, Function, Head,
@@ -62,7 +62,7 @@ pub fn rule_name(name: &str, k: usize) -> String {
 /// The places in [`crate::types::predicate_binds`] of what `rule` reads of a record base, or
 /// the value's own place: what its function takes.
 pub fn rule_reads(decl: &TypeDecl, rule: &Expr) -> Vec<usize> {
-    let mut named = HashSet::new();
+    let mut named = QuickSet::default();
     crate::ast::each_expr_in(rule, &mut |e| {
         if let Expr::Var { name, .. } = e {
             named.insert(name.clone());
@@ -113,7 +113,7 @@ fn pred_args(decl: &TypeDecl, value: Expr) -> Vec<Expr> {
 /// to every pass.
 ///
 /// `asked` names the types whose rules a generated function asks one at a time.
-pub fn constructors(types: &[TypeDecl], asked: &HashSet<String>) -> Vec<Function> {
+pub fn constructors(types: &[TypeDecl], asked: &QuickSet<String>) -> Vec<Function> {
     // Stable, so a name declared twice ends on its last declaration, which
     // stands as it does in a table by name.
     let mut by_name: Vec<&TypeDecl> = types.iter().collect();
@@ -166,7 +166,7 @@ pub fn constructors(types: &[TypeDecl], asked: &HashSet<String>) -> Vec<Function
 }
 
 /// The types whose rules `fns` ask one at a time, by [`rule_name`].
-pub fn asked(fns: &[Function]) -> HashSet<String> {
+pub fn asked(fns: &[Function]) -> QuickSet<String> {
     let mut names = Vec::new();
     for f in fns {
         f.body.spelled(&mut names);
@@ -184,7 +184,7 @@ fn read_params(decl: &TypeDecl) -> Vec<TypeParam> {
 
 /// The type parameters of `decl` that `over` names.
 fn solved_params(decl: &TypeDecl, over: &Type) -> Vec<TypeParam> {
-    let mut solved = HashMap::new();
+    let mut solved = QuickMap::default();
     crate::types::solve_param(over, over, &mut solved);
     (decl.type_params.iter())
         .filter(|p| solved.contains_key(&p.name))
@@ -354,7 +354,7 @@ crate::body_scope_descent!(RecordVisit, record_block, record_stmt, record_expr, 
 /// at each site the visitor reaches.
 struct RecordForms<'a> {
     /// Each declared record, literal type and alias of a number, by name.
-    decls: HashMap<&'a str, &'a Type>,
+    decls: QuickMap<&'a str, &'a Type>,
     fresh: Numbering,
 }
 
@@ -400,7 +400,7 @@ impl<'a> RecordForms<'a> {
         let Some(shape) = self.fields(&f.name) else {
             return;
         };
-        let mut named: HashMap<&str, &Binder> =
+        let mut named: QuickMap<&str, &Binder> =
             f.fields.iter().map(|n| n.as_str()).zip(&f.binds).collect();
         if named.len() != f.fields.len() {
             return;
@@ -439,7 +439,7 @@ impl RecordVisit for RecordForms<'_> {
         self.fields(name).is_some() || self.number(name).is_some()
     }
 
-    fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &mut Expr, locals: &QuickSet<String>) -> bool {
         if let Expr::Call {
             form: crate::ast::CallForm::Plain,
             name,
@@ -531,7 +531,7 @@ pub fn record_forms(program: &mut Program, at: usize) {
     // The rules are taken out, so the pass rewrites them and reads the types.
     let mut decls = std::mem::take(&mut program.type_decls);
     let mut rules: Vec<_> = decls.iter_mut().map(|d| d.predicate.take()).collect();
-    let mut named = HashMap::with_capacity(decls.len());
+    let mut named = QuickMap::with_capacity_and_hasher(decls.len(), Default::default());
     for (d, rule) in decls.iter().zip(&rules) {
         if matches!(
             (&d.base, rule),
@@ -556,14 +556,14 @@ pub fn record_forms(program: &mut Program, at: usize) {
     let blocks = program.tests.iter_mut().map(|t| &mut t.body);
     let blocks = blocks.chain(program.benches.iter_mut().map(|b| &mut b.body));
     for b in blocks.filter(|_| whole) {
-        record_block(b, &mut HashSet::new(), &mut forms);
+        record_block(b, &mut QuickSet::default(), &mut forms);
     }
     let bare = program.globals.iter_mut().map(|g| &mut g.init);
     for e in bare
         .chain(rules.iter_mut().flatten().map(|r| &mut **r))
         .filter(|_| whole)
     {
-        record_expr(e, &HashSet::new(), &mut forms);
+        record_expr(e, &QuickSet::default(), &mut forms);
     }
     for (d, rule) in decls.iter_mut().zip(rules) {
         d.predicate = rule;
@@ -615,14 +615,14 @@ fn write_aliases_out(program: &mut Program) {
         }
         false
     };
-    let whole: HashMap<String, TypeDecl> = (program.type_decls.iter())
+    let whole: QuickMap<String, TypeDecl> = (program.type_decls.iter())
         .filter(|d| {
             (generic(d) && names(d) || d.type_bounds.is_empty() && record(d))
                 && !names_type(d, &d.name, &types)
         })
         .map(|d| (d.name.clone(), d.clone()))
         .collect();
-    let vectors: HashMap<String, TypeDecl> = (program.type_decls.iter())
+    let vectors: QuickMap<String, TypeDecl> = (program.type_decls.iter())
         .filter(|d| names(d) && crate::vector::of(&d.base).is_some())
         .map(|d| (d.name.clone(), d.clone()))
         .collect();
@@ -643,7 +643,7 @@ fn write_aliases_out(program: &mut Program) {
             *t = base;
         }
     });
-    let records: HashMap<String, TypeDecl> = (program.type_decls.iter())
+    let records: QuickMap<String, TypeDecl> = (program.type_decls.iter())
         .filter(|d| whole.contains_key(&d.name) && matches!(d.base, Type::App(Head::Decl(_), _)))
         .map(|d| (d.name.clone(), d.clone()))
         .collect();
@@ -654,12 +654,12 @@ fn write_aliases_out(program: &mut Program) {
 
 /// Makes `Ids { .. }` and `Ids.of(x)` the literal and the call of the record
 /// that the alias `Ids` names.
-fn build_by_alias(program: &mut Program, aliases: &HashMap<String, TypeDecl>) {
+fn build_by_alias(program: &mut Program, aliases: &QuickMap<String, TypeDecl>) {
     let record = |n: &str| match &aliases.get(n)?.base {
         Type::App(Head::Decl(r), args) => Some((r.to_string(), args)),
         _ => None,
     };
-    let owned: HashSet<String> = (program.functions.iter())
+    let owned: QuickSet<String> = (program.functions.iter())
         .filter(|f| crate::ast::owner_of(&f.name).is_some())
         .map(|f| f.name.to_string())
         .collect();
@@ -695,7 +695,7 @@ fn build_by_alias(program: &mut Program, aliases: &HashMap<String, TypeDecl>) {
 
 /// Makes `Vec4.splat(x)` the call `Simd<Float32, 4>.splat(x)`, for each alias of a
 /// vector: no other type of the compiler's has functions.
-fn call_by_alias(program: &mut Program, vectors: &HashMap<String, TypeDecl>) {
+fn call_by_alias(program: &mut Program, vectors: &QuickMap<String, TypeDecl>) {
     let mut call = |e: &mut Expr| {
         let Expr::Call {
             form,
@@ -798,7 +798,7 @@ pub fn name_unions(program: &mut Program) {
                 (d.base, d.predicate) = (of.base, of.predicate);
             }
         }
-        let mut known: HashSet<String> = (program.type_decls.iter())
+        let mut known: QuickSet<String> = (program.type_decls.iter())
             .map(|d| d.name.clone())
             .collect();
         let mut made: Vec<TypeDecl> = Vec::new();
@@ -1046,8 +1046,8 @@ fn bounded(
     tps: &mut [TypeParam],
     bounds: &mut crate::ast::Bounds,
     decls: &[TypeDecl],
-) -> HashSet<String> {
-    let mut named = HashSet::new();
+) -> QuickSet<String> {
+    let mut named = QuickSet::default();
     for tp in tps.iter_mut().filter(|tp| tp.kind == Kind::Type) {
         let Some([b]) = bounds.get(&tp.name).map(Vec::as_slice) else {
             continue;
@@ -1062,7 +1062,7 @@ fn bounded(
 }
 
 /// Writes each type argument `N` of `named` in `args` as the constant `N`.
-fn const_args(args: &mut [Arg], named: &HashSet<String>) {
+fn const_args(args: &mut [Arg], named: &QuickSet<String>) {
     for a in args {
         if let Arg::Type(Type::Param(n)) = a {
             if named.contains(n.as_str()) {
@@ -1073,7 +1073,7 @@ fn const_args(args: &mut [Arg], named: &HashSet<String>) {
 }
 
 /// [`const_args`] on the arguments of `t`, a type application.
-fn applied(t: &mut Type, named: &HashSet<String>) {
+fn applied(t: &mut Type, named: &QuickSet<String>) {
     if let Type::App(_, args) = t {
         const_args(args, named);
     }
@@ -1111,7 +1111,7 @@ pub const HOLE: &str = "hole";
 /// where the module of `T` declares it. Any other hole stays the `@value(e)`
 /// the parser wrote.
 fn tag_holes(program: &mut Program) {
-    let makers: HashMap<&str, &str> = (program.functions.iter())
+    let makers: QuickMap<&str, &str> = (program.functions.iter())
         .filter_map(|f| {
             let written = program.spellings.written(&f.name);
             crate::ast::owner_of(written).filter(|(_, n)| *n == HOLE)?;
@@ -1124,7 +1124,7 @@ fn tag_holes(program: &mut Program) {
     if makers.is_empty() {
         return;
     }
-    let tags: HashMap<String, String> = (program.functions.iter())
+    let tags: QuickMap<String, String> = (program.functions.iter())
         .filter_map(|f| {
             let [_, holes] = &f.params[..] else {
                 return None;
@@ -2173,14 +2173,14 @@ fn value_ctors(program: &mut Program) {
                 _ => false,
             })
     };
-    let made: HashMap<String, TypeDecl> = (program.type_decls.iter())
+    let made: QuickMap<String, TypeDecl> = (program.type_decls.iter())
         .filter(|d| makes(d))
         .map(|d| (d.name.clone(), d.clone()))
         .collect();
     if made.is_empty() {
         return;
     }
-    let declared: HashSet<String> = program.type_decls.iter().map(|d| d.name.clone()).collect();
+    let declared: QuickSet<String> = program.type_decls.iter().map(|d| d.name.clone()).collect();
     let mut wanted: Vec<(String, bool)> = Vec::new();
     let mut fresh = Numbering::unit(program.units);
     crate::project::walk_program(program, &mut |e| {
@@ -2281,7 +2281,7 @@ pub fn valued_param(f: &Function, p: &Param) -> bool {
 }
 
 /// The constructor [`value_ctors`] appends for `d`: checked, or `fallible`.
-fn value_ctor_fn(d: &TypeDecl, fallible: bool, declared: &HashSet<String>) -> Function {
+fn value_ctor_fn(d: &TypeDecl, fallible: bool, declared: &QuickSet<String>) -> Function {
     let line = d.line;
     let mut type_params: Vec<TypeParam> = Vec::new();
     let mut param = |n: &str| {
@@ -2401,9 +2401,9 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
     if !program.type_decls.iter().any(valued) {
         return Vec::new();
     }
-    let declared: HashSet<String> = program.type_decls.iter().map(|d| d.name.clone()).collect();
+    let declared: QuickSet<String> = program.type_decls.iter().map(|d| d.name.clone()).collect();
     for d in &mut program.type_decls {
-        let mut free = HashSet::new();
+        let mut free = QuickSet::default();
         for tp in &mut d.type_params {
             if let Kind::Value(ty) = &mut tp.kind {
                 free_params(ty, &declared);
@@ -2482,7 +2482,7 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
             return;
         };
         if let Some(d) = kinds.decls.get(name.as_str()).filter(|d| valued(d)) {
-            let base = erased_base(d, args, &HashMap::new());
+            let base = erased_base(d, args, &QuickMap::default());
             let name = crate::rules::DeclName(&d.name);
             refused.push((line, rule!(ValueTypePlace, name, ty = &*t)));
             *t = base;
@@ -2495,7 +2495,7 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
 /// Writes each name of a value parameter's type that no declaration
 /// declares, below the type's head, as a type parameter: `T` in
 /// `xs: Array<T>`, which the argument's type fixes.
-fn free_params(ty: &mut Type, declared: &HashSet<String>) {
+fn free_params(ty: &mut Type, declared: &QuickSet<String>) {
     if matches!(ty, Type::Named(_)) {
         return;
     }
@@ -2508,8 +2508,8 @@ fn free_params(ty: &mut Type, declared: &HashSet<String>) {
 /// The base of `d` applied to `args`: its type and constant parameters
 /// replaced, its value parameters dropped, and each name its arguments'
 /// types fix replaced as `solved` solves it.
-fn erased_base(d: &TypeDecl, args: &[Arg], solved: &HashMap<String, crate::types::Bound>) -> Type {
-    let subst: HashMap<String, crate::types::Bound> = (d.type_params.iter().zip(args))
+fn erased_base(d: &TypeDecl, args: &[Arg], solved: &QuickMap<String, crate::types::Bound>) -> Type {
+    let subst: QuickMap<String, crate::types::Bound> = (d.type_params.iter().zip(args))
         .filter(|(tp, _)| !matches!(tp.kind, Kind::Value(_)))
         .map(|(tp, a)| (tp.name.clone(), a.clone().into()))
         .chain(solved.iter().map(|(n, a)| (n.clone(), a.clone())))
@@ -2543,7 +2543,7 @@ fn erase_site(
         Ok(erased) => erased,
         Err(r) => {
             refused.push((line, r));
-            (erased_base(d, args, &HashMap::new()), None)
+            (erased_base(d, args, &QuickMap::default()), None)
         }
     };
     let mut open = false;
@@ -2697,7 +2697,7 @@ fn erase_fields(d: &mut TypeDecl, kinds: &Kinds, refused: &mut Vec<(usize, Rule)
 /// parameter whose kind is a protocol, as `m: Contains`, that protocol and
 /// its impls, the program's and std/types/builtins'.
 struct Kinds {
-    decls: HashMap<String, TypeDecl>,
+    decls: QuickMap<String, TypeDecl>,
     protocols: Vec<ProtocolDecl>,
     impls: Vec<ImplBlock>,
 }
@@ -2757,7 +2757,7 @@ impl Kinds {
             });
             t
         };
-        let mut solved = HashMap::new();
+        let mut solved = QuickMap::default();
         crate::types::solve_param(&generic(&imp.ty), ty, &mut solved);
         let mut out = Vec::new();
         for (a, _) in &p.assoc {
@@ -2810,10 +2810,10 @@ fn value_site(
         let (want, got) = (d.type_params.len(), args.len());
         return Err(rule!(TypeArity, name, want, got));
     }
-    let subst: HashMap<String, crate::types::Bound> = (d.type_params.iter().zip(args))
+    let subst: QuickMap<String, crate::types::Bound> = (d.type_params.iter().zip(args))
         .map(|(tp, a)| (tp.name.clone(), a.clone().into()))
         .collect();
-    let (mut places, mut solved) = (HashMap::new(), HashMap::new());
+    let (mut places, mut solved) = (QuickMap::default(), QuickMap::default());
     for (i, (tp, a)) in d.type_params.iter().zip(args).enumerate() {
         let Kind::Value(kind) = &tp.kind else {
             continue;
@@ -2863,7 +2863,7 @@ fn value_site(
                 solved.extend(fixed.into_iter().map(projected));
                 continue;
             }
-            let mut free = HashMap::new();
+            let mut free = QuickMap::default();
             crate::types::solve_param(&kind, &aty, &mut free);
             if !crate::types::assignable(&aty, &crate::types::substitute(&kind, &free), decls) {
                 let (i, got, want) = (i + 1, format!("a value of `{aty}`"), &tp.kind);
@@ -2909,7 +2909,7 @@ fn fieldless<'d>(decls: &'d [TypeDecl], d: &'d TypeDecl) -> Option<Vec<&'d str>>
 /// A parameter of the same name shadows a `let`, and a `let mut` is state,
 /// never a constant.
 fn named_consts(program: &mut Program) {
-    let mut env = HashMap::new();
+    let mut env = QuickMap::default();
     // The value of held state is not its initializer's.
     let fixed = |g: &&crate::ast::GlobalDecl| !g.mutable && g.held.is_none();
     for g in program.globals.iter().filter(fixed) {
@@ -2923,7 +2923,7 @@ fn named_consts(program: &mut Program) {
     for d in &program.type_decls {
         env.remove(&d.name);
     }
-    let lets: HashMap<String, i128> = (env.into_iter())
+    let lets: QuickMap<String, i128> = (env.into_iter())
         .filter_map(|(n, v)| match v {
             crate::consteval::ConstVal::Int(v) => Some((n, v.into())),
             _ => None,
@@ -2937,11 +2937,11 @@ fn named_consts(program: &mut Program) {
     let enum_kind = (fns.chain(decls).chain(impls))
         .flatten()
         .any(|tp| tp.kind == Kind::Enum);
-    let types: HashSet<String> = match enum_kind {
+    let types: QuickSet<String> = match enum_kind {
         true => program.type_decls.iter().map(|d| d.name.clone()).collect(),
-        false => HashSet::new(),
+        false => QuickSet::default(),
     };
-    let variants: HashMap<String, String> = (program.type_decls.iter())
+    let variants: QuickMap<String, String> = (program.type_decls.iter())
         .filter(|_| enum_kind)
         .filter_map(|d| Some((d, fieldless(&program.type_decls, d)?)))
         .flat_map(|(d, vs)| vs.into_iter().map(|v| (v.to_string(), d.name.clone())))
@@ -2951,7 +2951,7 @@ fn named_consts(program: &mut Program) {
             .map(|e| (e.clone(), n.to_string()))
     };
     // Where each declaration takes a case.
-    let mut kinds: HashMap<String, Vec<bool>> = HashMap::new();
+    let mut kinds: QuickMap<String, Vec<bool>> = QuickMap::default();
     let mut takes = |name: &str, tps: &[TypeParam]| {
         if tps.iter().any(|tp| tp.kind == Kind::Enum) {
             let at = tps.iter().map(|tp| tp.kind == Kind::Enum).collect();
@@ -3057,7 +3057,7 @@ fn fill_defaults(program: &mut Program) {
     // A default may leave out arguments too, so each declaration waits until
     // the ones its defaults need are whole. One that needs itself never is, and
     // a type that leaves out its arguments is refused.
-    let mut whole: HashMap<String, Vec<TypeParam>> = HashMap::new();
+    let mut whole: QuickMap<String, Vec<TypeParam>> = QuickMap::default();
     while !left.is_empty() {
         let short = |t: &Type| {
             let mut found = false;
@@ -3093,7 +3093,7 @@ fn fill_defaults(program: &mut Program) {
 }
 
 /// Writes the defaults `t` leaves out, of the declarations in `whole`.
-fn filled(t: &mut Type, whole: &HashMap<String, Vec<TypeParam>>) {
+fn filled(t: &mut Type, whole: &QuickMap<String, Vec<TypeParam>>) {
     let (name, args) = match t {
         Type::Named(n) => (&*n, &[][..]),
         Type::App(Head::Decl(n), args) => (&*n, &args[..]),
@@ -3102,7 +3102,7 @@ fn filled(t: &mut Type, whole: &HashMap<String, Vec<TypeParam>>) {
     let Some(tps) = whole.get(name.as_str()).filter(|t| t.len() > args.len()) else {
         return;
     };
-    let mut subst: HashMap<String, Bound> = (tps.iter().zip(args))
+    let mut subst: QuickMap<String, Bound> = (tps.iter().zip(args))
         .map(|(tp, a)| (tp.name.clone(), Bound::from(a.clone())))
         .collect();
     let mut all = args.to_vec();
@@ -3140,7 +3140,7 @@ impl Sites<'_> {
         for p in &mut f.params {
             self.walk(&mut p.ty, p.line);
             if let Some(c) = &mut p.clause {
-                sites_expr(c, &mut HashSet::new(), self);
+                sites_expr(c, &mut QuickSet::default(), self);
             }
         }
         self.walk(&mut f.ret, f.line);
@@ -3148,10 +3148,10 @@ impl Sites<'_> {
             self.walk(t, f.line);
         }
         if let Some(c) = &mut f.ret_clause {
-            sites_expr(c, &mut HashSet::new(), self);
+            sites_expr(c, &mut QuickSet::default(), self);
         }
         if let Some(b) = f.body.written_mut() {
-            sites_block(b, &mut HashSet::new(), self);
+            sites_block(b, &mut QuickSet::default(), self);
         }
     }
 }
@@ -3159,7 +3159,7 @@ impl Sites<'_> {
 impl TypeSites for Sites<'_> {
     const SCOPED: bool = false;
 
-    fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
+    fn stmt(&mut self, s: &mut Stmt, _: &QuickSet<String>) {
         if let Stmt::Let {
             ty: ty @ Some(_),
             clause,
@@ -3174,7 +3174,7 @@ impl TypeSites for Sites<'_> {
                 self.walk(t, *line);
             }
             if let Some(c) = clause {
-                sites_expr(c, &mut HashSet::new(), self);
+                sites_expr(c, &mut QuickSet::default(), self);
             }
         }
         // A loop's invariant writes types as a clause does.
@@ -3182,11 +3182,11 @@ impl TypeSites for Sites<'_> {
             invariant: Some(c), ..
         } = s
         {
-            sites_expr(c, &mut HashSet::new(), self);
+            sites_expr(c, &mut QuickSet::default(), self);
         }
     }
 
-    fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &mut Expr, _: &QuickSet<String>) -> bool {
         if let Some(value) = &mut self.value {
             value(e);
         }
@@ -3222,17 +3222,17 @@ pub(crate) fn each_type_in(b: &mut Block, f: &mut dyn FnMut(&mut Type)) {
     struct Whole<'f>(&'f mut dyn FnMut(&mut Type));
     impl TypeSites for Whole<'_> {
         const SCOPED: bool = false;
-        fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
+        fn stmt(&mut self, s: &mut Stmt, _: &QuickSet<String>) {
             if let Stmt::Let { ty: Some(t), .. } = s {
                 (self.0)(t);
             }
         }
-        fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+        fn expr(&mut self, e: &mut Expr, _: &QuickSet<String>) -> bool {
             e.types_mut().into_iter().for_each(|t| (self.0)(t));
             true
         }
     }
-    sites_block(b, &mut HashSet::new(), &mut Whole(f));
+    sites_block(b, &mut QuickSet::default(), &mut Whole(f));
 }
 
 /// Calls `f` on every type `program` writes, and on each part of it, outer
@@ -3274,7 +3274,7 @@ fn written_sites<'f>(
         if let Some(t) = &mut g.ty {
             walk(t, line, &mut sites);
         }
-        sites_expr(&mut g.init, &mut HashSet::new(), &mut sites);
+        sites_expr(&mut g.init, &mut QuickSet::default(), &mut sites);
     }
     for t in (program.protocols.iter_mut()).flat_map(|p| {
         p.methods
@@ -3294,6 +3294,6 @@ fn written_sites<'f>(
         }
     }
     for b in program.tests.iter_mut().chain(&mut program.benches) {
-        sites_block(&mut b.body, &mut HashSet::new(), &mut sites);
+        sites_block(&mut b.body, &mut QuickSet::default(), &mut sites);
     }
 }
