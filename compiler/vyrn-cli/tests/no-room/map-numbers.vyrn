@@ -1,0 +1,19 @@
+let mut s: Map<Int64, Array<Int64>> = [:]
+
+export extern fn step(i: Int64) { s.getOrInsert(i % 7, []).push(i) }
+
+export extern fn seen() -> String {
+    let mut out = ""
+    for k in s { out += "\{k}: \{toJson(s[k] ?? [])}, " }
+    return out
+}
+
+/// The entry is added first, then the number.
+export extern fn sound() -> Bool {
+    for k in s {
+        for n in s[k] ?? [] {
+            if n % 7 != k { return false }
+        }
+    }
+    return true
+}

@@ -1,0 +1,6 @@
+import { Ring } from "std/collections/ring"
+
+let mut s: Ring<String> = Ring.of(5)
+
+export extern fn step(i: Int64) { let gone = s.push("item \{i}") }
+export extern fn seen() -> String { return toJson(s.toArray()) }

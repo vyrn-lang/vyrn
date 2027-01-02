@@ -72,6 +72,7 @@ mod modelgate;
 mod mustuse;
 mod narrowed;
 mod net;
+mod no_room;
 mod nullish;
 mod numbers;
 mod pages;

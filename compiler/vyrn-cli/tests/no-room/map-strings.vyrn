@@ -1,0 +1,11 @@
+let mut s: Map<String, String> = [:]
+
+export extern fn step(i: Int64) {
+    if i % 4 == 3 {
+        s.remove("key \{i - 2}")
+    } else {
+        s["key \{i}"] = "value \{i}"
+    }
+}
+
+export extern fn seen() -> String { return toJson(s) }

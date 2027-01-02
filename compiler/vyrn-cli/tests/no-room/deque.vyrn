@@ -1,0 +1,14 @@
+import { Deque } from "std/collections/deque"
+
+let mut s: Deque<String> = Deque.of([])
+
+export extern fn step(i: Int64) {
+    match i % 6 {
+        0 | 1 => { s.pushFront("front \{i}") }
+        2 | 3 => { s.pushBack("back \{i}") }
+        4 => { let gone = s.popFront() }
+        _ => { let gone = s.popBack() }
+    }
+}
+
+export extern fn seen() -> String { return toJson(s.toArray()) }

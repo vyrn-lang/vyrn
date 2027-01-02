@@ -1,0 +1,19 @@
+import { Slots, Handle } from "std/collections/slots"
+
+let mut s: Slots<String> = Slots.new()
+let mut last: Array<Handle<String>> = []
+
+export extern fn step(i: Int64) {
+    if i % 3 == 2 {
+        let first = s.handles()[0]
+        let gone = s.remove(first)
+    } else {
+        let h = s.insert("item \{i}")
+    }
+}
+
+export extern fn seen() -> String {
+    let mut out = "\{s.length}: "
+    for x in s { out += "\{x}, " }
+    return out
+}
