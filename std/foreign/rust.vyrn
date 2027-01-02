@@ -1066,6 +1066,7 @@ fn pascal(name: String) -> String {
 fn lines(all: Array<String>) -> String {
     return String.join(all, "\n") + "\n"
 }
+
 /// Crates of Rust, as the project file names them.
 export type RustLibrary = {
     /// Each crate with its version, as `regex@1.13`, or with its folder, as `mine@./rust`.

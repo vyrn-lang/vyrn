@@ -2,7 +2,7 @@
 title: "WebAssembly"
 description: "Build a module, load it in a web page, and call functions between Vyrn and JavaScript."
 group: "Other systems"
-order: 9
+order: 10
 ---
 
 ## Build a module {#build}
