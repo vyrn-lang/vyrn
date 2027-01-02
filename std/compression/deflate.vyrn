@@ -7,7 +7,7 @@
 /// data need them.
 
 import { assert, assertEq } from "std/assert"
-import { Damaged, TooLarge } from "std/bytes"
+import { Damaged, TooLarge, swapped } from "std/bytes"
 import { BitReader, Lowest, first, rest } from "std/bytes/bits"
 import { min } from "std/math"
 import { isSome } from "std/option"
@@ -810,6 +810,48 @@ export fn inflate(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, Infla
         return Err(e)
     }
     return Ok(out.done())
+}
+
+/// Decompresses the zlib form (RFC 1950) of a picture's data to at most `most` bytes, and checks its
+/// header and its checksum. Bytes after the checksum say nothing.
+export to "std/graphics/png" fn unzlib(
+    data: Array<UInt8>,
+    most: Int64,
+) -> Result<Array<UInt8>, InflateError> {
+    let mut s: BitReader<Lowest> = BitReader { place: 0, end: data.length * 8 }
+    let form = s.take(data, 8)
+    let flags = s.take(data, 8)
+    // The method is 8, the window at most 32 KiB, and no dictionary comes first.
+    if form & 15 != 8 || form >> 4 > 7 || flags & 32 != 0 || (form << 8 | flags) % 31 != 0 {
+        return Err(Damaged)
+    }
+    let mut out = Output.of(min(most, data.length * 2))
+    let mut fixed = Codes { table: [], far: 0 }
+    if let Some(e) = expand(s, data, out, most, fixed) {
+        return Err(e)
+    }
+    let sum = swapped(UInt32(s.take(data, 32)))
+    let raw = out.done()
+    return if s.left() >= 0 && Int64(sum) == adler32(raw) { Ok(raw) } else { Err(Damaged) }
+}
+
+/// The checksum of the zlib form.
+export to "std/graphics/png" fn adler32(data: Array<UInt8>) -> Int64 {
+    let mut a = 1
+    let mut b = 0
+    let mut at = 0
+    while at < data.length {
+        // The sums of this many bytes fit in 64 bits.
+        let end = min(at + 65536, data.length)
+        for i in at..end {
+            a += Int64(data[i])
+            b += a
+        }
+        a = a % 65521
+        b = b % 65521
+        at = end
+    }
+    return b << 16 | a
 }
 
 /// Adds the data from `s` on to `out`, which may grow to `most` bytes, and
