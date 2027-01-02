@@ -232,7 +232,7 @@ fn handle(req: Request) -> Response {
         ("//admin/secrets", 404),
         ("//area/secrets", 404),
         ("/%2561dmin", 404),
-        ("admin", 404),
+        ("http://localhost/%61dmin", 403),
     ];
     let mut wrong = String::new();
     for (target, status) in asked {
@@ -335,6 +335,11 @@ import { Request, Response } from "std/http"
         let first = next_response(&mut c);
         assert!(first.ends_with("\r\n\r\n/a1"), "{first}");
         assert!(!first.contains("Connection:"), "{first}");
+        // An empty line between two requests is no request.
+        c.write_all(b"\r\n\r\n").expect("write");
+        c.write_all(("\r\n".to_string() + &post("/l", "0", "")).as_bytes())
+            .expect("write");
+        assert!(next_response(&mut c).ends_with("\r\n\r\n/l0"));
         // A client may ask before it sends a body.
         let asks = "POST /ask HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\
                     Expect: 100-continue\r\n\r\n";

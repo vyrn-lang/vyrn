@@ -25,6 +25,16 @@ export fn headLimit() -> Int64 {
     return 65536
 }
 
+/// Where the first request in `b` from byte `from` on starts: after the empty lines that an
+/// old client sends behind a body (RFC 9112, section 2.2).
+export fn pastLines(b: Array<UInt8>, from: Int64) -> Int64 {
+    let mut i = from
+    while i + 1 < b.length && b[i] == '\r' && b[i + 1] == '\n' {
+        i = i + 2
+    }
+    return i
+}
+
 /// The line and the headers of a request, how many bytes of body follow, and
 /// whether its connection stays open for the next one. `target` is the path and the
 /// query as the client wrote them, and `path` and `query` are those of `Request`.
@@ -149,6 +159,19 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
             return Err(malformed())
         }
     }
+    // The one place that reads a target: whoever compares the path sees this text. A
+    // server has to take one with a scheme too, as a proxy gets it (RFC 9112, section
+    // 3.2.2): the path starts after its authority, which stands for `Host`.
+    let scheme = if saysAt(text, first + 1, "http://") {
+        7
+    } else if saysAt(text, first + 1, "https://") {
+        8
+    } else {
+        0
+    }
+    let authority = first + 1 + scheme
+    let query = placeIn(text, '?', authority, second)
+    let path = if scheme == 0 { authority } else { placeIn(text, '/', authority, query) }
     let method = text.substring(0, first)
     let target = text.substring(first + 1, second)
     let version = text.substring(second + 1, top)
@@ -159,6 +182,10 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
             method: method,
             target: target,
         })
+    }
+    if !isHeader(method, "")
+            || scheme == 0 && text[path] != '/' && !(method == "OPTIONS" && target == "*") {
+        return Err(malformed())
     }
     let mut headers: Map<String, String> = [:]
     let mut at = top + 2
@@ -190,6 +217,16 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
         addHeader(headers, name, value)
         at = next
     }
+    if version == "HTTP/1.1" && !headers.has("host") {
+        return Err(malformed())
+    }
+    if scheme > 0 {
+        headers["host"] = text.substring(authority, path)
+    }
+    if version == "HTTP/1.0" {
+        // Its clients wait for no 100 (RFC 9110, section 10.1.1).
+        headers.remove("expect")
+    }
     if headers.has("transfer-encoding") {
         return Err(Refused {
             status: 501,
@@ -207,12 +244,10 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
             Some(s) => lists(s, "close"),
             None => false,
         }
-        // The one place that reads a target: whoever compares the path sees this text.
-        let mark = placeIn(text, '?', first + 1, second)
         return Ok(RequestHead {
             method: method,
-            path: urlPath(text.substring(first + 1, mark)),
-            query: if mark < second { text.substring(mark + 1, second) } else { "" },
+            path: if path == query { "/" } else { urlPath(text.substring(path, query)) },
+            query: if query < second { text.substring(query + 1, second) } else { "" },
             target: target,
             headers: headers,
             length: n,
@@ -610,7 +645,7 @@ test "a request head is its line and its headers" {
 
 /// The path and the query of the request target `target`.
 fn split(target: String) -> String {
-    let text = "GET \{target} HTTP/1.1"
+    let text = "GET \{target} HTTP/1.1\r\nhost: x"
     return match headOf(text, text.byteLength) {
         Ok(h) => "\{h.path} \{h.query}",
         Err(r) => r.why.copy(),
@@ -622,7 +657,17 @@ test "a target is a path and the query after its first question mark" {
     assertEq(split("/a?"), "/a ")
     assertEq(split("/a?b?c%61"), "/a b?c%61")
     assertEq(split("/%61/%3Fb"), "/a/%3Fb ")
-    assertEq(split("?b"), " b")
+    assertEq(split("http://A.example:80/%61?b"), "/a b")
+    assertEq(split("HTTPS://a.example?b/c"), "/ b/c")
+    assertEq(split("http://a.example"), "/ ")
+}
+
+test "a target with a scheme names the host" {
+    let text = "GET http://a.example:80/b HTTP/1.1\r\nhost: other"
+    match headOf(text, text.byteLength) {
+        Ok(h) => assertEq(h.headers["host"] ?? "", "a.example:80"),
+        Err(r) => assertEq(r.why, ""),
+    }
 }
 
 /// Whether the connection of a request stays open after its head `text`.
@@ -635,8 +680,8 @@ fn keeps(text: String) -> Bool {
 
 test "a connection stays open unless the client closes it" {
     assert(keeps("GET / HTTP/1.1\r\nhost: x"))
-    assert(keeps("GET / HTTP/1.1\r\nconnection: keep-alive"))
-    assert(!keeps("GET / HTTP/1.1\r\nconnection: x, Close"))
+    assert(keeps("GET / HTTP/1.1\r\nhost: x\r\nconnection: keep-alive"))
+    assert(!keeps("GET / HTTP/1.1\r\nhost: x\r\nconnection: x, Close"))
     assert(!keeps("GET / HTTP/1.0\r\nhost: x"))
 }
 
@@ -650,23 +695,38 @@ fn refusal(text: String) -> Int64 {
 
 test "a request two readers may read apart is refused" {
     assertEq(refusal("GET / HTTP/1.1\r\nhost: x"), 0)
+    assertEq(refusal("OPTIONS * HTTP/1.1\r\nhost: x"), 0)
+    assertEq(refusal("GET / HTTP/1.0"), 0)
+    for line in [
+        "G(T /",
+        "GE:T /",
+        "GET *",
+        "GET nope",
+        "GET ?b",
+        "CONNECT a.example:443",
+        "GET ftp://a/b",
+    ] {
+        assertEq(refusal("\{line} HTTP/1.1\r\nhost: x"), 400)
+    }
+    assertEq(refusal("GET / HTTP/1.1"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\na: b"), 400)
     assertEq(refusal("GET /"), 400)
     assertEq(refusal("GET / HTTP"), 400)
     assertEq(refusal("PRI * HTTP/2.0\r\nHost: x"), 505)
-    assertEq(refusal("GET / HTTP/1.1\r\nno colon"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\nContent-Length : 3"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\n folded: 3"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\na: b\nc: d"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\na b: c"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\nno colon"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\nContent-Length : 3"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\n folded: 3"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\na: b\nc: d"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\na b: c"), 400)
     assertEq(refusal("GET /\u{0} HTTP/1.1"), 400)
     assertEq(refusal("GET /a\tb HTTP/1.1"), 400)
     assertEq(refusal("GET /\u{7f} HTTP/1.1"), 400)
     assertEq(refusal("G\nT / HTTP/1.1"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\na: b\u{0}c"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\na: b\u{0}c"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\nHost: x\r\nhost: y"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\nContent-Length: +3"), 400)
-    assertEq(refusal("GET / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4"), 400)
-    assertEq(refusal("POST / HTTP/1.1\r\nTransfer-Encoding: chunked"), 501)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\nContent-Length: +3"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x\r\nContent-Length: 3\r\nContent-Length: 4"), 400)
+    assertEq(refusal("POST / HTTP/1.1\r\nhost: x\r\nTransfer-Encoding: chunked"), 501)
 }
 
 test "a response says its length, and a HEAD has no body" {

@@ -61,7 +61,7 @@ import { args } from "std/env"
 import { Request, Response } from "std/http"
 import {
     CloseCode, RequestHead, Refused, fromElsewhere, headEnd, headLimit, headTooLarge, isLoopback,
-    malformed, misnamed, parseHead, part, responseBytes, streamBytes,
+    malformed, misnamed, parseHead, part, pastLines, responseBytes, streamBytes,
 } from "std/web/http-messages"
 import { NetError, askSocket, lookupHost, netReply } from "std/sockets"
 import { Fields, field, fieldBytes, fieldIs, fieldText } from "std/runtime/host-fields"
@@ -555,6 +555,7 @@ fn converse(
     let mut wait = exchanging(c, limit)
     let idle = exchanging(c, servers[s].limits.idle)
     while !stopping {
+        first.at = pastLines(first.bytes, first.at)
         if first.at == first.bytes.length {
             held[h].idle = true
             first = Input { bytes: await exchange(wait, line, out), at: 0 }
@@ -563,7 +564,11 @@ fn converse(
                 return
             }
             wait = idle.copy()
-        } else if out.length > 0 {
+            out = []
+            line = ""
+            continue
+        }
+        if out.length > 0 {
             printError(line)
             if !await send(c, out) {
                 return
