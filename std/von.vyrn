@@ -290,6 +290,9 @@ fn readNumber(p: modify VonP, sign: String) -> Result<Von, String> {
     }
     bump(p)
     if isFloat {
+        if !fitsFloat(raw) {
+            return Err("line \{nline}, col \{ncol}: `\{sign}\{raw}` \{noFloatHolds()}")
+        }
         return Ok(VFloat(sign + raw))
     }
     if !fitsInteger(sign + raw) {
@@ -306,6 +309,19 @@ fn fitsInteger(raw: String) -> Bool {
 
 fn noIntegerHolds() -> String {
     return "is an integer no Vyrn type holds, from -9223372036854775808 to 18446744073709551615"
+}
+
+/// Whether `Float64` holds the decimal number `raw`. A larger one would load as `inf`, which
+/// has no spelling in VON.
+fn fitsFloat(raw: String) -> Bool {
+    return match Float64.parse(raw) {
+        Some(n) => n - n == 0.0,
+        None => false,
+    }
+}
+
+fn noFloatHolds() -> String {
+    return "is past the largest `Float64`, 1.7976931348623157e308"
 }
 
 /// The line on which the record already carries `name`, or `-1`. `seen` is the
@@ -923,7 +939,7 @@ fn numberOk(raw: String, kind: String) -> Bool {
             return false
         }
     }
-    return i > intEnd && i == ba.length
+    return i > intEnd && i == ba.length && fitsFloat(raw)
 }
 
 /// A `VInt` or `VFloat`'s raw text; panics if it is not a VON number. The
@@ -933,7 +949,7 @@ fn emitNumber(kind: String, raw: String) -> String {
     if numberOk(raw, kind) == false {
         panic(
             "von: `" + raw + "` is not a usable " + kind
-                + " \u{2014} a `VInt`/`VFloat` holds the RAW text of a decimal literal (an optional `-`, then digits with no leading zero, for an integer one that `Int64` or `UInt64` holds, and for a float a `.` and more digits, an exponent, or both); VON has no hex and no digit separator",
+                + " \u{2014} a `VInt`/`VFloat` holds the RAW text of a decimal literal (an optional `-`, then digits with no leading zero, for an integer one that `Int64` or `UInt64` holds, and for a float a `.` and more digits, an exponent, or both, up to the largest `Float64`); VON has no hex and no digit separator",
         )
     }
     return raw.copy()
@@ -1198,6 +1214,9 @@ fn isFloatText(raw: String) -> Bool {
 /// A JSON number, written `raw`, as the VON value of the same text.
 fn vonNumber(raw: String) -> Result<Von, String> {
     if isFloatText(raw) {
+        if !fitsFloat(raw) {
+            return Err(": `\{raw}` \{noFloatHolds()}")
+        }
         return Ok(VFloat(raw.copy()))
     }
     if !fitsInteger(raw) {
@@ -1508,6 +1527,10 @@ fn refused() -> Array<Case> {
             answer: "line 2, col 3: expected `,` or `]` in the array, found `.`",
         },
         Case {
+            text: "[1.7976931348623157e308, -1e309]",
+            answer: "line 2, col 27: `-1e309` is past the largest `Float64`, 1.7976931348623157e308",
+        },
+        Case {
             text: "18446744073709551616",
             answer: "line 2, col 1: integer literal out of range: 18446744073709551616",
         },
@@ -1680,6 +1703,15 @@ test "the conversion refuses what VON has no spelling for" {
             },
         ])),
         "ERR: n: `18446744073709551616` is an integer no Vyrn type holds, from -9223372036854775808 to 18446744073709551615",
+    )
+    assertEq(
+        converted(JObj([
+            JsonField {
+                key: "n",
+                value: JNum(JsonNumber.parse("1e309") ?? JsonNumber.of(0)),
+            },
+        ])),
+        "ERR: n: `1e309` is past the largest `Float64`, 1.7976931348623157e308",
     )
     let twice = JObj([
         JsonField { key: "a", value: JBool(true) },
