@@ -368,7 +368,8 @@ export to "std/i18n" fn written(
     least: Int64,
     sign: String,
 ) -> String {
-    let zero = isZero(a)
+    // A NaN is neither above zero nor below it.
+    let zero = isZero(a) || a.whole == "NaN"
     let digits = if isNumber(a) { grouped(a, m, least) } else { a.whole.copy() }
     let minus = a.negative
         && sign != "never"
@@ -493,6 +494,8 @@ test "the sign follows the option" {
     assertEq(written(amount("-0.0"), marks(3, 3, 1), signs(), 1, "auto"), "-0")
     assertEq(written(amount("-0.0"), marks(3, 3, 1), signs(), 1, "negative"), "0")
     assertEq(written(amount("-5"), marks(3, 3, 1), signs(), 1, "never"), "5")
+    assertEq(written(amount("NaN"), marks(3, 3, 1), signs(), 1, "exceptZero"), "NaN")
+    assertEq(written(amount("inf"), marks(3, 3, 1), signs(), 1, "exceptZero"), "+\u{221e}")
 }
 
 test "the operands are those of the digits shown" {
