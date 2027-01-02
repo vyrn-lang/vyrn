@@ -466,7 +466,19 @@ fn wholes() -> Vec<(String, Function)> {
     all.extend(scaled());
     all.push(("a loop with two ways back".into(), turns()));
     all.push(("locals over a call".into(), crossing()));
-    all.extend((0..300).map(|n| (format!("a mix of work done twice, {n}"), Mix(n).function())));
+    all.extend((0..300).map(|n| {
+        (
+            format!("a mix of work done twice, {n}"),
+            Mix::few(n).function(),
+        )
+    }));
+    let many = |n| {
+        (
+            format!("a mix with calls and many locals, {n}"),
+            Mix::many(n).function(),
+        )
+    };
+    all.extend((0..300).map(many));
     all.push(("a copy read after its source changed".into(), copied()));
     all
 }
@@ -517,9 +529,28 @@ fn scaled() -> Vec<(String, Function)> {
 
 /// Writes functions that work the same values out again and again, with changes of locals
 /// and memory between, in arms, blocks and loops: few locals, constants and operations.
-struct Mix(u64);
+///
+/// Or functions with calls and more locals than registers, where a local waits in a slot for
+/// what is made around a call.
+struct Mix(u64, u64);
 
 impl Mix {
+    fn few(seed: u64) -> Mix {
+        Mix(seed, 0)
+    }
+
+    fn many(seed: u64) -> Mix {
+        Mix(seed, 16)
+    }
+
+    /// One of the numbers, which stand around the count of the turns and the address.
+    fn local(&mut self) -> u32 {
+        match self.below(5 + self.1) as u32 {
+            l @ 0..5 => l,
+            l => l + 2,
+        }
+    }
+
     /// A number below `n`.
     fn below(&mut self, n: u64) -> u64 {
         self.0 = self
@@ -531,8 +562,9 @@ impl Mix {
 
     fn function(mut self) -> Function {
         // Five numbers, the count of the turns, and an address.
-        let mut f = Function::new([(4, I64), (1, I32)]);
-        for l in 2..5 {
+        let mut f = Function::new([(4, I64), (1, I32), (self.1 as u32, I64)]);
+        let more = 7..7 + self.1 as u32;
+        for l in (2..5).chain(more.clone()) {
             f.instruction(&I::LocalGet(l % 2))
                 .instruction(&I::I64Const(i64::from(l)))
                 .instruction(&I::I64Add)
@@ -544,7 +576,7 @@ impl Mix {
                 .instruction(&I::I64Store(arg(at)));
         }
         self.steps(&mut f, 0, 0);
-        for l in 1..5 {
+        for l in (1..5).chain(more) {
             f.instruction(&I::LocalGet(0))
                 .instruction(&I::I64Const(31))
                 .instruction(&I::I64Mul)
@@ -568,7 +600,7 @@ impl Mix {
             match self.below(if open < 4 { 14 } else { 8 }) {
                 0..=3 => {
                     self.value(f, 2);
-                    f.instruction(&I::LocalSet(self.below(5) as u32));
+                    f.instruction(&I::LocalSet(self.local()));
                 }
                 4 | 5 => {
                     self.address(f);
@@ -587,7 +619,7 @@ impl Mix {
                     self.condition(f, 2);
                     f.instruction(&I::If(BlockType::Empty));
                     self.value(f, 1);
-                    f.instruction(&I::LocalSet(self.below(5) as u32))
+                    f.instruction(&I::LocalSet(self.local()))
                         .instruction(&I::Br(1 + self.below(ways.into()) as u32))
                         .instruction(&I::End);
                 }
@@ -634,7 +666,7 @@ impl Mix {
         f.instruction(&I::Drop);
         self.0 = again;
         self.value(f, 2);
-        f.instruction(&I::LocalSet(self.below(5) as u32));
+        f.instruction(&I::LocalSet(self.local()));
     }
 
     /// A comparison, and in an arm its opposite, as a condition and then as a value.
@@ -654,7 +686,7 @@ impl Mix {
             }
         }
         f.instruction(&I::I64ExtendI32U)
-            .instruction(&I::LocalSet(self.below(5) as u32))
+            .instruction(&I::LocalSet(self.local()))
             .instruction(&I::End)
             .instruction(&I::End);
     }
@@ -673,8 +705,15 @@ impl Mix {
     }
 
     fn value(&mut self, f: &mut Function, deep: u32) {
+        if deep > 0 && self.1 > 0 && self.below(8) == 0 {
+            self.value(f, deep - 1);
+            self.value(f, deep - 1);
+            // The function that no call has in its place.
+            f.instruction(&I::Call(2));
+            return;
+        }
         match self.below(if deep > 0 { 9 } else { 3 }) {
-            0 | 1 => f.instruction(&I::LocalGet(self.below(5) as u32)),
+            0 | 1 => f.instruction(&I::LocalGet(self.local())),
             2 => f.instruction(&I::I64Const([0, 1, 7, -1][self.below(4) as usize])),
             3 | 4 => {
                 self.address(f);

@@ -11,8 +11,9 @@
 //! What is trusted is the `Step` itself: that it does what the body does, and
 //! that each `Suppose` in it holds of every run.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::core::check::{Raises, Site};
 use vyrn_frontend::prelude::Role;
@@ -219,7 +220,7 @@ struct Walk<'a> {
     slots: &'a [usize],
     arrays: &'a [usize],
     atoms: Vec<(ExprId, What)>,
-    atom_of: HashMap<ExprId, usize>,
+    atom_of: QuickMap<ExprId, usize>,
     seqs: Vec<(ExprId, Write)>,
     facts: Vec<(ExprId, Fact)>,
     /// How many facts, from the first, are known to agree.
@@ -230,7 +231,7 @@ struct Walk<'a> {
     /// The type of each local.
     locals: Vec<ExprId>,
     /// Each list of statements as a `Step`.
-    steps: HashMap<(*const Do, usize), ExprId>,
+    steps: QuickMap<(*const Do, usize), ExprId>,
     /// The obligation the walk shows now, the check row it is of and which of
     /// the row's facts, or of the loop's invariant's.
     ob: Ob,
@@ -253,17 +254,17 @@ struct Walk<'a> {
     /// Whether a local holds a length.
     length: &'a dyn Fn(usize) -> bool,
     /// The local each atom is a value of.
-    word_of: HashMap<usize, usize>,
+    word_of: QuickMap<usize, usize>,
     /// How many atoms and arrays there are where the body starts.
     entry: (usize, usize),
     /// The atoms a refusal spells.
     spells: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     /// The spelling of each atom a refusal must tell from another.
-    apart: HashMap<usize, String>,
+    apart: QuickMap<usize, String>,
     /// The array each term is a value of.
-    array_of: HashMap<usize, usize>,
+    array_of: QuickMap<usize, usize>,
     /// The proofs a type's bounds are read from, which a refusal leaves out.
-    typing: HashSet<ExprId>,
+    typing: QuickSet<ExprId>,
     /// The candidates among them, each by its loop.
     lost: std::collections::BTreeSet<(usize, usize)>,
     /// Whether the goal is a guessed bound of each element of an array. Most
@@ -282,7 +283,7 @@ struct Walk<'a> {
     /// The goals this leaf's search failed to show without another split,
     /// each with what its cases supposed, sorted: two cases one inside the
     /// other suppose the same in either order.
-    dead: HashSet<(ExprId, ExprId, Vec<ExprId>)>,
+    dead: QuickSet<(ExprId, ExprId, Vec<ExprId>)>,
 }
 
 type Res<T> = Option<T>;
@@ -433,27 +434,27 @@ impl<'a> Walk<'a> {
             slots,
             arrays,
             atoms: Vec::new(),
-            atom_of: HashMap::new(),
+            atom_of: QuickMap::default(),
             seqs: Vec::new(),
             facts: Vec::new(),
             quiet: 0,
             said: Said::default(),
             locals: Vec::new(),
-            steps: HashMap::new(),
+            steps: QuickMap::default(),
             failed: Vec::new(),
             met: Vec::new(),
             naming: false,
             say: c.say,
             length: c.length,
-            word_of: HashMap::new(),
+            word_of: QuickMap::default(),
             entry: (0, 0),
             spells: Default::default(),
-            apart: HashMap::new(),
-            array_of: HashMap::new(),
-            typing: HashSet::new(),
+            apart: QuickMap::default(),
+            array_of: QuickMap::default(),
+            typing: QuickSet::default(),
             tries: 0,
             supposed: Vec::new(),
-            dead: HashSet::new(),
+            dead: QuickSet::default(),
         }
     }
 

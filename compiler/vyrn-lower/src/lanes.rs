@@ -9,7 +9,8 @@
 //! may also share a [`Total`].
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+use vyrn_frontend::hash::QuickMap;
 
 use crate::fixpoint::closure;
 use crate::totals::{totals, Total};
@@ -30,7 +31,7 @@ pub type Path = (Name, Vec<String>);
 pub struct Windows<'a> {
     turn: Name,
     /// What each name of a turn is bound to, where no row writes it later.
-    lets: HashMap<Name, Rhs>,
+    lets: QuickMap<Name, Rhs>,
     /// The names a turn binds.
     inner: BTreeSet<Name>,
     /// The names a turn writes or binds.
@@ -67,7 +68,7 @@ enum Each {
 const WIDEST: i64 = 1 << 31;
 
 /// The place each name of a frame reads.
-pub type Reads = HashMap<Name, Place>;
+pub type Reads = QuickMap<Name, Place>;
 
 /// The windows of a loop, and those of the `Lanes` loops around it.
 pub struct Nest<'a> {
@@ -177,7 +178,7 @@ pub(crate) fn written(s: &St, f: &mut dyn FnMut(&Place)) {
 
 /// `v` as a sum of terms, each a name with its factor, or `1` for a number: through the names
 /// `lets` binds, which are those of the turn. A name of any other value is a term itself.
-fn sum(lets: &HashMap<Name, Rhs>, v: &Val, by: i64, out: &mut Vec<(i64, Val)>) {
+fn sum(lets: &QuickMap<Name, Rhs>, v: &Val, by: i64, out: &mut Vec<(i64, Val)>) {
     let add = |out: &mut Vec<(i64, Val)>, v: Val, k: i64| match out.iter_mut().find(|t| t.1 == v) {
         Some(t) => t.0 = t.0.saturating_add(k),
         None => out.push((k, v)),
@@ -222,7 +223,7 @@ impl<'a> Windows<'a> {
         for (s, _) in rows(body) {
             written(s, &mut |p| changes.extend(p.root()));
         }
-        let lets: HashMap<Name, Rhs> = (rows(body))
+        let lets: QuickMap<Name, Rhs> = (rows(body))
             .filter_map(|(s, _)| match s {
                 St::Let(n, rhs) => Some((*n, rhs.clone())),
                 _ => None,
@@ -877,7 +878,7 @@ pub(crate) fn any_row(b: &Body, test: fn(&St) -> bool) -> bool {
 /// leaves, which its arms store.
 pub(crate) fn joins(b: &Body, body: &[St]) -> BTreeSet<Name> {
     let uses = |ss: &[St]| {
-        let mut out = HashMap::new();
+        let mut out = QuickMap::default();
         for (s, _) in rows(ss) {
             s.operands(&mut |v, _| {
                 if let Val::Name(n) = v {
@@ -966,7 +967,7 @@ fn turn(b: &Body, body: &[St], lanes: Lanes, out: &mut Vec<Said>) {
     // A name from before the loop for an element of a written array: its row checked the index
     // before any turn ran, so nothing says whose element it is. Nor does anything say which
     // place a name has that an `if` or a `match` before the loop chose.
-    let mut chosen: HashMap<Name, Vec<Name>> = HashMap::new();
+    let mut chosen: QuickMap<Name, Vec<Name>> = QuickMap::default();
     for (s, _) in rows(&b.stmts) {
         if let St::Store {
             place: Place::Name(to),

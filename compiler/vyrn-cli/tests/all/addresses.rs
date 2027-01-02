@@ -42,9 +42,8 @@ fn std_checks_with_addresses_of_64_bits() {
     let dir = scratch("addresses");
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     common::copy_dir(&from, &dir);
-    let mem = dir.join("runtime/memory.vyrn");
-    replaced(&mem, "type Addr = Int32\n", "type Addr = Int64\n");
-    replaced(&mem, "type UAddr = UInt32\n", "type UAddr = UInt64\n");
+    let at = |name: &str| dir.join("runtime").join(name);
+    std::fs::copy(at("address.native.vyrn"), at("address.vyrn")).expect("the native twin");
     assert_eq!(refusals(&dir), Vec::<String>::new());
 
     // The check sees an address cut to 32 bits.

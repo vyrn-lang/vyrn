@@ -11,7 +11,8 @@
 //! Every text is self-contained and holds only the declarations it names, so a
 //! declaration added elsewhere leaves it unchanged.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+use vyrn_frontend::hash::QuickMap;
 
 /// The length from which a module is split, in bytes of wasm. A shorter one
 /// stays one file, where clang sees every call; it compiles in about 2 s.
@@ -40,7 +41,7 @@ struct Function<'a> {
 /// first holds everything but the numbered functions, which follow in order.
 pub fn parts(shared: &str, code: &str) -> Vec<String> {
     let (rest, functions) = functions(code);
-    let by_name: HashMap<&str, &Function> = functions.iter().map(|f| (f.name, f)).collect();
+    let by_name: QuickMap<&str, &Function> = functions.iter().map(|f| (f.name, f)).collect();
 
     let mut groups: Vec<Vec<&Function>> = Vec::new();
     let mut held = PART;
@@ -62,7 +63,7 @@ pub fn parts(shared: &str, code: &str) -> Vec<String> {
 
 /// The text of the functions `own`: the declarations they name, the copies of
 /// the small functions they reach through small ones, then `own`.
-fn part(shared: &str, own: &[&Function], by_name: &HashMap<&str, &Function>) -> String {
+fn part(shared: &str, own: &[&Function], by_name: &QuickMap<&str, &Function>) -> String {
     let mine: BTreeSet<&str> = own.iter().map(|f| f.name).collect();
     let mut copies = BTreeSet::new();
     // Measure: `copies` only grows, and each function enters `todo` for each

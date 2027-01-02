@@ -8,9 +8,9 @@
 //! checks the two agree); a generator sees nothing ([`Policy::generator`]).
 //! Enter through [`instantiate`]; read the outcome with [`exit_code`].
 
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use vyrn_frontend::hash::QuickMap;
 use wasmtime::{Caller, Instance, InstancePre, Linker, Memory, Module, Store};
 
 use crate::GenState;
@@ -81,11 +81,11 @@ pub struct Wasi {
     /// Each file opened under [`Policy::log_opens`], and whether to write.
     pub opened: Option<Vec<(PathBuf, bool)>>,
     console: Option<Console>,
-    files: HashMap<i32, std::fs::File>,
+    files: QuickMap<i32, std::fs::File>,
     /// A directory opened for `fd_readdir`: its entries as `(name, filetype)`,
     /// read once at the open, `.` and `..` first as the `wasmtime` CLI reports
     /// them. The cookie is an index into it.
-    dirs: HashMap<i32, Vec<(Vec<u8>, u8)>>,
+    dirs: QuickMap<i32, Vec<(Vec<u8>, u8)>>,
     next_fd: i32,
     started: std::time::Instant,
     /// Set by [`instantiate`] before `_start` runs.
@@ -133,8 +133,8 @@ impl Wasi {
             stderr: policy.capture_stderr.then(Vec::new),
             opened: policy.log_opens.then(Vec::new),
             console: policy.console.clone(),
-            files: HashMap::new(),
-            dirs: HashMap::new(),
+            files: QuickMap::default(),
+            dirs: QuickMap::default(),
             next_fd: PREOPEN_FD + 1,
             started: std::time::Instant::now(),
             mem: None,

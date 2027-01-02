@@ -795,9 +795,9 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
 
 /// The synthesized decoders, one per composite type, memoized by name.
 struct Decoders {
-    types: std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    types: vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     fns: Vec<Function>,
-    made: std::collections::HashSet<String>,
+    made: vyrn_frontend::hash::QuickSet<String>,
 }
 
 impl Decoders {
@@ -809,7 +809,7 @@ impl Decoders {
                 .map(|t| (t.name.clone(), t.clone()))
                 .collect(),
             fns: Vec::new(),
-            made: std::collections::HashSet::new(),
+            made: vyrn_frontend::hash::QuickSet::default(),
         }
     }
 
@@ -1135,7 +1135,7 @@ pub struct GenState {
     cursor: usize,
     /// The generator's declarations, so `contractOf` and `lex` are answered on
     /// this thread without the resolver.
-    types: std::sync::Arc<std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>>,
+    types: std::sync::Arc<vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>>,
     contracts: std::sync::Arc<Vec<vyrn_frontend::ast::ContractDecl>>,
     /// What the generator's reflected parameters receive, in order.
     reflected: Vec<Expr>,
@@ -1415,7 +1415,7 @@ impl GenState {
 pub fn encode(
     ty: &Type,
     lit: &Expr,
-    types: &std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    types: &vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     out: &mut Vec<Atom>,
 ) -> Result<(), String> {
     let mut shapes = Shapes::new(types);
@@ -1427,7 +1427,7 @@ pub fn encode(
 /// by name, as [`encode`] takes one from a literal.
 fn encode_rows(
     rows: Rows,
-    types: &std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    types: &vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     out: &mut Vec<Atom>,
 ) -> Result<(), String> {
     let ty = Type::Named(rows.of.into());
@@ -1484,14 +1484,14 @@ struct Case {
 /// The shapes of the types one [`encode`] meets, each resolved once however many
 /// values it has.
 struct Shapes<'a> {
-    types: &'a std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
-    at: std::collections::HashMap<Type, usize>,
+    types: &'a vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>,
+    at: vyrn_frontend::hash::QuickMap<Type, usize>,
     all: Vec<(Type, Shape)>,
 }
 
 impl<'a> Shapes<'a> {
     fn new(
-        types: &'a std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+        types: &'a vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     ) -> Shapes<'a> {
         Shapes {
             types,
@@ -2080,10 +2080,10 @@ fn wasm_engine() -> &'static wasmtime::Engine {
 }
 
 #[cfg(feature = "host")]
-fn module_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, wasmtime::Module>>
-{
+fn module_cache(
+) -> &'static std::sync::Mutex<vyrn_frontend::hash::QuickMap<String, wasmtime::Module>> {
     static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, wasmtime::Module>>,
+        std::sync::Mutex<vyrn_frontend::hash::QuickMap<String, wasmtime::Module>>,
     > = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
@@ -2141,7 +2141,7 @@ fn run_module(
 }
 
 /// A program's type declarations by name, which reflection resolves against.
-fn type_map(p: &Program) -> std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl> {
+fn type_map(p: &Program) -> vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl> {
     (p.type_decls.iter())
         .map(|t| (t.name.clone(), t.clone()))
         .collect()
@@ -2152,7 +2152,7 @@ fn type_map(p: &Program) -> std::collections::HashMap<String, vyrn_frontend::ast
 #[cfg(feature = "host")]
 struct Prepared {
     pre: wasmtime::InstancePre<wasi::Guest<()>>,
-    types: std::sync::Arc<std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>>,
+    types: std::sync::Arc<vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>>,
     contracts: std::sync::Arc<Vec<vyrn_frontend::ast::ContractDecl>>,
 }
 
@@ -2173,7 +2173,7 @@ fn prepared(
     module: &wasmtime::Module,
     program: &Program,
 ) -> Result<std::sync::Arc<Prepared>, EngineError> {
-    type Cache = std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Prepared>>>;
+    type Cache = std::sync::Mutex<vyrn_frontend::hash::QuickMap<String, std::sync::Arc<Prepared>>>;
     static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some(p) = cache.lock().ok().and_then(|c| c.get(key).cloned()) {

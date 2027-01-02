@@ -33,7 +33,7 @@ impl Hole {
 
 thread_local! {
     // ponytail: never shrinks; an editor session keeps each name it lexed.
-    static NAMES: std::cell::RefCell<std::collections::HashSet<std::sync::Arc<str>>> =
+    static NAMES: std::cell::RefCell<crate::hash::QuickSet<std::sync::Arc<str>>> =
         Default::default();
 }
 

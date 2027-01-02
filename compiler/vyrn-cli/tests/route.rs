@@ -2,9 +2,9 @@
 //! program built with `vyrn build` prints the same stdout and stderr bytes and
 //! exits with the same code as its wasm under the `wasmtime` CLI.
 //!
-//! The comparison is on raw bytes: the route writes `<out>.wasm` beside the
-//! binary and wasmtime runs that same file, so the gate holds the host
-//! (`wasi_host.c`) fixed.
+//! The comparison is on raw bytes. wasmtime runs the module of a web build, as
+//! its WASI takes no memory with 64-bit addresses, which a native program has. So
+//! the gate holds the host (`wasi_host.c`) and the width of an address.
 //!
 //! The comparisons are ignored by default. They need clang, wasmtime, and a
 //! wabt release with simde under `tools/` (or `$VYRN_WASM2C` and `$VYRN_SIMDE`).
@@ -66,6 +66,7 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
             .iter()
             .map(|(n, why)| (*n, *why))
             .chain(EXPECTED_CHECK_FAILURE.iter().map(|(n, why, _)| (*n, *why)))
+            .chain([("mallocround.vyrn", "it fills a 32-bit memory")])
             .chain(
                 WASM_ONLY
                     .iter()
@@ -83,7 +84,7 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
 
         let exe = out_dir.join(format!("{name}.exe"));
         let build = vyrn()
-            .arg("build")
+            .args(["build", "--clang"])
             .arg(path)
             .arg("-o")
             .arg(&exe)
@@ -101,7 +102,16 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
         route_cmd.args(&prog_args);
         let r = run_io(route_cmd, &dir, &stdin_fixture);
 
-        let module = exe.with_extension("wasm");
+        let module = out_dir.join(format!("{name}.web.wasm"));
+        let web = (vyrn().args(["build", "--target", "wasm"]).arg(path))
+            .arg("-o")
+            .arg(&module)
+            .output()
+            .expect("build for the web");
+        if !web.status.success() {
+            failures.push(format!("{name}: web build failed:\n{}", norm(&web.stderr)));
+            continue;
+        }
         // The `wasmtime` CLI supplies neither the host's waits nor its workers, so
         // `vyrn run` is the reference for a module that imports either.
         let hosted = std::fs::read(&module).is_ok_and(|bytes| {
@@ -167,7 +177,7 @@ fn the_examples_the_cli_cannot_run_agree_between_the_route_and_vyrn_run() {
 
         let exe = out_dir.join(format!("{name}.exe"));
         let build = vyrn()
-            .arg("build")
+            .args(["build", "--clang"])
             .arg(&path)
             .arg("-o")
             .arg(&exe)
@@ -219,7 +229,7 @@ fn wasm_opt_rewrites_the_module_and_keeps_the_output() {
         let exe = out_dir.join(name);
         let build = vyrn()
             .args(flag)
-            .arg("build")
+            .args(["build", "--clang"])
             .arg(&path)
             .arg("-o")
             .arg(&exe)
@@ -274,7 +284,7 @@ impl Fresh {
             .env("VYRN_SIMDE", &self.simde)
             .env("USERPROFILE", &home)
             .env("HOME", &home)
-            .arg("build")
+            .args(["build", "--clang"])
             .arg(path)
             .arg("-o")
             .arg(&exe)
@@ -391,7 +401,123 @@ fn main() -> Int64 {
     quick_build_is_whole(&path);
 }
 
-fn quick_build_is_whole(path: &Path) {
+/// An address that is read for the last time before a call waits in its slot, and the call
+/// saves a register there: the second `copy` of `kept` then shares its array.
+#[test]
+fn a_quick_build_keeps_what_waits_in_a_slot() {
+    if vyrn_x64::target::Arch::HERE.is_none() {
+        eprintln!("SKIP: vyrn-x64 writes no program for this machine");
+        return;
+    }
+    let dir = scratch("quick-waits");
+    let path = dir.join("waits.vyrn");
+    std::fs::write(
+        &path,
+        "import { print } from \"std/io\"
+
+type Small = {
+    a: Float64,
+    b: Float64,
+    list: Array<Int64>,
+}
+
+type Names = {
+    names: Array<String>,
+}
+
+type Large = {
+    rows: Array<Array<Int32>>,
+    one: Small,
+    two: Small,
+}
+
+type Any = Small | Names | Large
+
+fn main() -> Int64 {
+    let mut kept: Small = Small { a: 1.0, b: 1.0, list: [2] }
+    for i in 0..1 {
+        if i == 0 {
+            let mut all: Array<Any> = [Small { a: 3.5, b: 0.1, list: [i] }, Large { rows: [[Int32(3)], [Int32(0)]], one: kept.copy(), two: kept.copy() }]
+        }
+    }
+    kept.list[kept.list.length - 1] += 1
+    for i in 0..1 {
+        let lanes = Simd<Float64, 2>.of([1.0, 1.0])
+        for k in 0..2 {
+            let y = lanes.lane(k)
+            print(y)
+        }
+    }
+    print(kept.list)
+    return 0
+}
+",
+    )
+    .unwrap();
+    quick_build_is_whole(&path);
+}
+
+/// Each worker holds a memory of its own, and a computer may have many threads. A worker that
+/// gets no memory is one worker fewer: the last run leaves room for one or two.
+#[test]
+fn a_program_with_many_workers_has_memory_for_all() {
+    if vyrn_x64::target::Arch::HERE.is_none() {
+        eprintln!("SKIP: vyrn-x64 writes no program for this machine");
+        return;
+    }
+    let dir = scratch("quick-workers");
+    let path = dir.join("workers.vyrn");
+    std::fs::write(
+        &path,
+        "import { print } from \"std/io\"
+import { parallelMap } from \"std/parallel\"
+
+fn filled(n: Int64) -> Int64 {
+    let mut xs: Array<Int64> = []
+    for i in 0..n {
+        xs.push(i % 7)
+    }
+    let mut sum = 0
+    for x in xs {
+        sum += x
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let mut sizes: Array<Int64> = []
+    for i in 0..200 {
+        sizes.push(if i % 50 == 0 { 3000000 } else { 1000 + i })
+    }
+    print(parallelMap(sizes, n -> filled(n)))
+    return 0
+}
+",
+    )
+    .unwrap();
+    let built = quick_build_is_whole(&path);
+    let exe = built.join("built.exe");
+    let prints = |run: &mut Command| {
+        let out = run.output().expect("run the program");
+        assert_eq!(norm(&out.stderr), "");
+        assert!(out.status.success());
+        norm(&out.stdout)
+    };
+    let want = prints(Command::new(&exe).env("VYRN_WORKERS", "1"));
+    for many in ["64", "300"] {
+        assert_eq!(prints(Command::new(&exe).env("VYRN_WORKERS", many)), want);
+    }
+    if cfg!(target_os = "linux") {
+        let mut few = Command::new("sh");
+        few.args(["-c", "ulimit -v 40000000 && exec \"$0\""])
+            .arg(&exe);
+        assert_eq!(prints(few.env("VYRN_WORKERS", "64")), want);
+    }
+}
+
+/// Builds the program at `path` with `--quick` and holds it against `vyrn run`. Returns the
+/// folder of `built.exe`.
+fn quick_build_is_whole(path: &Path) -> Scratch {
     let dirs = [scratch("quick-one"), scratch("quick-four")];
     let build = |dir: &Path, threads: &str| {
         let exe = dir.join("built.exe");
@@ -418,6 +544,8 @@ fn quick_build_is_whole(path: &Path) {
     let own = Command::new(&one).output().expect("run the program");
     assert_eq!(norm(&own.stdout), norm(&run.stdout));
     assert_eq!(own.status.code(), run.status.code());
+    let [one, _] = dirs;
+    one
 }
 
 /// A native program names no folder of the tools it was built with.

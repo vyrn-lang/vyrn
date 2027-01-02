@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use vyrn_frontend::ast::FnId;
+use vyrn_frontend::loader::Runs;
 
 use crate::common;
 
@@ -62,30 +63,45 @@ fn std_s_proofs_are_what_the_record_holds() {
         .expect("the std tree");
     let slash = |p: &Path| p.to_string_lossy().replace('\\', "/");
     let files = common::std_files(&std);
-    let opts = vyrn_frontend::loader::LoadOptions {
+    let opts = |runs| vyrn_frontend::loader::LoadOptions {
         std_root: Some(slash(&std)),
         expansions: vyrn_frontend::project::Expansions::shared(),
+        runs,
         ..Default::default()
     };
+    // A module that names an address claims something else of it in a native program, where
+    // it has 64 bits.
+    let native: Vec<PathBuf> = (files.iter())
+        .filter(|p| {
+            let src = std::fs::read_to_string(p).expect("read a module");
+            src.contains("from \"std/runtime/address\"")
+        })
+        .cloned()
+        .collect();
+    assert!(!native.is_empty(), "no module names an address");
+    let (engine_opts, native_opts) = (opts(Runs::Engine), opts(Runs::Native));
     let engine = vyrn_genwasm::engine();
     // A load runs generators, whose own proofs depend on what the generator
     // cache holds, so every module loads before the record starts.
-    let load = |path: &PathBuf| {
+    let load = |path: &PathBuf, opts| {
         let src = std::fs::read_to_string(path).expect("read a module");
         let at = slash(path);
         let disk = &vyrn_frontend::loader::DiskResolver;
-        let loaded = vyrn_lower::load_warned(&src, &at, &opts, disk, Some(&*engine));
+        let loaded = vyrn_lower::load_warned(&src, &at, opts, disk, Some(&*engine));
         loaded.0.ok().map(|(_, world)| world)
     };
     let mut worlds = Vec::new();
-    for path in &files {
-        match load(path) {
+    let all = files.iter().map(|p| (p, &engine_opts));
+    for (path, opts) in all.chain(native.iter().map(|p| (p, &native_opts))) {
+        match load(path, opts) {
             Some(world) => worlds.push(world),
             // `std/logic` is the kernel's own and loads as no root.
             None => assert!(path.ends_with("logic.vyrn"), "{} loads", path.display()),
         }
     }
-    let programs = generic_uses(&files, &std.join("../examples"), load);
+    let examples = std.join("../examples");
+    let mut programs = generic_uses(&files, &examples, |p| load(p, &engine_opts));
+    programs.extend(generic_uses(&native, &examples, |p| load(p, &native_opts)));
     let sets = [worlds, programs];
     let prove = |set: usize| {
         let worlds = &sets[set];

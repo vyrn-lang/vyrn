@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The cross-language benchmark runner.
 
-Seven contestants per program: C, Rust, JavaScript under node and under bun,
-Vyrn native, Vyrn wasm, and Vyrn wasm after `wasm-opt -O3`. The runner builds
-every one of them, proves they all print the same bytes, and only then times
-anything.
+Eight contestants: C, Rust, Go, JavaScript under node and under bun, Vyrn
+native, Vyrn wasm, and Vyrn wasm after `wasm-opt -O3`. A program names those
+that have no entry for it. The runner builds every one of them, proves they all
+print the same bytes, and only then times anything. The web server is
+`server.py`, which this runner calls last.
 
     python run.py                      # build, verify, time, write the record
     python run.py --runs 200
@@ -38,15 +39,16 @@ methodology:
 
   - **cpu secs** — user plus kernel time of the child process, from
     `GetProcessTimes` on Windows and `wait4` elsewhere.
-    Every program here is single-threaded, so cpu under wall is idle time
-    and cpu over wall is the runtime's own threads, as node and bun show;
-    neither is hidden.
+    Every program but `allcores` is single-threaded, so cpu under wall is
+    idle time and cpu over wall is the runtime's own threads, as node, bun
+    and Go show; neither is hidden.
   - **mem** — peak working set of the child, from
     `GetProcessMemoryInfo(PeakWorkingSetSize)` on Windows, the largest of the
     timed runs, because a peak is a peak. Elsewhere it is `ru_maxrss` from
     one more run, not timed, under `peak.c`, which says why.
   - **make secs** — wall time to build that contestant's timed artifact, the
-    median of three builds. Zero for node and bun, which have no build step.
+    median of three builds, for Vyrn each of a changed copy, because an
+    unchanged program is answered from its cache. Zero for node and bun, which have no build step.
     Beside it, the build's peak memory, the median of the same three builds.
     A build is a process tree, so on Windows this is the most memory the
     whole tree committed at once, from a job object, not one process's
@@ -103,21 +105,24 @@ EXAMPLES = ROOT / "examples"
 BUILD = HARNESS / "build"                      # gitignored
 RESULTS = BENCHDIR / "results"
 
-# `vyrn-native` is the native route: the same wasm the `vyrn-wasm` leg runs,
-# through wasm2c and clang. It needs wabt and simde, which `vyrn build` finds
-# through the pin or under `tools/`. `vyrn-wasm-opt` is the `vyrn-wasm` module
-# rewritten by `vyrn --wasm-opt`, which finds wasm-opt the same way.
-CONTESTANTS = ["c", "rust", "js", "bun", "vyrn-native", "vyrn-wasm", "vyrn-wasm-opt"]
+# `vyrn-native` is `vyrn build`, whose machine code Vyrn writes itself.
+# `vyrn-clang` is the same program through wasm2c and clang, `vyrn build
+# --clang`. It needs wabt and simde, which `vyrn build` finds through the pin or
+# under `tools/`. `vyrn-wasm-opt` is the `vyrn-wasm` module rewritten by `vyrn
+# --wasm-opt`, which finds wasm-opt the same way.
+CONTESTANTS = ["c", "rust", "go", "js", "bun", "vyrn-native", "vyrn-clang", "vyrn-wasm", "vyrn-wasm-opt"]
+NATIVE = {"vyrn-native": [], "vyrn-clang": ["--clang"]}   # the flags of each native build
 
 # The two JavaScript contestants run the same `js/<name>.js`; the key names the
 # runtime. `js` stays node's key, because the committed records use it.
 JS_RUNTIMES = {"js": "node", "bun": "bun"}
+WASM = ("vyrn-wasm", "vyrn-wasm-opt")
 
 # The flags, stated rather than implied.
 #
-# `vyrn build`'s native route passes clang `-O2 -ffp-contract=off` and no
-# `-march` on the default x86-64 target
-# (`native_compile_flags` in compiler/vyrn-cli/src/main.rs). The C leg is
+# `vyrn build --clang` passes clang `-O2 -ffp-contract=off` and no `-march` on
+# the default x86-64 target (`native_compile_flags` in
+# compiler/vyrn-cli/src/main.rs), and `vyrn build` fuses no `a*b+c` either. The C leg is
 # given the same two that affect code: same optimization level, same refusal to
 # fuse `a*b+c`, same baseline ISA. Without `-ffp-contract=off` the C numbers
 # would differ from every other contestant's in the last printed digit, and the
@@ -125,6 +130,10 @@ JS_RUNTIMES = {"js": "node", "bun": "bun"}
 CFLAGS = ["-O2", "-ffp-contract=off", "-std=c11"]
 CLIBS = [] if os.name == "nt" else ["-lm"]     # after the source, as a linker wants it
 RUSTFLAGS = ["-C", "opt-level=3"]
+SQLITE = "winsqlite3" if os.name == "nt" else "sqlite3"   # the library `std/database/sqlite` uses
+
+# Vue renders with its checks for developers unless this says otherwise.
+os.environ["NODE_ENV"] = "production"
 
 
 @dataclass
@@ -144,14 +153,25 @@ class Program:
     stdin_fasta_n: int | None = None
     # When set, stdin is this committed file under examples/, at every N.
     stdin_file: str | None = None
+    # When set, stdin is `bench/<stdin_script> N`, and `stdin_file` at the fixture N.
+    stdin_script: str | None = None
     # The contestants with no entry for this program.
-    without: tuple[str, ...] = ()
+    without: tuple[str, ...] = ("go",)
+    # Where the Vyrn program is, and what else one contestant's entry consists of.
+    home: Path = EXAMPLES
+    parts: dict[str, list[str]] = field(default_factory=dict)
+    clibs: tuple[str, ...] = ()
+    # The program prints numbers of its own on stderr, `<name> <number>` each,
+    # and the record keeps their medians.
+    tells: bool = False
     note: str = ""
 
     def legs(self, want: list[str]) -> list[str]:
         return [c for c in want if c not in self.without]
 
     def stdin(self, fixture: bool) -> Path | None:
+        if self.stdin_script and not fixture:
+            return script_input(self.stdin_script, self.timing_n)
         if self.stdin_file:
             return EXAMPLES / self.stdin_file
         if self.stdin_fasta_n:
@@ -159,10 +179,10 @@ class Program:
         return None
 
 
-def arena(name: str, fixture_n: int, timing_n: int, note: str, without: tuple[str, ...] = ()) -> Program:
-    """A program of LangArena: its N is `order`, its fixture the example's recorded output."""
+def example(name: str, fixture_n: int, timing_n: int, note: str, without: tuple[str, ...] = ("go",), **more) -> Program:
+    """A program whose N is `order` and whose fixture is the example's recorded output."""
     return Program(
-        name, f"../examples/expected/{name}.stdout", fixture_n, timing_n, n_let="order", without=without, note=note
+        name, f"../examples/expected/{name}.stdout", fixture_n, timing_n, n_let="order", without=without, note=note, **more
     )
 
 
@@ -241,7 +261,7 @@ PROGRAMS: list[Program] = [
         60,
         n_let="rounds",
         stdin_file="jsondecode.stdin",
-        without=("c", "rust", "js", "bun"),
+        without=("c", "rust", "go", "js", "bun"),
         note=(
             "N is the number of passes of `fromJson` over the 344 KB of orders in "
             "examples/jsondecode.stdin, which bench/jsondecode.py writes; one "
@@ -251,21 +271,94 @@ PROGRAMS: list[Program] = [
     ),
     # From LangArena, https://github.com/kostya/LangArena. The work is the
     # original's, and each checksum is what its Rust program answers for it.
-    arena("brainfuck", 3, 6, "N is the depth of the loops; 6 is LangArena's own program"),
-    arena("matmul", 100, 1000, "N is the side of both matrices"),
-    arena("sorting", 1, 20, "N is the number of times 400,000 integers are sorted"),
-    arena("wordcount", 1, 100, "N is the number of times 50,000 words are counted"),
-    arena("lrucache", 20, 200, "N is the thousands of keys looked up and stored"),
-    arena("calculator", 1, 50, "N is the number of times 11,000 assignments are parsed and run"),
-    arena("huffman", 1, 50, "N is the number of times 1,000,000 bytes are packed and unpacked"),
-    arena("graphsearch", 1, 100, "N is the number of times each search crosses 50,000 places"),
-    arena(
+    example("brainfuck", 3, 6, "N is the depth of the loops; 6 is LangArena's own program"),
+    example("matmul", 100, 1000, "N is the side of both matrices"),
+    example("sorting", 1, 20, "N is the number of times 400,000 integers are sorted"),
+    example("wordcount", 1, 100, "N is the number of times 50,000 words are counted"),
+    example("lrucache", 20, 200, "N is the thousands of keys looked up and stored"),
+    example("calculator", 1, 50, "N is the number of times 11,000 assignments are parsed and run"),
+    example("huffman", 1, 50, "N is the number of times 1,000,000 bytes are packed and unpacked"),
+    example("graphsearch", 1, 100, "N is the number of times each search crosses 50,000 places"),
+    example(
         "jsoncoords",
         1,
         50,
         "N is the number of times 10,000 coordinates are written and read. The standard libraries "
         "of C and Rust read no JSON, so those legs are missing",
-        without=("c", "rust"),
+        without=("c", "rust", "go"),
+    ),
+    example(
+        "sha256chain",
+        1,
+        300,
+        "N is the number of times 1,000,000 bytes are hashed. SHA-256 is written out in each language: "
+        "Go, node and Bun have it built in, so those legs are missing",
+        without=("go", "js", "bun"),
+    ),
+    example(
+        "matrixlanes",
+        104,
+        1504,
+        "N is the side of both matrices. Four numbers are computed at a time, with the vector types of each "
+        "language. JavaScript has none, and Go has none that are stable",
+        without=("go", "js", "bun"),
+    ),
+    example(
+        "allcores",
+        100,
+        4000,
+        "N is the side of the picture. Each leg runs on all cores",
+        without=WASM,
+        clibs=() if os.name == "nt" else ("-pthread",),
+    ),
+    Program(
+        "measurements",
+        "../examples/expected/measurements.stdout",
+        1000,
+        5_000_000,
+        stdin_file="measurements.stdin",
+        stdin_script="measurements.py",
+        without=(),
+        note="N is the number of lines, which bench/measurements.py writes",
+    ),
+    Program(
+        "liveorders",
+        "liveorders-10.expected",
+        10,
+        1000,
+        n_let="order",
+        home=HARNESS / "vyrn",
+        without=(),
+        tells=True,
+        note=(
+            "N is the thousands of orders in memory. Each leg also states how long its steps took: the "
+            "median, the 99.9th percentile and the slowest"
+        ),
+    ),
+    Program(
+        "sqlorders",
+        "sqlorders-1.expected",
+        1,
+        600,
+        n_let="order",
+        home=HARNESS / "vyrn",
+        without=("rust", "go", *WASM),
+        clibs=("-l" + SQLITE,),
+        note="N is the thousands of orders. Vyrn and C use the system's SQLite, node and Bun the one they have built in",
+    ),
+    Program(
+        "itempage",
+        "itempage-1.expected",
+        1,
+        2500,
+        n_let="order",
+        home=HARNESS / "vyrn",
+        parts={
+            "vyrn": ["page/models.vyrn", "page/ItemRow.vyx", "page/ItemTable.vyx"],
+            "js": ["page/itempage.mjs", "page/ItemRow.vue", "page/ItemTable.vue"],
+        },
+        without=("c", "rust", "go"),
+        note="N is the number of times a page of 200 rows is made. JavaScript uses Vue, whose own size is not counted",
     ),
 ]
 
@@ -322,6 +415,7 @@ def binaries() -> dict:
         "vyrn": sha256_of(vyrn_exe()),
         "clang": sha256_of(shutil.which("clang")),
         "rustc": sha256_of(rustc),
+        "go": sha256_of(shutil.which("go")),
         "node": sha256_of(shutil.which(JS_RUNTIMES["js"])),
         "bun": sha256_of(shutil.which(JS_RUNTIMES["bun"])),
         "wasmtime": sha256_of(wasmtime_exe()),
@@ -434,6 +528,19 @@ def hardware() -> dict:
     }
 
 
+def system_sqlite() -> str:
+    """The version of the SQLite that the C and the Vyrn leg use."""
+    try:
+        import ctypes
+        import ctypes.util
+
+        lib = ctypes.CDLL(ctypes.util.find_library(SQLITE))
+        lib.sqlite3_libversion.restype = ctypes.c_char_p
+        return lib.sqlite3_libversion().decode()
+    except (OSError, TypeError, AttributeError) as e:
+        return f"unavailable ({e})"
+
+
 def environment() -> dict:
     version, sha = lock_tool("wasmtime")
     opt_version, opt_sha = lock_tool("binaryen")
@@ -454,8 +561,15 @@ def environment() -> dict:
         "hardware": hardware(),
         "clang": tool_version(["clang", "--version"]),
         "rustc": tool_version(["rustc", "-V"]),
+        "go": tool_version(["go", "version"]),
         "node": tool_version(["node", "-v"]),
         "bun": tool_version(["bun", "--version"]),
+        "vue": json.loads((HARNESS / "js" / "page" / "package.json").read_text())["dependencies"]["vue"],
+        "sqlite": {
+            "system": system_sqlite(),
+            "node": tool_version(["node", "-p", "process.versions.sqlite"]),
+            "bun": tool_version(["bun", "-p", "new (require('bun:sqlite').Database)(':memory:').query('select sqlite_version() v').get().v"]),
+        },
         "python": sys.version.split()[0],
         "vyrn": {
             "commit": commit,
@@ -477,9 +591,11 @@ def environment() -> dict:
         "flags": {
             "c": "clang " + " ".join(CFLAGS),
             "rust": "rustc " + " ".join(RUSTFLAGS),
+            "go": "go build",
             "js": "node (no build step)",
             "bun": "bun (no build step)",
-            "vyrn-native": "vyrn build (the module through wasm2c, clang -O2 -ffp-contract=off with wasm-rt)",
+            "vyrn-native": "vyrn build (Vyrn writes the machine code itself)",
+            "vyrn-clang": "vyrn build --clang (the module through wasm2c, clang -O2 -ffp-contract=off with wasm-rt)",
             "vyrn-wasm": "vyrn build --target wasm (the emitter's module, no optimizer) + wasmtime run",
             "vyrn-wasm-opt": "vyrn --wasm-opt build --target wasm (the emitter's module through wasm-opt -O3) + wasmtime run",
         },
@@ -510,11 +626,14 @@ def sh(cmd: list, **kw) -> subprocess.CompletedProcess:
 MAKE: dict[tuple[str, str], float] = {}
 MAKE_PEAK: dict[tuple[str, str], int] = {}
 BUILDS = 3
+# A run of a server takes four seconds, so the web server gets fewer.
+SERVER_RUNS = 20
 
 
-def timed_sh(key: tuple[str, str], cmd: list, **kw):
+def timed_sh(key: tuple[str, str], cmd: list, before=lambda: None, **kw):
     walls, peaks = [], []
     for _ in range(BUILDS):
+        before()
         wall, peak = build_once(cmd, **kw)
         walls.append(wall)
         if peak is not None:
@@ -555,35 +674,35 @@ def build_once(cmd: list, **kw) -> tuple[float, int | None]:
     return wall, int(info.PeakJobMemoryUsed) if held and ok else None
 
 
-def source_of(contestant: str, prog: Program) -> Path:
-    """The single source file one contestant's entry is written in.
+def source_of(contestant: str, prog: Program) -> list[Path]:
+    """The source files of one contestant's entry, the one that is run first.
 
-    The game prints one `gz` per entry and this is the file it is of. Both Vyrn
-    legs are built from the same `examples/<name>.vyrn`, so they carry the same
-    figure: what differs between them is the backend, not the program.
+    The game prints one `gz` per entry and these are the files it is of. All
+    Vyrn legs are built from the same files, so they carry the same figure:
+    what differs between them is the backend, not the program.
     """
-    if contestant == "c":
-        return HARNESS / "c" / f"{prog.name}.c"
-    if contestant == "rust":
-        return HARNESS / "rust" / f"{prog.name}.rs"
+    if contestant in ("c", "rust", "go"):
+        return [HARNESS / contestant / f"{prog.name}.{'rs' if contestant == 'rust' else contestant}"]
     if contestant in JS_RUNTIMES:
-        return HARNESS / "js" / f"{prog.name}.js"
-    return EXAMPLES / f"{prog.name}.vyrn"
+        return [HARNESS / "js" / part for part in prog.parts.get("js", [f"{prog.name}.js"])]
+    return [prog.home / f"{prog.name}.vyrn", *(prog.home / part for part in prog.parts.get("vyrn", []))]
 
 
-def artifact_of(contestant: str, prog: Program) -> Path:
-    """The file one contestant ships: its executable, its module, or for node and bun its source."""
+def artifact_bytes(contestant: str, prog: Program) -> int:
+    """The size of what one contestant ships: its executable, its module, or for node and bun its source."""
     if contestant in JS_RUNTIMES:
-        return source_of(contestant, prog)
-    if contestant in ("vyrn-wasm", "vyrn-wasm-opt"):
-        return wasm_file(contestant, prog, "timing")
-    return exe({"c": f"c-{prog.name}", "rust": f"rust-{prog.name}", "vyrn-native": f"vyrn-{prog.name}-timing"}[contestant])
+        return sum(path.stat().st_size for path in source_of(contestant, prog))
+    if contestant in WASM:
+        return wasm_file(contestant, prog, "timing").stat().st_size
+    if contestant in NATIVE:
+        return native_exe(contestant, prog, "timing").stat().st_size
+    return exe(f"{contestant}-{prog.name}").stat().st_size
 
 
-def gz_bytes(path: Path) -> int:
+def gz_bytes(paths: list[Path]) -> int:
     """The source gzipped at level 9, in bytes. `mtime=0`, or the header would
     carry the clock and the same unchanged file would measure differently."""
-    return len(gzip.compress(path.read_bytes(), 9, mtime=0))
+    return len(gzip.compress(b"".join(path.read_bytes() for path in paths), 9, mtime=0))
 
 
 def exe(name: str) -> Path:
@@ -591,12 +710,12 @@ def exe(name: str) -> Path:
 
 
 def stamp(prog: Program, n: int) -> Path:
-    """A copy of `examples/<prog>.vyrn` with its N `let` rewritten to `n`.
+    """A copy of the Vyrn program with its N `let` rewritten to `n`.
 
     The committed file is never touched. Exactly one line may match, and the
     line is rewritten in place, so nothing but the number can move.
     """
-    src = EXAMPLES / f"{prog.name}.vyrn"
+    src, *parts = source_of("vyrn-native", prog)
     text = src.read_text(encoding="utf-8")
     pattern = re.compile(rf"^let {re.escape(prog.n_let)} = \d+$", re.MULTILINE)
     hits = pattern.findall(text)
@@ -605,22 +724,47 @@ def stamp(prog: Program, n: int) -> Path:
     out = BUILD / "stamped" / f"{prog.name}-{n}.vyrn"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(pattern.sub(f"let {prog.n_let} = {n}", text), encoding="utf-8", newline="")
+    for part in parts:
+        copy = out.parent / part.relative_to(prog.home)
+        copy.parent.mkdir(exist_ok=True)
+        shutil.copyfile(part, copy)
     return out
+
+
+def edited(text: str, number: int) -> str:
+    """A Vyrn program after an edit: another number that `main` returns, because a
+    function that nothing calls is not in the program, and the build of an unchanged
+    program is answered from the cache."""
+    changed, count = re.subn(r"(?ms)^(fn main\(\) -> Int64 \{\n.*?^    return )0$", rf"\g<1>{number}", text, count=1)
+    return changed if count else text + f"\nfn edited() -> Int64 {{\n    return {number}\n}}\n"
 
 
 def build_all(progs: list[Program], wanted: list[str]):
     BUILD.mkdir(parents=True, exist_ok=True)
-    vyrn = vyrn_exe()
+    if any("page/itempage.mjs" in p.parts.get("js", []) for p in progs) and set(wanted) & set(JS_RUNTIMES):
+        page = HARNESS / "js" / "page"
+        sh([shutil.which("npm") or "npm", "ci", "--ignore-scripts"], cwd=page)
+        sh(["node", "build.mjs"], cwd=page)
     for p in progs:
         print(f"  build {p.name}", flush=True)
         want = p.legs(wanted)
         if "c" in want:
-            timed_sh((p.name, "c"), ["clang", *CFLAGS, "-o", exe(f"c-{p.name}"), HARNESS / "c" / f"{p.name}.c", *CLIBS])
+            timed_sh((p.name, "c"), ["clang", *CFLAGS, "-o", exe(f"c-{p.name}"), *source_of("c", p), *CLIBS, *p.clibs])
         if "rust" in want:
             timed_sh(
                 (p.name, "rust"),
-                ["rustc", *RUSTFLAGS, "-o", exe(f"rust-{p.name}"), HARNESS / "rust" / f"{p.name}.rs"],
+                ["rustc", *RUSTFLAGS, "-o", exe(f"rust-{p.name}"), *source_of("rust", p)],
                 cwd=BUILD,
+            )
+        if "go" in want:
+            # Go's cache answers for an unchanged program too, so each build gets a copy with another number.
+            src = BUILD / "stamped" / f"{p.name}.go"
+            src.parent.mkdir(exist_ok=True)
+            text = source_of("go", p)[0].read_text(encoding="utf-8")
+            timed_sh(
+                (p.name, "go"),
+                ["go", "build", "-o", exe(f"go-{p.name}"), src],
+                before=lambda: src.write_text(f"{text}\nvar _ = {time.time_ns()}\n", encoding="utf-8", newline=""),
             )
         for c in JS_RUNTIMES:
             if c in want:
@@ -628,7 +772,7 @@ def build_all(progs: list[Program], wanted: list[str]):
         # The Vyrn legs. A program whose N is a `let` gets two builds: the
         # committed source (which already carries the fixture N) and a stamped
         # copy at the timing N. A program that reads stdin gets one.
-        sources = {"fixture": EXAMPLES / f"{p.name}.vyrn"}
+        sources = {"fixture": source_of("vyrn-native", p)[0]}
         if p.n_let:
             sources["timing"] = stamp(p, p.timing_n)
             sources["rewritten-fixture"] = stamp(p, p.fixture_n)
@@ -637,16 +781,33 @@ def build_all(progs: list[Program], wanted: list[str]):
         for tag, src in sources.items():
             # Only the `timing` build is the one that gets timed, so only that
             # one is what `make secs` is of.
-            native = (p.name, "vyrn-native") if tag == "timing" else None
-            if "vyrn-native" in want:
-                cmd = [vyrn, "build", src, "-o", exe(f"vyrn-{p.name}-{tag}")]
-                timed_sh(native, cmd) if native else sh(cmd)
+            for c, flags in NATIVE.items():
+                if c in want:
+                    build_vyrn(p, c, tag, src, ["build"], [*flags, "-o", native_exe(c, p, tag)])
             # The `make secs` of `vyrn-wasm-opt` is one command: the emitter
             # and wasm-opt.
             for c, flags in (("vyrn-wasm", []), ("vyrn-wasm-opt", ["--wasm-opt"])):
                 if c in want:
-                    cmd = [vyrn, *flags, "build", src, "--target", "wasm", "-o", wasm_file(c, p, tag)]
-                    timed_sh((p.name, c), cmd) if tag == "timing" else sh(cmd)
+                    build_vyrn(p, c, tag, src, [*flags, "build"], ["--target", "wasm", "-o", wasm_file(c, p, tag)])
+
+
+def build_vyrn(p: Program, contestant: str, tag: str, src: Path, before: list, after: list):
+    """Builds `src`, and for the artifact that gets timed first times builds of edited copies."""
+    if tag == "timing":
+        copy = stamp(p, p.timing_n) if p.n_let else BUILD / "stamped" / src.name
+        copy = copy.with_name(f"{p.name}-edited.vyrn")
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        text = src.read_text(encoding="utf-8")
+
+        def edit():
+            copy.write_text(edited(text, time.time_ns() // 1000), encoding="utf-8", newline="")
+
+        timed_sh((p.name, contestant), [vyrn_exe(), *before, copy, *after], before=edit)
+    sh([vyrn_exe(), *before, src, *after])
+
+
+def native_exe(contestant: str, prog: Program, tag: str) -> Path:
+    return exe(f"{contestant}-{prog.name}-{tag}")
 
 
 def wasm_file(contestant: str, prog: Program, tag: str) -> Path:
@@ -656,19 +817,17 @@ def wasm_file(contestant: str, prog: Program, tag: str) -> Path:
 def command(contestant: str, prog: Program, n: int, tag: str) -> list:
     """How to invoke one contestant at size `n`.
 
-    C, Rust and the JavaScript runtimes take N on the command line; the Vyrn legs cannot, so they
+    C, Rust, Go and the JavaScript runtimes take N on the command line; the Vyrn legs cannot, so they
     take it from the build `tag` — the source was stamped with it.
     """
     argv = [] if prog.n_let is None else [str(n)]
-    if contestant == "c":
-        return [exe(f"c-{prog.name}"), *argv]
-    if contestant == "rust":
-        return [exe(f"rust-{prog.name}"), *argv]
+    if contestant in ("c", "rust", "go"):
+        return [exe(f"{contestant}-{prog.name}"), *argv]
     if contestant in JS_RUNTIMES:
-        return [JS_RUNTIMES[contestant], HARNESS / "js" / f"{prog.name}.js", *argv]
-    if contestant == "vyrn-native":
-        return [exe(f"vyrn-{prog.name}-{tag}")]
-    if contestant in ("vyrn-wasm", "vyrn-wasm-opt"):
+        return [JS_RUNTIMES[contestant], source_of(contestant, prog)[0], *argv]
+    if contestant in NATIVE:
+        return [native_exe(contestant, prog, tag)]
+    if contestant in WASM:
         return [wasmtime_exe(), "run", wasm_file(contestant, prog, tag)]
     die(f"unknown contestant {contestant}")
 
@@ -709,6 +868,18 @@ def fasta_input(n: int) -> Path:
             sh(["clang", *CFLAGS, "-o", exe("c-fasta"), HARNESS / "c" / "fasta.c"])
         print(f"  generating fasta n={n} ({10 * n} bases)", flush=True)
         path.write_bytes(norm(capture([exe("c-fasta"), str(n)], None)))
+    return path
+
+
+def script_input(script: str, n: int) -> Path:
+    """What `bench/<script> N` writes, kept under BUILD."""
+    path = BUILD / f"{Path(script).stem}-{n}.txt"
+    if not path.exists():
+        print(f"  generating {path.name}", flush=True)
+        half = path.with_suffix(".part")
+        with open(half, "wb") as out:
+            subprocess.run([sys.executable, str(BENCHDIR / script), str(n)], stdout=out, check=True)
+        half.replace(path)
     return path
 
 
@@ -867,7 +1038,7 @@ def big_pipe() -> tuple[int, int]:
     return msvcrt.open_osfhandle(rh, os.O_RDONLY), msvcrt.open_osfhandle(wh, 0)
 
 
-def measure(cmd: list, stdin_path: Path | None, runs: int) -> tuple[list[float], list[float], list[int]]:
+def measure(cmd: list, stdin_path: Path | None, runs: int, told: list[dict] | None = None) -> tuple[list[float], list[float], list[int]]:
     """Whole-process wall time, cpu time and peak memory, `runs` times.
 
     `Popen` plus `wait` keeps the handle long enough to ask what the child
@@ -876,15 +1047,19 @@ def measure(cmd: list, stdin_path: Path | None, runs: int) -> tuple[list[float],
     for a character device and leaves a C program's stdout unbuffered, one
     write per line. A pipe at the default size cost Rust's revcomp 73 ms to
     713 ms; at 1 MB the Rust and Vyrn legs time as they did on NUL.
+    `told` takes the numbers a run prints on stderr, by name.
     """
     walls: list[float] = []
     cpus: list[float] = []
     peaks: list[int] = []
     for _ in range(runs):
         r, w = big_pipe()
-        with open(stdin_path, "rb") if stdin_path else open(os.devnull, "rb") as fh:
+        with (
+            open(stdin_path, "rb") if stdin_path else open(os.devnull, "rb") as fh,
+            tempfile.TemporaryFile() if told is not None else open(os.devnull, "wb") as err,
+        ):
             t0 = time.perf_counter()
-            proc = subprocess.Popen([str(c) for c in cmd], stdin=fh, stdout=w, stderr=subprocess.DEVNULL)
+            proc = subprocess.Popen([str(c) for c in cmd], stdin=fh, stdout=w, stderr=err)
             os.close(w)
             while os.read(r, PIPE_BYTES):
                 pass
@@ -898,6 +1073,9 @@ def measure(cmd: list, stdin_path: Path | None, runs: int) -> tuple[list[float],
                 rc = proc.returncode = os.waitstatus_to_exitcode(status)
                 cpu, peak = used.ru_utime + used.ru_stime, None
             os.close(r)
+            if told is not None:
+                err.seek(0)
+                told.append({k: int(v) for k, v in re.findall(r"(\w+) (\d+)", err.read().decode())})
         if rc != 0:
             die(f"nonzero exit while timing {' '.join(str(c) for c in cmd)}: {rc}")
         if cpu is not None:
@@ -910,7 +1088,9 @@ def measure(cmd: list, stdin_path: Path | None, runs: int) -> tuple[list[float],
 def peak_run(cmd: list, stdin_path: Path | None) -> int:
     """The peak memory of one more run, for a system where `measure` has none."""
     with open(stdin_path, "rb") if stdin_path else open(os.devnull, "rb") as fh:
-        rc = subprocess.run([str(c) for c in under_peak(cmd)], stdin=fh, stdout=subprocess.DEVNULL).returncode
+        rc = subprocess.run(
+            [str(c) for c in under_peak(cmd)], stdin=fh, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        ).returncode
     if rc != 0:
         die(f"nonzero exit while measuring the memory of {' '.join(str(c) for c in cmd)}: {rc}")
     return peak_written()
@@ -930,6 +1110,7 @@ def startup(want: list[str], runs: int) -> dict:
     try:
         (tmp / "e.c").write_text("int main(void){return 0;}\n")
         (tmp / "e.rs").write_text("fn main() {}\n")
+        (tmp / "e.go").write_text("package main\n\nfunc main() {}\n")
         (tmp / "e.js").write_text("\n")
         (tmp / "e.vyrn").write_text("fn main() -> Int64 {\n    return 0\n}\n")
         cmds = {}
@@ -939,12 +1120,16 @@ def startup(want: list[str], runs: int) -> dict:
         if "rust" in want:
             sh(["rustc", *RUSTFLAGS, "-o", tmp / "e-rs.exe", tmp / "e.rs"], cwd=tmp)
             cmds["rust"] = [tmp / "e-rs.exe"]
+        if "go" in want:
+            sh(["go", "build", "-o", tmp / "e-go.exe", tmp / "e.go"])
+            cmds["go"] = [tmp / "e-go.exe"]
         for c, runtime in JS_RUNTIMES.items():
             if c in want:
                 cmds[c] = [runtime, tmp / "e.js"]
-        if "vyrn-native" in want:
-            sh([vyrn_exe(), "build", tmp / "e.vyrn", "-o", tmp / "e-v.exe"])
-            cmds["vyrn-native"] = [tmp / "e-v.exe"]
+        for c, flags in NATIVE.items():
+            if c in want:
+                sh([vyrn_exe(), "build", *flags, tmp / "e.vyrn", "-o", tmp / f"{c}.exe"])
+                cmds[c] = [tmp / f"{c}.exe"]
         for c, flags in (("vyrn-wasm", []), ("vyrn-wasm-opt", ["--wasm-opt"])):
             if c in want:
                 sh([vyrn_exe(), *flags, "build", tmp / "e.vyrn", "--target", "wasm", "-o", tmp / f"{c}.wasm"])
@@ -957,7 +1142,7 @@ def startup(want: list[str], runs: int) -> dict:
     return out
 
 
-def summarize(ts: list[float], cpus: list[float], peaks: list[int], key: tuple[str, str], gz: int, artifact: int) -> dict:
+def summarize(ts: list[float], cpus: list[float], peaks: list[int], told: list[dict], key: tuple[str, str], gz: int, artifact: int) -> dict:
     """One cell of the record: the wall clock first, then the four columns the
     game's own per-program pages print beside it.
 
@@ -975,6 +1160,7 @@ def summarize(ts: list[float], cpus: list[float], peaks: list[int], key: tuple[s
         "make_peak_bytes": MAKE_PEAK.get(key),
         "gz_bytes": gz,
         "artifact_bytes": artifact,
+        **({f"step_{k}_ns": int(statistics.median(t[k] for t in told)) for k in told[0]} if told else {}),
     }
 
 
@@ -984,7 +1170,7 @@ def summarize(ts: list[float], cpus: list[float], peaks: list[int], key: tuple[s
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", type=int, default=100, help="timed runs per contestant (default 100)")
-    ap.add_argument("--only", default="", help="comma-separated program names")
+    ap.add_argument("--only", default="", help="comma-separated program names, or `server`")
     ap.add_argument("--contestants", default=",".join(CONTESTANTS))
     ap.add_argument("--no-build", action="store_true")
     ap.add_argument("--skip-verify", action="store_true", help="calibration only; never for a committed record")
@@ -1000,13 +1186,14 @@ def main() -> int:
     for c in want:
         if c not in CONTESTANTS:
             die(f"unknown contestant {c} (known: {', '.join(CONTESTANTS)})")
-    progs = [BY_NAME[n.strip()] for n in args.only.split(",") if n.strip()] if args.only else PROGRAMS
+    names = [n.strip() for n in args.only.split(",") if n.strip()]
+    progs = [BY_NAME[n] for n in names if n != "server"] if names else PROGRAMS
 
     started = time.time()
     print("toolchain")
     check_vyrn_fresh()
     env = environment()
-    for k in ("clang", "rustc", "node", "bun"):
+    for k in ("clang", "rustc", "go", "node", "bun"):
         print(f"  {k}: {env[k]}")
     print(f"  vyrn: {env['vyrn']['version']} @ {env['vyrn']['commit'][:12]}"
           f"{'' if env['vyrn']['worktree_clean'] else ' (dirty worktree)'}")
@@ -1033,24 +1220,34 @@ def main() -> int:
         row = {}
         legs = {c: command(c, p, p.timing_n, "timing") for c in p.legs(want)}
         cells = {c: ([], [], []) for c in legs}
+        told = {c: [] for c in legs}
         for _ in range(args.runs):
             for c, cmd in legs.items():
-                for kept, new in zip(cells[c], measure(cmd, stdin_path, 1)):
+                for kept, new in zip(cells[c], measure(cmd, stdin_path, 1, told[c] if p.tells else None)):
                     kept.extend(new)
         for c, (ts, cpus, peaks) in cells.items():
             peaks = peaks or [peak_run(legs[c], stdin_path)]
-            row[c] = summarize(ts, cpus, peaks, (p.name, c), gz_bytes(source_of(c, p)), artifact_of(c, p).stat().st_size)
+            row[c] = summarize(ts, cpus, peaks, told[c], (p.name, c), gz_bytes(source_of(c, p)), artifact_bytes(c, p))
             cell = row[c]
             print(f"  {p.name:<14} {c:<12} p50 {cell['p50_s'] * 1000:9.1f} ms"
                   f"  p99 {cell['p99_s'] * 1000:9.1f} ms"
                   f"  cpu {(cell['cpu_median_s'] or 0) * 1000:8.1f} ms"
-                  f"  mem {(cell['peak_bytes'] or 0) // 1024:8d} KB", flush=True)
+                  f"  mem {(cell['peak_bytes'] or 0) // 1024:8d} KB"
+                  + (f"  slowest step {cell['step_max_ns'] / 1e6:.2f} ms" if p.tells else ""), flush=True)
         results[p.name] = {"n": p.timing_n, "note": p.note, "contestants": row}
 
     print(f"startup (empty program, {args.runs} runs each)")
     boot = startup(want, args.runs)
     for c, v in boot.items():
         print(f"  {c:<12} p50 {v['p50_s'] * 1000:9.1f} ms", flush=True)
+
+    served = {}
+    if "server" in names or not args.only:
+        import server
+
+        rounds = min(args.runs, SERVER_RUNS)
+        print(f"web server ({rounds} runs each)")
+        served = server.measure(want, rounds)
 
     record = {
         "date": date.today().isoformat(),
@@ -1066,14 +1263,17 @@ def main() -> int:
             "peak_bytes": "peak working set of the child: on Windows the largest of the runs, elsewhere one more run under peak.c",
             "make_s": "wall clock of the one command that builds the timed artifact, median of 3 builds, 0 for node and bun",
             "make_peak_bytes": "the most memory the build's process tree committed at once, elsewhere than Windows its largest process, median of the 3 builds, null for node and bun",
-            "gz_bytes": "the contestant's single source file, gzipped at level 9",
+            "gz_bytes": "the contestant's source files, gzipped together at level 9",
             "artifact_bytes": "the file the contestant ships: the executable, the .wasm module, or for node and bun the source",
+            "step_max_ns": "for a program that times its own steps: the slowest step of a run, median of the runs; step_p50_ns and step_p999_ns likewise",
+            "server": "per contestant, the web server: answers a second, and the 50th and 99th percentile and the slowest of their times, medians of the runs",
             "startup": "per contestant, an empty program run as that contestant runs: p50_s by nearest rank, and runs_s",
         },
         "environment": env,
         "verification": verification,
         "startup": boot,
         "results": results,
+        "server": served,
         "elapsed_s": round(time.time() - started, 1),
     }
 

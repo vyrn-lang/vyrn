@@ -9,9 +9,8 @@
 //! files. Write only when an example's output is meant to change, and commit the
 //! files beside the change so the diff is reviewed.
 //!
-//! Then the same of each example as `vyrn build --quick` writes it, on a machine that
-//! `vyrn-x64` writes programs for: with the addresses of `std/runtime/memory`, and with ones of 64
-//! bits, which no program has by default yet.
+//! Then the same of each example as `vyrn build` writes it, and as `vyrn build --quick` does,
+//! on a machine that `vyrn-x64` writes programs for.
 //!
 //! Examples run under the corpus conventions (tests/common) and are named by their
 //! bare name, so a diagnostic that quotes the path is the same in every checkout.
@@ -26,26 +25,9 @@ fn expected_dir() -> PathBuf {
     examples_dir().join("expected")
 }
 
-/// Prints the sizes of the allocator's blocks, which hold addresses.
+/// Prints the sizes of the allocator's blocks, which hold addresses: a native program's are
+/// larger than those of the record.
 const SHOWS_ITS_WIDTH: &str = "mallocround.vyrn";
-
-/// A copy of std in `dir` whose addresses have 64 bits.
-fn wide_std(dir: &std::path::Path) -> PathBuf {
-    let std = dir.join("std");
-    copy_dir(&examples_dir().join("../std"), &std);
-    let mem = std.join("runtime/memory.vyrn");
-    let mut text = std::fs::read_to_string(&mem).expect("read std/runtime/memory");
-    for (name, narrow, wide) in [("Addr", "Int32", "Int64"), ("UAddr", "UInt32", "UInt64")] {
-        let line = |of| format!("export type {name} = {of}\n");
-        assert!(
-            text.contains(&line(narrow)),
-            "std/runtime/memory says what {name} is"
-        );
-        text = text.replace(&line(narrow), &line(wide));
-    }
-    std::fs::write(&mem, text).expect("write std/runtime/memory");
-    std
-}
 
 #[test]
 #[ignore = "compiles and runs the whole corpus; the `fixtures` job runs it: cargo test -p vyrn-cli --test all -- --ignored fixtures::"]
@@ -71,10 +53,9 @@ fn every_example_prints_what_was_recorded() {
 
     let mut failures: Vec<String> = Vec::new();
     let mut compared = 0usize;
-    let quick = vyrn_x64::target::Arch::HERE.is_some() && !write;
+    let builds = vyrn_x64::target::Arch::HERE.is_some() && !write;
     let scratch = scratch("fixtures-quick");
     let built = scratch.join("built.exe");
-    let wide = quick.then(|| wide_std(&scratch));
     let name = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().to_string();
     for path in &names {
         let stem = expected.join(path.file_stem().unwrap());
@@ -108,15 +89,10 @@ fn every_example_prints_what_was_recorded() {
         });
         want[2].truncate(want[2].trim_end().len());
         let mut runs = vec![("run", said)];
-        if quick {
-            let build = |wide: Option<&PathBuf>| {
+        if builds && name(path) != SHOWS_ITS_WIDTH {
+            let build = |flags: &[&str]| {
                 let mut build = vyrn();
-                build.args(["build", "--quick"]).arg(name(path));
-                if let Some(std) = wide {
-                    // std's recorded proofs are of the other width.
-                    build.env("VYRN_STD", std).env("VYRN_CHECKS", "keep");
-                    build.env("HOME", &scratch).env("USERPROFILE", &scratch);
-                }
+                build.arg("build").args(flags).arg(name(path));
                 let build = build.arg("-o").arg(&built).current_dir(&dir).output();
                 let build = build.expect("build");
                 let notes = norm(&build.stderr);
@@ -129,10 +105,8 @@ fn every_example_prints_what_was_recorded() {
                     false => [norm(&build.stdout), notes, "1".to_string()],
                 }
             };
-            runs.push(("quick build", build(None)));
-            if let Some(std) = wide.as_ref().filter(|_| name(path) != SHOWS_ITS_WIDTH) {
-                runs.push(("quick build of 64 bits", build(Some(std))));
-            }
+            runs.push(("build", build(&[])));
+            runs.push(("quick build", build(&["--quick"])));
         }
         let before = failures.len();
         for (how, said) in &runs {
@@ -287,22 +261,80 @@ fn main() -> Int64 {
 "#,
     )
     .expect("write the program");
-    let said = |cmd: &mut std::process::Command| {
-        let out = cmd.output().expect("run");
-        assert!(out.status.success(), "{}", norm(&out.stderr));
-        norm(&out.stdout)
-    };
     let wat = said(vyrn().arg("emit-wat").arg(&program));
     assert_eq!(wat.matches("br_table").count(), 3, "{wat}");
-    let run = said(vyrn().arg("run").arg(&program));
+    let run = runs_and_builds_alike(&program);
     assert!(run.contains("4294967298 other"), "{run}");
+}
+
+/// The main function gives a value while the release of a local, which stands in it, leaves
+/// early: the jump out of that took the value from the code after it.
+#[test]
+fn a_value_stays_under_a_block_left_early() {
+    let dir = scratch("value-under");
+    let program = dir.join("under.vyrn");
+    std::fs::write(
+        &program,
+        r#"import { print } from "std/io"
+
+type Held = { id: Int64 }
+
+let mut count = 0
+
+impl Owned for Held {
+    fn release(consume self) {
+        if self.id == 0 {
+            return
+        }
+        ended(self.id)
+    }
+}
+
+fn ended(id: Int64) {
+    if id > 1000 {
+        print("far")
+    }
+    count = count + id
+}
+
+fn held(id: Int64) -> Held {
+    return Held { id: id }
+}
+
+fn code() -> Int64 {
+    let a = held(count + 1)
+    let b = held(count)
+    return 7
+}
+
+fn main() -> Int64 {
+    print(code())
+    print(count)
+    return 0
+}
+"#,
+    )
+    .expect("write the program");
+    assert_eq!(runs_and_builds_alike(&program), "7\n1\n");
+}
+
+fn said(cmd: &mut std::process::Command) -> String {
+    let out = cmd.output().expect("run");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    norm(&out.stdout)
+}
+
+/// What `program` prints under `vyrn run`, which the quick build prints too.
+fn runs_and_builds_alike(program: &std::path::Path) -> String {
+    let run = said(vyrn().arg("run").arg(program));
     if vyrn_x64::target::Arch::HERE.is_some() {
-        let built = dir.join("arms.exe");
+        let built = program.with_extension("exe");
         said(
-            (vyrn().args(["build", "--quick"]).arg(&program))
+            (vyrn().args(["build", "--quick"]).arg(program))
                 .arg("-o")
                 .arg(&built),
         );
         assert_eq!(said(&mut std::process::Command::new(&built)), run);
     }
+    run
 }

@@ -31,7 +31,7 @@
 //! ContractInfo { name, module, doc, open, members: Array<MemberInfo> }
 //! ```
 
-use std::collections::{HashMap, HashSet};
+use crate::hash::{QuickMap, QuickSet};
 
 use crate::ast::*;
 use crate::codec::Wire;
@@ -47,8 +47,8 @@ use crate::sums::none;
 /// 0, as in [`crate::symbols::Symbol`].
 #[derive(Default)]
 pub struct Origins {
-    files: HashMap<Option<Name>, String>,
-    cols: HashMap<Option<Name>, HashMap<(usize, String), usize>>,
+    files: QuickMap<Option<Name>, String>,
+    cols: QuickMap<Option<Name>, QuickMap<(usize, String), usize>>,
 }
 
 impl Origins {
@@ -58,7 +58,7 @@ impl Origins {
         let mut out = Origins::default();
         for (key, file, src) in sources {
             out.files.insert(key.clone(), file.to_string());
-            let mut cols: HashMap<(usize, String), usize> = HashMap::new();
+            let mut cols: QuickMap<(usize, String), usize> = QuickMap::default();
             if let Ok(tokens) = crate::lexer::lex(src) {
                 for t in tokens {
                     if let crate::lexer::Tok::Ident(s) = &t.tok {
@@ -114,11 +114,11 @@ fn is_root_fn(f: &Function) -> bool {
 /// signatures reach. Injected (line 0) and synthetic (`Name.field`)
 /// declarations are left out.
 pub fn reflected_types(program: &Program) -> Vec<&TypeDecl> {
-    let types: HashMap<&str, &TypeDecl> = (program.type_decls.iter())
+    let types: QuickMap<&str, &TypeDecl> = (program.type_decls.iter())
         .map(|t| (t.name.as_str(), t))
         .collect();
     // Seed the closure from the roots' signatures, then walk declarations.
-    let mut reachable: HashSet<String> = HashSet::new();
+    let mut reachable: QuickSet<String> = QuickSet::default();
     let mut work: Vec<String> = Vec::new();
     for f in program
         .functions
@@ -165,11 +165,11 @@ pub fn reflected_types(program: &Program) -> Vec<&TypeDecl> {
 /// `Code`.
 pub fn module_lit(
     program: &Program,
-    specifiers: &HashMap<Option<Name>, String>,
+    specifiers: &QuickMap<Option<Name>, String>,
     origins: &Origins,
     kind: Reflect,
 ) -> Expr {
-    let types: HashMap<String, TypeDecl> = program
+    let types: QuickMap<String, TypeDecl> = program
         .type_decls
         .iter()
         .map(|t| (t.name.clone(), t.clone()))
@@ -369,7 +369,7 @@ pub fn contract_info_lit(c: &ContractDecl) -> Expr {
     )
 }
 
-fn param_info_lit(p: &Param, types: &HashMap<String, TypeDecl>) -> Expr {
+fn param_info_lit(p: &Param, types: &QuickMap<String, TypeDecl>) -> Expr {
     struct_lit(
         "ParamInfo",
         vec![
@@ -388,7 +388,7 @@ fn fn_info_lit(
     written: &str,
     params: Vec<Expr>,
     annotations: Vec<Expr>,
-    types: &HashMap<String, TypeDecl>,
+    types: &QuickMap<String, TypeDecl>,
     origins: &Origins,
 ) -> Expr {
     // A `Unit` return spells as `""`.
@@ -421,7 +421,7 @@ fn fn_info_lit(
 ///
 /// `decode` picks the direction: a parameter is decoded, a return encoded, and
 /// the two differ (a fixed `Array<T, N>` encodes but cannot be decoded).
-fn uncodable_of(ty: &Type, types: &HashMap<String, TypeDecl>, decode: bool) -> String {
+fn uncodable_of(ty: &Type, types: &QuickMap<String, TypeDecl>, decode: bool) -> String {
     let r = if decode {
         crate::codec::decodable(ty, types)
     } else {
@@ -435,7 +435,7 @@ fn type_info_lit(
     module_spec: &str,
     shape: &[(Expr, String)],
     annotations: Vec<Expr>,
-    types: &HashMap<String, TypeDecl>,
+    types: &QuickMap<String, TypeDecl>,
     origins: &Origins,
 ) -> Expr {
     struct_lit(
@@ -464,8 +464,8 @@ fn annotation_lit(
     a: &Annotation,
     decl: Option<&TypeDecl>,
     name: &str,
-    types: &HashMap<String, TypeDecl>,
-    specifiers: &HashMap<Option<Name>, String>,
+    types: &QuickMap<String, TypeDecl>,
+    specifiers: &QuickMap<Option<Name>, String>,
     origins: &Origins,
 ) -> Expr {
     let home = match &a.generator {
@@ -482,7 +482,7 @@ fn annotation_lit(
                 _ => &[],
             };
             let pairs = g.params.iter().zip(args).map(|(p, e)| {
-                let c = crate::consteval::eval(e, &HashMap::new())?;
+                let c = crate::consteval::eval(e, &QuickMap::default())?;
                 let (key, value) = (
                     crate::consteval::ConstVal::Str(p.clone()),
                     crate::codec::scalar(&c)?,
@@ -511,8 +511,8 @@ fn annotation_lit(
 /// them. A name `types` lacks is a `named` leaf with no `TypeInfo`.
 pub fn annotated_lit(
     t: &TypeDecl,
-    types: &HashMap<String, TypeDecl>,
-    specifiers: &HashMap<Option<Name>, String>,
+    types: &QuickMap<String, TypeDecl>,
+    specifiers: &QuickMap<Option<Name>, String>,
     origins: &Origins,
 ) -> (Expr, Expr) {
     let info = |d: &TypeDecl| {
@@ -527,7 +527,7 @@ pub fn annotated_lit(
             .collect();
         (type_info_lit(d, spec, &shape, anns, types, origins), shape)
     };
-    let mut seen: HashSet<&str> = HashSet::from([t.name.as_str()]);
+    let mut seen: QuickSet<&str> = QuickSet::from_iter([t.name.as_str()]);
     let mut work: Vec<String> = Vec::new();
     crate::loader::type_heads(&t.base, &mut |n| work.push(n.to_string()));
     let mut closure = Vec::new();
@@ -567,7 +567,7 @@ pub fn annotated_lit(
 
 /// Builds `TypeInfo.shape`: the declaration's base flattened into `TypeNode`s,
 /// each with its spelling, parents before children, node 0 the root.
-fn shape_nodes(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> Vec<(Expr, String)> {
+fn shape_nodes(t: &TypeDecl, types: &QuickMap<String, TypeDecl>) -> Vec<(Expr, String)> {
     let mut nodes = Vec::new();
     push_node(&t.base, Some(t), &t.member_docs, types, &mut nodes);
     nodes
@@ -586,7 +586,7 @@ fn push_node(
     ty: &Type,
     of: Option<&TypeDecl>,
     docs: &[MemberDoc],
-    types: &HashMap<String, TypeDecl>,
+    types: &QuickMap<String, TypeDecl>,
     nodes: &mut Vec<(Expr, String)>,
 ) -> (i64, String) {
     if let Some(d) = synthetic_decl(ty, |n| types.get(n)) {
@@ -722,13 +722,13 @@ fn push_node(
 /// of the type's node ([`RULE`]), and a variant's linked name ([`CTOR`]).
 pub fn type_arg_lit(
     roots: &[Type],
-    types: &HashMap<String, TypeDecl>,
-) -> (Expr, Vec<Option<i64>>, HashMap<String, String>) {
+    types: &QuickMap<String, TypeDecl>,
+) -> (Expr, Vec<Option<i64>>, QuickMap<String, String>) {
     let mut w = ArgWalk {
         types,
-        folds: HashMap::new(),
+        folds: QuickMap::default(),
         nodes: Vec::new(),
-        at: HashMap::new(),
+        at: QuickMap::default(),
         tuples: false,
     };
     let mut placed = Vec::new();
@@ -760,12 +760,12 @@ pub fn type_arg_lit(
 /// The type `ty` as an array of `TypeNode`s, itself first, as [`type_arg_lit`] walks it, or
 /// `None` if that places no node of it. A
 /// tuple is a node too, of kind `tuple` with a member for each part.
-pub fn type_nodes_lit(ty: &Type, types: &HashMap<String, TypeDecl>) -> Option<Expr> {
+pub fn type_nodes_lit(ty: &Type, types: &QuickMap<String, TypeDecl>) -> Option<Expr> {
     let mut w = ArgWalk {
         types,
-        folds: HashMap::new(),
+        folds: QuickMap::default(),
         nodes: Vec::new(),
-        at: HashMap::new(),
+        at: QuickMap::default(),
         tuples: true,
     };
     w.node(ty)?;
@@ -839,14 +839,14 @@ fn unspellable_lazy(ty: &Type) -> bool {
 }
 
 struct ArgWalk<'a> {
-    types: &'a HashMap<String, TypeDecl>,
+    types: &'a QuickMap<String, TypeDecl>,
     nodes: Vec<Expr>,
     /// Node index by `struct_key`, with the type: the key is 64 bits, and two
     /// types on one key reflect as neither. A type is entered before its
     /// children, so a recursive type finds its own node.
-    at: HashMap<String, (usize, Type)>,
+    at: QuickMap<String, (usize, Type)>,
     /// What each placeholder of [`type_arg_lit`]'s map stands for.
-    folds: HashMap<String, String>,
+    folds: QuickMap<String, String>,
     /// Whether a tuple is a node, of kind `tuple`: it has no wire form.
     tuples: bool,
 }
@@ -1135,7 +1135,7 @@ fn arg_node(shape: Expr, spelling: String, ctors: Vec<Expr>, raw: Expr) -> Expr 
 
 /// Returns a `Schema` literal for any type: a declared type reflects through
 /// [`crate::types::schema_struct_lit`], any other gets its spelling alone.
-fn schema_lit_for_type(ty: &Type, types: &HashMap<String, TypeDecl>) -> Expr {
+fn schema_lit_for_type(ty: &Type, types: &QuickMap<String, TypeDecl>) -> Expr {
     if let Type::Named(n) = ty {
         if let Some(decl) = types.get(n.as_str()) {
             return crate::types::schema_struct_lit(decl);
@@ -1160,7 +1160,7 @@ fn schema_lit_for_type(ty: &Type, types: &HashMap<String, TypeDecl>) -> Expr {
 
 /// Renders a type declaration as canonical Vyrn source, so a generator can
 /// re-emit it. Synthetic `Parent.field` refinements fold back into the record.
-fn render_type_decl(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> String {
+fn render_type_decl(t: &TypeDecl, types: &QuickMap<String, TypeDecl>) -> String {
     let mut out = String::new();
     if t.exported {
         out.push_str("export ");
@@ -1267,14 +1267,14 @@ fn opt_str(s: Option<&str>) -> Expr {
 mod tests {
     use super::*;
 
-    fn types_of(src: &str) -> HashMap<String, TypeDecl> {
+    fn types_of(src: &str) -> QuickMap<String, TypeDecl> {
         let (p, _) = crate::parser::parse_accum(crate::lexer::lex(src).unwrap());
         p.type_decls
             .into_iter()
             .map(|t| (t.name.clone(), t))
             .collect()
     }
-    fn decl(src: &str, name: &str) -> (TypeDecl, HashMap<String, TypeDecl>) {
+    fn decl(src: &str, name: &str) -> (TypeDecl, QuickMap<String, TypeDecl>) {
         let types = types_of(src);
         (types[name].clone(), types)
     }
@@ -1358,7 +1358,7 @@ mod tests {
         }
     }
 
-    fn shape_lit(d: &TypeDecl, t: &HashMap<String, TypeDecl>) -> Expr {
+    fn shape_lit(d: &TypeDecl, t: &QuickMap<String, TypeDecl>) -> Expr {
         array_lit(shape_nodes(d, t).into_iter().map(|(n, _)| n).collect())
     }
 
@@ -1474,7 +1474,7 @@ mod tests {
                    fn hidden() -> Int64 { return 0 }";
         let (program, _) = crate::parser::parse_accum(crate::lexer::lex(src).unwrap());
         let origins = Origins::new([(None, "m.vyrn", src)]);
-        let iface = module_lit(&program, &HashMap::new(), &origins, Reflect::Interface);
+        let iface = module_lit(&program, &QuickMap::default(), &origins, Reflect::Interface);
 
         let fns = elems(field(&iface, "functions"));
         assert_eq!(fns.len(), 1);
@@ -1528,7 +1528,7 @@ mod tests {
                    export type Id = Int64 where value >= 1\n";
         let (program, _) = crate::parser::parse_accum(crate::lexer::lex(src).unwrap());
         let origins = Origins::new([(None, "m.vyrn", src)]);
-        let iface = module_lit(&program, &HashMap::new(), &origins, Reflect::Interface);
+        let iface = module_lit(&program, &QuickMap::default(), &origins, Reflect::Interface);
 
         let f = &elems(field(&iface, "functions"))[0];
         let o = field(f, "origin");
@@ -1547,7 +1547,7 @@ mod tests {
             let (p, _) = crate::parser::parse_accum(crate::lexer::lex(src).unwrap());
             let iface = module_lit(
                 &p,
-                &HashMap::new(),
+                &QuickMap::default(),
                 &Origins::new([(None, "m.vyrn", src)]),
                 Reflect::Interface,
             );
@@ -1563,14 +1563,14 @@ mod tests {
 
     /// Links `files` (keyed by module path) and reflects `root`.
     fn reflect_linked(files: &[(&str, &str)], root: &str) -> Expr {
-        let map: std::collections::HashMap<String, String> = files
+        let map: crate::hash::QuickMap<String, String> = files
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         let resolver = crate::loader::MapResolver(map.clone());
         let program = crate::loader::load(&map[root], root, &Default::default(), &resolver, None)
             .expect("link");
-        let mut specs: HashMap<Option<Name>, String> = HashMap::new();
+        let mut specs: QuickMap<Option<Name>, String> = QuickMap::default();
         specs.insert(None, format!("./{root}"));
         for t in &program.type_decls {
             if let Some(k) = &t.module {

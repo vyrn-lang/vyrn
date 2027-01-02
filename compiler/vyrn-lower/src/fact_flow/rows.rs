@@ -8,7 +8,7 @@ use super::*;
 /// once the call's and the instance's arguments are in: it ranges over the
 /// arguments of the atoms `st` holds that match the rest of the atom.
 pub(super) fn imply(st: &mut State, when: &[Opaque], then: &[Opaque]) {
-    let mut bindings: Vec<HashMap<String, Bound>> = vec![HashMap::new()];
+    let mut bindings: Vec<QuickMap<String, Bound>> = vec![QuickMap::default()];
     for w in when {
         let mut next = Vec::new();
         for b in &bindings {
@@ -32,7 +32,7 @@ pub(super) fn imply(st: &mut State, when: &[Opaque], then: &[Opaque]) {
 }
 
 /// `o` with each free type parameter `b` binds replaced.
-pub(super) fn bound(o: &Opaque, b: &HashMap<String, Bound>) -> Opaque {
+pub(super) fn bound(o: &Opaque, b: &QuickMap<String, Bound>) -> Opaque {
     match b.is_empty() {
         true => o.clone(),
         false => o.typed(&|t| match t {
@@ -44,7 +44,7 @@ pub(super) fn bound(o: &Opaque, b: &HashMap<String, Bound>) -> Opaque {
 
 /// Whether `w` is `s` once each free type parameter of `w`, a whole type
 /// argument of its call, is bound in `b` to `s`'s argument there.
-pub(super) fn matches(w: &Opaque, s: &Opaque, b: &mut HashMap<String, Bound>) -> bool {
+pub(super) fn matches(w: &Opaque, s: &Opaque, b: &mut QuickMap<String, Bound>) -> bool {
     let (Head::Call(n, ts), Head::Call(m, us)) = (&w.head, &s.head) else {
         return false;
     };

@@ -466,6 +466,13 @@ fn named(name: Option<&str>, says: String) -> String {
 
 /// `e` in source form, for the operators of a clause.
 pub fn spelled(e: &Expr) -> String {
+    let mut out = String::new();
+    spell(e, &mut out);
+    out
+}
+
+/// Writes [`spelled`] of `e` to `out`, which holds every part of a clause, so none is copied.
+fn spell(e: &Expr, out: &mut String) {
     let rank = |e: &Expr| match e {
         Expr::Binary { op, .. } => match op {
             BinOp::Or => 1,
@@ -477,67 +484,79 @@ pub fn spelled(e: &Expr) -> String {
         Expr::Forall { .. } => 0,
         _ => 6,
     };
+    let wrapped = |x: &Expr, wrap: bool, out: &mut String| {
+        if wrap {
+            out.push('(');
+        }
+        spell(x, out);
+        if wrap {
+            out.push(')');
+        }
+    };
+    let list = |args: &[Expr], out: &mut String| {
+        out.push('(');
+        for (i, a) in args.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            spell(a, out);
+        }
+        out.push(')');
+    };
     match e {
-        Expr::Var { name, .. } => name.clone(),
-        Expr::Field { expr, field, .. } => format!("{}.{field}", spelled(expr)),
-        Expr::Int(n, _) => n.to_string(),
+        Expr::Var { name, .. } => out.push_str(name),
+        Expr::Field { expr, field, .. } => {
+            spell(expr, out);
+            out.push('.');
+            out.push_str(field);
+        }
+        Expr::Int(n, _) => put(out, format_args!("{n}")),
         Expr::Unary {
-            op: UnOp::Neg,
+            op: op @ (UnOp::Neg | UnOp::Not),
             expr,
             ..
-        } if rank(expr) == 6 => format!("-{}", spelled(expr)),
-        Expr::Unary {
-            op: UnOp::Neg,
-            expr,
-            ..
-        } => format!("-({})", spelled(expr)),
-        Expr::Unary {
-            op: UnOp::Not,
-            expr,
-            ..
-        } if rank(expr) == 6 => format!("!{}", spelled(expr)),
-        Expr::Unary {
-            op: UnOp::Not,
-            expr,
-            ..
-        } => format!("!({})", spelled(expr)),
+        } => {
+            out.push(if *op == UnOp::Neg { '-' } else { '!' });
+            wrapped(expr, rank(expr) != 6, out);
+        }
         Expr::Call { name, args, .. } if name == AT && args.len() == 2 => {
-            format!("{}[{}]", spelled(&args[0]), spelled(&args[1]))
+            spell(&args[0], out);
+            out.push('[');
+            spell(&args[1], out);
+            out.push(']');
         }
         Expr::Call { name, args, .. } if name == PAYLOAD => match args.as_slice() {
-            [_, _, Expr::Int(i, _), Expr::Int(n, _)] => payload_name(*i, *n),
-            _ => "y".to_string(),
+            [_, _, Expr::Int(i, _), Expr::Int(n, _)] => out.push_str(&payload_name(*i, *n)),
+            _ => out.push('y'),
         },
-        Expr::Call { name, args, .. }
-            if crate::prelude::method_surface(name) != name && !args.is_empty() =>
-        {
-            let rest: Vec<String> = args[1..].iter().map(spelled).collect();
-            let method = crate::prelude::method_surface(name);
-            format!("{}.{method}({})", spelled(&args[0]), rest.join(", "))
-        }
         Expr::Call {
             name,
             type_args,
             args,
             ..
         } => {
-            let name = written(name);
-            let args: Vec<String> = args.iter().map(spelled).collect();
-            let tys: Vec<String> = type_args.iter().map(|t| t.to_string()).collect();
-            match tys.is_empty() {
-                true => format!("{name}({})", args.join(", ")),
-                false => format!("{name}<{}>({})", tys.join(", "), args.join(", ")),
+            let method = crate::prelude::method_surface(name);
+            if let (true, [on, rest @ ..]) = (method != name, args.as_slice()) {
+                spell(on, out);
+                out.push('.');
+                out.push_str(method);
+                return list(rest, out);
             }
+            out.push_str(written(name));
+            for (i, t) in type_args.iter().enumerate() {
+                let before = if i == 0 { "<" } else { ", " };
+                put(out, format_args!("{before}{t}"));
+            }
+            if !type_args.is_empty() {
+                out.push('>');
+            }
+            list(args, out);
         }
         Expr::Binary { op, lhs, rhs, .. } => {
             let at = rank(e);
-            let wrap = |x: &Expr, tight: bool| match rank(x) < at || (tight && rank(x) == at) {
-                true => format!("({})", spelled(x)),
-                false => spelled(x),
-            };
+            let wrap = |x: &Expr, tight: bool| rank(x) < at || (tight && rank(x) == at);
             // `p ==> q ==> r` is `p ==> (q ==> r)`, so a premise that is an
             // implication keeps its parentheses.
-            let premise = *op == BinOp::Implies;
             let implies = |e: &Expr| {
                 matches!(
                     e,
@@ -547,14 +566,14 @@ pub fn spelled(e: &Expr) -> String {
                     }
                 )
             };
-            let op = crate::parser::binop_text(*op);
-            format!(
-                "{} {op} {}",
-                wrap(lhs, premise && implies(lhs)),
-                wrap(rhs, true)
-            )
+            wrapped(lhs, wrap(lhs, implies(e) && implies(lhs)), out);
+            put(out, format_args!(" {} ", crate::parser::binop_text(*op)));
+            wrapped(rhs, wrap(rhs, true), out);
         }
-        Expr::Forall { var, ty, body, .. } => format!("forall {var}: {ty}, {}", spelled(body)),
+        Expr::Forall { var, ty, body, .. } => {
+            put(out, format_args!("forall {var}: {ty}, "));
+            spell(body, out);
+        }
         Expr::Bounded {
             any,
             var,
@@ -564,11 +583,21 @@ pub fn spelled(e: &Expr) -> String {
             ..
         } => {
             let word = if *any { "any" } else { "all" };
-            let (lo, hi, body) = (spelled(lo), spelled(hi), spelled(body));
-            format!("{word}({var} in {lo}..{hi}, {body})")
+            put(out, format_args!("{word}({var} in "));
+            spell(lo, out);
+            out.push_str("..");
+            spell(hi, out);
+            out.push_str(", ");
+            spell(body, out);
+            out.push(')');
         }
-        _ => "..".into(),
+        _ => out.push_str(".."),
     }
+}
+
+/// Writes `text` to `out`, which takes any text.
+fn put(out: &mut String, text: std::fmt::Arguments<'_>) {
+    let _ = std::fmt::Write::write_fmt(out, text);
 }
 
 /// What a result's fact clause guarantees of the result. The body
@@ -703,7 +732,7 @@ impl Ensures {
     }
 
     /// The clause in an instance of its function ([`Atom::instance`]).
-    pub fn instance(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+    pub fn instance(&mut self, subst: &crate::hash::QuickMap<String, crate::ast::Bound>) {
         let guarded =
             (self.guarded.iter_mut()).flat_map(|(when, then)| when.iter_mut().chain(then));
         (self.atoms.iter_mut())

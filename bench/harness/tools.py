@@ -59,12 +59,10 @@ def timed(cmd: list, **kw) -> float:
 
 
 def edited(text: str, lang: str, round_: int) -> str:
-    """`text` after an edit: another number in it. In Vyrn it is the number `main` returns,
-    because a function that nothing calls is not in the program, and the build of an unchanged
-    program is answered from the cache. C and Rust have no such cache."""
+    """`text` after an edit: another number in it. C and Rust have no cache that
+    answers for an unchanged program, so there it is in a function that nothing calls."""
     if lang == "vyrn":
-        changed, count = re.subn(r"(?ms)^(fn main\(\) -> Int64 \{\n.*?^    return )0$", rf"\g<1>{round_}", text, count=1)
-        return changed if count else text + f"\nfn edited() -> Int64 {{\n    return {round_}\n}}\n"
+        return run.edited(text, round_)
     if lang == "c":
         return text + f"\nint edited(void) {{ return {round_}; }}\n"
     if lang == "js":

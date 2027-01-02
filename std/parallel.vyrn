@@ -1,10 +1,10 @@
 /// Runs pure functions on several CPU threads, with the results a sequential run gives.
 
 import { free, malloc } from "std/runtime"
+import { Addr, UAddr } from "std/runtime/address"
 import {
-    Addr, UAddr, copy as copyBytes, fill, heapBase, load32, load32At, loadAddr, loadAddrAt,
-    memorySize,
-    partAt, regionWord, storeAddr, storeAddrAt,
+    copy as copyBytes, fill, heapBase, load32, load32At, loadAddr, loadAddrAt, memorySize, partAt,
+    regionWord, store32, storeAddr, storeAddrAt,
 } from "std/runtime/memory"
 import { assert, panic } from "std/assert"
 
@@ -152,6 +152,8 @@ fn answer<B>(x: B) -> Addr {
 /// it first of its image, and every block the job owns was made since.
 fn send(root: Addr, job: consume fn() -> Addr effects alloc + trap + unbounded) -> Int32 {
     blockPut(root, job)
+    // The word may still hold the mark of an image of turns that lay here before (`parRun`).
+    store32(root - 8, 1)
     return sendImage(root - 8)
 }
 

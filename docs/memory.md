@@ -288,6 +288,10 @@ would release it by calling this release. The release owns `self`, so the end
 of its body releases every part it did not take, on every path. A part with a
 release of its own runs it then, after the body's own statements.
 
+A record with no release of its own releases its fields in the order of their
+names, on every target. Two record types with the same fields are
+interchangeable, so the order of a declaration does not decide it.
+
 `impl MustUse for T` gives `T` an obligation: its owner discharges it exactly
 once on every path, by passing it to a `consume` parameter, returning it, or
 `drop`. A `read` or `modify` parameter borrows the value, so the caller keeps
