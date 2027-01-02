@@ -608,8 +608,9 @@ export fn patchText(d: FileDiff) -> String {
     if d.hunks.length == 0 {
         return ""
     }
-    let mut out = "--- " + if d.change == "added" { "/dev/null" } else { "a/" + d.was } + "\n"
-    out = out + "+++ " + if d.change == "deleted" { "/dev/null" } else { "b/" + d.name } + "\n"
+    let mut out = "--- " + if d.change == "added" { "/dev/null" } else { sideName("a/" + d.was) }
+        + "\n+++ " + if d.change == "deleted" { "/dev/null" } else { sideName("b/" + d.name) }
+        + "\n"
     for h in d.hunks {
         let mut old = 0
         let mut new = 0
@@ -676,14 +677,58 @@ fn placeOf(line: String, mark: String) -> Option<Mark> {
     return None
 }
 
-/// The name in a `---` or `+++` line, without `a/` or `b/` and without the time some tools add.
-fn patchName(line: String) -> String {
+/// The name after `---` or `+++`. As git does, a tab ends one that holds a blank, so that no
+/// reader takes the blank for the start of a time.
+fn sideName(name: String) -> String {
+    let blank = name.contains(" ") || name.trimEnd() != name
+    return quoted(name) + if blank { "\t" } else { "" }
+}
+
+/// The name in a `---` or `+++` line, without `a/` or `b/` and without the time some tools
+/// add, or None for `/dev/null`.
+fn patchName(line: String) -> Option<String> {
     let rest = line.substring(4, line.byteLength)
-    let name = unquoted(rest.substring(0, rest.indexOf("\t") ?? rest.byteLength).trimEnd())
-    return if name.startsWith("a/") || name.startsWith("b/") {
-        name.substring(2, name.byteLength)
+    let tab = rest.indexOf("\t")
+    let name = unquoted(if tab == None { rest.trimEnd() } else { rest.substring(0, tab ?? 0) })
+    return if name == "/dev/null" {
+        None
+    } else if name.startsWith("a/") || name.startsWith("b/") {
+        Some(name.substring(2, name.byteLength))
     } else {
-        name
+        Some(name)
+    }
+}
+
+/// `name` in git's quotes if it holds a byte that would end its line or its quotes, and as it
+/// is otherwise.
+fn quoted(name: String) -> String {
+    let mut out: Array<UInt8> = ['"']
+    for b in bytes(name) {
+        match b {
+            7..=13 => {
+                out.push('\\')
+                out.push("abtnvfr" [Int64(b) - 7])
+            }
+            '"' | '\\' => {
+                out.push('\\')
+                out.push(b)
+            }
+            0..=31 | 127 => {
+                out.push('\\')
+                out.push('0' + (b >> 6))
+                out.push('0' + (b >> 3 & 7))
+                out.push('0' + (b & 7))
+            }
+            _ => {
+                out.push(b)
+            }
+        }
+    }
+    out.push('"')
+    return if out.length == name.byteLength + 2 {
+        name.copy()
+    } else {
+        String.fromBytesOr(out, name)
     }
 }
 
@@ -710,7 +755,16 @@ fn unquoted(name: String) -> String {
             ))
             i = i + 4
         } else {
-            out.push(if b == 't' { 9 } else if b == 'n' { 10 } else { b })
+            out.push(match b {
+                'a' => 7,
+                'b' => 8,
+                't' => 9,
+                'n' => 10,
+                'v' => 11,
+                'f' => 12,
+                'r' => 13,
+                _ => b,
+            })
             i = i + 2
         }
     }
@@ -755,7 +809,8 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
     // The line that follows the last hunk in the old text.
     let mut next = 1
     let mut git = false
-    let mut before = ""
+    // The name in the last `---` line.
+    let mut before: Option<String> = None
     for raw in text.split("\n") {
         let line = if raw.endsWith("\r") {
             raw.substring(0, raw.byteLength - 1)
@@ -805,24 +860,21 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
             let name = patchName(line)
             if open && !git {
                 out.push(d)
-                d = noDiff(name)
+                d = noDiff("")
             }
             open = true
             git = false
-            if name == "/dev/null" {
-                d.change = became("deleted")
-                d.name = before.copy()
-                d.was = before.copy()
-            } else {
-                d.name = name
-                if before == "/dev/null" {
-                    d.change = became("added")
-                    d.was = d.name.copy()
+            d.change = match (before, name) {
+                (None, _) => became("added"),
+                (_, None) => became("deleted"),
+                (Some(was), Some(new)) => if was == new {
+                    became("modified")
                 } else {
-                    d.change = if before == d.name { became("modified") } else { became("renamed") }
-                    d.was = before.copy()
-                }
+                    became("renamed")
+                },
             }
+            d.name = name ?? before.copy() ?? "/dev/null"
+            d.was = before.copy() ?? d.name.copy()
             next = 1
             continue
         }
@@ -1089,6 +1141,28 @@ test "the patch of an emptied file leaves the file" {
         patchText(fileDiff("f", "hello\n", "")),
         "--- a/f\n+++ b/f\n@@ -1 +0,0 @@\n-hello\n",
     )
+}
+
+test "a patch gives back each name, and its lines stay its own" {
+    for name in [
+        "x\n--- a/other\n+++ b/../../etc",
+        "a b",
+        "a\tb",
+        "a ",
+        "\u{a0}a\u{a0}",
+        "\"q\" \\303\\n",
+        "\u{0}\u{1}\u{7}\u{b}\u{c}\r\u{1f}\u{7f}",
+        "\u{e9}",
+        "/dev/null",
+        "a/b/c",
+        "",
+    ] {
+        let read = patchFiles(patchText(fileDiff(name, "a\n", "b\n")))
+        assertEq(read.length, 1)
+        assertEq(read[0].name, name)
+        assertEq(read[0].was, name)
+        assertEq("\{read[0].change}", "modified")
+    }
 }
 
 test "git's own lines say what became of a file" {
