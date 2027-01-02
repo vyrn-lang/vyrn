@@ -146,8 +146,14 @@ fn an_address_is_digits_and_a_port_that_exists() {
 import { Datagrams, NetError, lookupHost } from "std/sockets"
 import { Duration } from "std/time/duration"
 fn run() -> Result<Bool, NetError> {
-    for h in ["2130706433", "0177.0.0.1", "127.1", "::ffff:127.0.0.1", "127.0.0.1"] {
-        print(await lookupHost(h)?)
+    for h in [
+        "2130706433", "0177.0.0.1", "127.1", "0x7f.1", "127.0.0.1.", "1.2.3.256", "::ffff:127.0.0.1",
+        "127.0.0.1",
+    ] {
+        print(match await lookupHost(h) {
+            Ok(all) => String.join(all, " "),
+            Err(e) => "\{e}",
+        })
     }
     let a = await Datagrams.open("127.0.0.1", 0)?
     for (host, port) in [
@@ -173,7 +179,14 @@ fn main() -> Int64 {
     return 0
 }
 "#,
-        "[127.0.0.1]\n[127.0.0.1]\n[127.0.0.1]\n[127.0.0.1]\n[127.0.0.1]
+        "no address has that name
+no address has that name
+no address has that name
+no address has that name
+no address has that name
+no address has that name
+127.0.0.1
+127.0.0.1
 false false\nfalse false\nfalse false\ntrue true\ntrue\n",
     );
 }
@@ -375,38 +388,40 @@ fn main() -> Int64 {
     );
 }
 
-/// A TLS 1.2 server of openssl behind a door. After the client's line `go` the server asks for a
-/// new handshake and says `payday`, and for three seconds the door lets nothing more in.
+/// A TLS 1.2 server of openssl, or of the LibreSSL of a Mac, behind a door. After the client's
+/// line `go` the server asks for a new handshake and says `payday`, and for three seconds the
+/// door lets nothing more in.
 #[cfg(unix)]
-fn asks_again(dir: &std::path::Path) -> Option<u16> {
+fn asks_again() -> Option<(u16, std::thread::JoinHandle<()>)> {
     use std::process::{Command, Stdio};
     let fetch = net_dir().join("../fetch");
     Command::new("openssl").arg("version").output().ok()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a port");
     let port = listener.local_addr().expect("the bound port").port();
-    let dir = dir.to_path_buf();
-    std::thread::spawn(move || {
-        for (k, mut client) in listener.incoming().flatten().enumerate() {
-            let name = format!("{k}.sock");
-            let path = dir.join(&name);
-            // openssl prints the path it listens at, and refuses one over 31 bytes.
+    let serves = std::thread::spawn(move || {
+        // One connection for each engine.
+        for mut client in listener.incoming().flatten().take(2) {
+            // LibreSSL takes no Unix socket.
+            let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+            let at = free.local_addr().expect("the free port").port();
+            drop(free);
             let mut server = Command::new("openssl")
-                .current_dir(&dir)
-                .args(["s_server", "-tls1_2", "-naccept", "1", "-unix", &name])
+                .args(["s_server", "-tls1_2", "-accept", &at.to_string()])
                 .args(["-certform", "DER", "-keyform", "DER", "-cert"])
                 .arg(fetch.join("server.der"))
                 .arg("-key")
                 .arg(fetch.join("server.key.der"))
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null())
                 .spawn()
                 .expect("start openssl");
             let mut inner = loop {
-                match std::os::unix::net::UnixStream::connect(&path) {
+                match std::net::TcpStream::connect(("127.0.0.1", at)) {
                     Ok(s) => break s,
                     Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
                 }
+                let ended = server.try_wait().expect("ask for its end");
+                assert!(ended.is_none(), "openssl ended: {ended:?}");
             };
             let (mut from, mut to) = (inner.try_clone().unwrap(), client.try_clone().unwrap());
             std::thread::spawn(move || std::io::copy(&mut from, &mut to));
@@ -440,7 +455,7 @@ fn asks_again(dir: &std::path::Path) -> Option<u16> {
             let _ = (server.kill(), server.wait());
         }
     });
-    Some(port)
+    Some((port, serves))
 }
 
 /// A read that gives up keeps what came with a request for a new handshake, whose refusal waits
@@ -449,7 +464,7 @@ fn asks_again(dir: &std::path::Path) -> Option<u16> {
 #[test]
 fn a_tls_read_waits_for_no_write_on_both_engines() {
     let dir = scratch("net-tls-again");
-    let Some(port) = asks_again(&dir) else {
+    let Some((port, serves)) = asks_again() else {
         eprintln!("NOTE: no openssl, so a request for a new handshake is unverified here");
         return;
     };
@@ -461,4 +476,5 @@ fn a_tls_read_waits_for_no_write_on_both_engines() {
     std::fs::write(dir.join("asked-again.vyrn"), src).expect("write the program");
     let said = on_both_engines(&dir, "asked-again.vyrn");
     assert_eq!(said, "exit Some(0)\nheard payday\n");
+    serves.join().expect("the server");
 }
