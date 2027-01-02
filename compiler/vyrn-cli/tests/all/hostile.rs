@@ -107,3 +107,33 @@ import { patchFiles } from "std/text/diff""#,
         "patchTree(patchFiles(text)).length",
     );
 }
+
+#[test]
+fn a_log_line_of_escapes() {
+    grows_with_its_text(
+        "hostile-log",
+        r#"import { logger, setLogging, Info, LogSink, LogLine } from "std/log"
+
+let mut size = 0
+
+type Size = {}
+
+impl LogSink for Size {
+    fn write(self, line: LogLine) {
+        size = line.text().byteLength
+    }
+}
+
+fn logged(text: String) -> Int64 {
+    setLogging(Info, Size)
+    logger("a").with(text.copy(), text).info(text)
+    return size
+}"#,
+        &[
+            ("line breaks", r#""\n".repeat(n)"#),
+            ("turned text", r#""\u{202e}".repeat(n / 3)"#),
+            ("quotes", r#""\"".repeat(n)"#),
+        ],
+        "logged(text)",
+    );
+}
