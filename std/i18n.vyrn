@@ -407,6 +407,15 @@ gen fn mfUnescape(s: String) -> String {
     return String.fromBytesOr(out, s)
 }
 
+/// Whether `k` is the `*` of the variant that takes the rest. `|*|` is the text `*`.
+gen fn isRest(k: mf.I18nKey) -> Bool {
+    return match k {
+        mf.I18nKeyI18nStar(_) => true,
+        mf.I18nKeyI18nLiteral(_) => false,
+        mf.I18nKeyI18nUnquoted(_) => false,
+    }
+}
+
 /// The value of a variant key: `*`, a quoted literal's text, or the name as written.
 gen fn mfKey(k: mf.I18nKey) -> String {
     return match k {
@@ -691,8 +700,7 @@ gen fn mfDeclare(
 
 /// Whether `k` can be a key of a `:number` selector.
 gen fn mfNumberKey(k: String) -> Bool {
-    if k == "*"
-            || k == "zero"
+    if k == "zero"
             || k == "one"
             || k == "two"
             || k == "few"
@@ -725,39 +733,39 @@ gen fn mfMatcher(m: mf.I18nMatcher, decls: Array<Decl>, args: modify Array<Arg>)
         return Some(Miss { row: mf.SelectorFunction(func), at: m.sels[0].start })
     }
     let mut keys: Array<String> = []
+    let mut rest = false
     for v in m.variants {
         if v.keys.length != 1 {
             return Some(Miss { row: mf.KeyCount, at: v.start })
         }
+        let star = isRest(v.keys[0])
         let mut k = mfKey(v.keys[0])
-        if counts && !mfNumberKey(k) {
+        if counts && !star && !mfNumberKey(k) {
             return Some(Miss { row: mf.BadNumberKey(k), at: v.start })
         }
         // `01` and `1` are two texts of one number.
         if let (true, Some(n)) = (counts, Int64.parse(k)) {
             k = n.toString()
         }
-        if keys.includes(k) {
+        if if star { rest } else { keys.includes(k) } {
             return Some(Miss { row: mf.DuplicateVariant, at: v.start })
         }
         if let Some(miss) = mfPatternUses(v.pattern.pattern, decls, args) {
             return Some(miss)
         }
-        keys.push(k)
+        if star {
+            rest = true
+        } else {
+            keys.push(k)
+        }
     }
-    if !keys.includes("*") {
+    if !rest {
         return Some(Miss { row: mf.MissingFallback, at: m.start })
     }
     if func == "string" {
-        let mut picked: Array<String> = []
-        for k in keys {
-            if k != "*" {
-                picked.push(k.copy())
-            }
-        }
         let i = argIndex(args, decls[d].arg)
         args[i].kind = "select"
-        args[i].keys = picked
+        args[i].keys = keys
     }
     return None
 }
@@ -1024,7 +1032,7 @@ gen fn mfMatch(
     for variant in t.variants {
         let k = mfKey(variant.keys[0])
         let body = mfPattern(variant.pattern.pattern, m, l, content, keys, shared)
-        if k == "*" {
+        if isRest(variant.keys[0]) {
             star = body
         } else if d.func == "string" {
             named.push(arm(vyrn"\{v} == \{k}", body))
@@ -1293,7 +1301,7 @@ gen fn unreached(dir: String, set: Locales) -> Code {
             let has = categories(set.langs[li], option(d.opts, "select", "plural"))
             for v in x.variants {
                 let k = mfKey(v.keys[0])
-                if k == "*" || isSome(Int64.parse(k)) || has.includes(k) {
+                if isRest(v.keys[0]) || isSome(Int64.parse(k)) || has.includes(k) {
                     continue
                 }
                 let why = if has.length == 0 {
@@ -2081,6 +2089,16 @@ test "a quoted key may hold any text" {
         argsText(".input {$state :string}\n.match $state\n|on, off| {{X}}\n* {{Y}}"),
         "state:select:on, off",
     )
+}
+
+test "a quoted star is a text, and no variant for the rest" {
+    assertEq(
+        argsText(".input {$s :string}\n.match $s\n|*| {{A}}\n* {{B}}"),
+        "s:select:*",
+    )
+    assert(argsText(".input {$s :string}\n.match $s\n|*| {{A}}").contains("all `*`"))
+    assert(argsText(".input {$n :number}\n.match $n\n|*| {{A}}\n* {{B}}").contains("no key of"))
+    assert(argsText(".input {$n :number}\n.match $n\n* {{A}}\n* {{B}}").contains("same keys"))
 }
 
 test "two texts of one number are one key" {
