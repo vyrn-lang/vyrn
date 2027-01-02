@@ -2067,10 +2067,17 @@ fn nextEvents(known: Array<Int64>) -> Array<WindowEvent> {
     return []
 }
 
+/// Whether `event` is one of the window `id` or of the whole program.
+fn concerns(event: WindowEvent, id: Int64) -> Bool {
+    return event.window == id || event.window == 0
+}
+
 /// Opens a window titled `title` and shows `view` in it until the user closes it, anew after each
 /// event and after each step of another task, such as one that a handler started with `fork`. A
-/// task that still runs keeps the program after the window is closed. The program's exit code is what it answers: 0, or 1 after a line on what is wrong. What
-/// a later view has that a window cannot show is named too, and the app goes on.
+/// task that still runs keeps the program after the window is closed. `app` does not hear what the
+/// user does in another window of the program. The exit code is what it answers: 0, or 1 after a
+/// line on what is wrong. What a later view has that a window cannot show is named too, and the app
+/// goes on.
 export fn app(
     title: String,
     view: fn() -> Html,
@@ -2109,6 +2116,9 @@ export fn app(
             known = renew(page, window, view, title, sought, told)
         }
         for event in events {
+            if !concerns(event, window.id()) {
+                continue
+            }
             let e = event.what
             let mut changed = true
             if let Closed = e {
@@ -2368,4 +2378,9 @@ test "another task goes on while a window waits for an event" {
     await nextEvents(known)
     assertEq(otherWaits().0 == known, false)
     drop t
+}
+
+test "a window leaves the events of another one alone" {
+    let of = [0, 1, 2].map(n -> concerns(WindowEvent { window: n, what: Closed {} }, 1))
+    assertEq(of, [true, true, false])
 }
