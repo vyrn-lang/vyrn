@@ -67,6 +67,7 @@ mod limits;
 mod logicimages;
 mod lowered;
 mod lowered_dump;
+mod map_keys;
 mod memory;
 mod modelgate;
 mod mustuse;

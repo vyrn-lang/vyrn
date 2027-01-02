@@ -121,6 +121,12 @@ export intrinsic fn storeAddrAt(base: Addr, part: String, v: Addr) effects trap
 /// The address of the UTF-8 DFA table `utf8Valid` walks.
 export intrinsic fn utf8Table() -> Addr
 
+/// The word `Heap.secret`, which no memory is too small to hold.
+export intrinsic fn hashSecret() -> UInt64
+
+/// The word `Heap.factor`.
+export intrinsic fn hashFactor() -> UInt64
+
 /// The trap primitive: `len` bytes at `msg` to
 /// descriptor 2, then `proc_exit(1)`. It does not return.
 export intrinsic fn trap(msg: Addr, len: Addr)

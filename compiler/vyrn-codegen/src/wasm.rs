@@ -280,6 +280,8 @@ pub struct Module {
     /// [`Module::export_entry_state`]'s.
     exports: Vec<(String, u32)>,
     sweep: bool,
+    /// A function and what needs it ([`Module::only_with`]).
+    only_with: Option<(u32, Vec<u32>)>,
     /// The single data segment, packed at [`DATA_BASE`]; `pool_at` deduplicates
     /// identical contents.
     pool: Vec<u8>,
@@ -320,6 +322,7 @@ impl Module {
             bodies: Vec::new(),
             exports: Vec::new(),
             sweep: false,
+            only_with: None,
             pool: Vec::new(),
             pool_at: QuickMap::default(),
             spans: Vec::new(),
@@ -429,6 +432,19 @@ impl Module {
     /// last [`Module::fill`].
     pub fn sweep(&mut self) {
         self.sweep = true;
+    }
+
+    /// Has the sweep blank each call of `func`, which takes and returns nothing, from a module
+    /// that reaches none of `needs`.
+    pub fn only_with(&mut self, func: u32, needs: Vec<u32>) {
+        self.only_with = Some((func, needs));
+    }
+
+    /// Whether the function at `index`, no import, has its body.
+    pub fn is_filled(&self, index: u32) -> bool {
+        self.bodies[(index - self.n_imports()) as usize]
+            .body
+            .is_some()
     }
 
     /// Places `bytes` in the data segment at an `align`-aligned address and
@@ -693,7 +709,20 @@ impl Module {
     /// order. Calls, exports and names are the only places a function index
     /// appears; `reachable` panics on any other.
     fn prune(&mut self) {
-        let keep = self.reachable();
+        let mut keep = self.reachable();
+        if let Some((func, needs)) = self.only_with.take() {
+            if keep[func as usize] && !needs.iter().any(|&n| keep[n as usize]) {
+                for f in self.bodies.iter_mut().filter_map(|d| d.body.as_mut()) {
+                    // A `nop`, because a frame names its instructions by position.
+                    for i in &mut f.body {
+                        if matches!(i, Instruction::Call(c) if *c == func) {
+                            *i = Instruction::Nop;
+                        }
+                    }
+                }
+                keep = self.reachable();
+            }
+        }
         let n_imports = self.n_imports() as usize;
         let mut map = vec![u32::MAX; keep.len()];
         let mut next = 0u32;
@@ -1466,6 +1495,8 @@ pub struct Frame {
     instrument_all: bool,
     /// The source and destination locals of a word copy ([`Frame::copy`]), taken at the first.
     copy_tmp: Option<(u32, u32)>,
+    /// Each [`Frame::mirror`]: a local, the local of an address, and the store there.
+    mirrors: Vec<(u32, u32, Instruction<'static>)>,
     /// Each [`Frame::hole`] not yet filled: its position in `body` and its id.
     holes: Vec<(usize, u32)>,
     /// Each [`Frame::room_of`]: its position in `body` and its function.
@@ -1511,6 +1542,7 @@ impl Frame {
             instrument: Vec::new(),
             instrument_all: false,
             copy_tmp: None,
+            mirrors: Vec::new(),
             holes: Vec::new(),
             rooms: Vec::new(),
             heap: false,
@@ -1575,7 +1607,24 @@ impl Frame {
     /// and leaks the frame; branch to the outermost block instead.
     pub fn ins(&mut self, i: &Instruction<'static>) -> &mut Self {
         self.body.push(i.clone());
+        if let Instruction::LocalSet(l) | Instruction::LocalTee(l) = i {
+            if let Some((_, at, store)) = self.mirrors.iter().find(|m| m.0 == *l) {
+                let store = store.clone();
+                (self.body).extend([Instruction::LocalGet(*at), Instruction::LocalGet(*l), store]);
+            }
+        }
         self
+    }
+
+    /// From here on, each write of the local `l` also runs `store` to the address in the local
+    /// `at`. So the memory there is right at any moment the program may stop.
+    pub fn mirror(&mut self, l: u32, at: u32, store: Instruction<'static>) {
+        self.mirrors.push((l, at, store));
+    }
+
+    /// The local of the address that [`Frame::mirror`] keeps equal to `l`.
+    pub fn mirrored(&self, l: u32) -> Option<u32> {
+        self.mirrors.iter().find(|m| m.0 == l).map(|m| m.1)
     }
 
     /// Returns the instruction count, to hand [`Frame::rewind`] later.
