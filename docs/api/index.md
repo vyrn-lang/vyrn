@@ -59,9 +59,14 @@
 - [std/gpu/wgsl](std/gpu/wgsl.md) — Kernels in WGSL, the language of a web page's GPU.
 - [std/graphics/draw](std/graphics/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
 - [std/graphics/font](std/graphics/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
+- [std/graphics/gltf](std/graphics/gltf.md) — Reads 3D models from glTF 2.0 files, the open standard for finished models: their triangles, materials
+- [std/graphics/gltf-file](std/graphics/gltf-file.md) — The parts of a glTF 2.0 file, for `std/graphics/gltf`: its JSON, and the numbers and pictures that it
 - [std/graphics/image](std/graphics/image.md) — A picture as its pixels, which is what each reader of a picture format gives: `readPng`, `readJpeg`
 - [std/graphics/image-files](std/graphics/image-files.md) — Reads picture files of any format that std reads: PNG and JPEG. The format is told by the first
 - [std/graphics/jpeg](std/graphics/jpeg.md) — JPEG pictures, in which photographs and the surfaces of most 3D models are stored, read into pixels.
+- [std/graphics/model](std/graphics/model.md) — A 3D model as plain data: its corners, its looks, the limbs that move them and its motions. A reader of
+- [std/graphics/model-drawing](std/graphics/model-drawing.md) — A 3D model on the GPU, for the shaders of a program to read: a field of the record that a draw hands
+- [std/graphics/model-names](std/graphics/model-names.md) — The names in a 3D model as types, so that a program which misspells one is not built.
 - [std/graphics/paragraph](std/graphics/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic
 - [std/graphics/png](std/graphics/png.md) — PNG pictures, read into pixels and written from them.
 - [std/graphics/pose](std/graphics/pose.md) — Where a thing is and which way it is turned, for a model, a body, a sound or a camera.

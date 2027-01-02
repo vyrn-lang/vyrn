@@ -944,18 +944,21 @@ impl<'p> Writer<'p> {
                 why.replacen("a ", "a result of ", 1)
             }));
         }
-        let mut arrays = Vec::new();
+        let (mut arrays, mut host) = (Vec::new(), Vec::new());
         for (i, p) in body.params.iter().enumerate() {
             let ty = &body.names[p.index()].ty;
-            for (_, ty) in verdict::captured(ty, self.world.ownership.proto.types()) {
-                arrays.extend(self.element(&ty)?.map(|element| Array {
+            let written = written.get(i) == Some(&true);
+            let given = verdict::captured(ty, self.world.ownership.proto.types(), &|_| written);
+            for (_, ty) in &given {
+                arrays.extend(self.element(ty)?.map(|element| Array {
                     element,
-                    written: written.get(i) == Some(&true),
+                    written,
                     total: None,
                 }));
             }
+            host.push(given);
         }
-        self.function(body, targets, &arrays, written, true, true)
+        self.function(body, targets, &arrays, written, Some(&host), true)
             .map(drop)
     }
 
@@ -977,10 +980,12 @@ impl<'p> Writer<'p> {
         let turn = value(&mut entry, PLAIN, false);
         // What the body gets for each parameter, and what each array of its is.
         let (mut args, mut arrays, mut bound) = (Vec::new(), Vec::new(), Vec::new());
+        let mut host = vec![Vec::new(); body.params.len()];
         for (param, (n, given)) in body.params.iter().zip(given).enumerate() {
             let at = match given {
                 Given::First => {
                     args.push(turn);
+                    host[param].push((Vec::new(), Type::Int));
                     continue;
                 }
                 Given::End => {
@@ -994,6 +999,7 @@ impl<'p> Writer<'p> {
                     ];
                     entry.rows.extend(made.map(|does| Row { line: 0, does }));
                     args.push(past);
+                    host[param].push((Vec::new(), Type::Int));
                     continue;
                 }
                 Given::At(at) => at,
@@ -1002,9 +1008,16 @@ impl<'p> Writer<'p> {
             if self.text(&info.ty) {
                 continue;
             }
-            for (path, ty) in verdict::captured(&info.ty, self.world.ownership.proto.types()) {
+            let whole = |path: &[String]| {
                 let mut whole = at.clone();
                 whole.1.extend(path.iter().cloned());
+                whole
+            };
+            let changes = |path: &[String]| writes.contains(&whole(path));
+            let types = self.world.ownership.proto.types();
+            host[param] = verdict::captured(&info.ty, types, &changes);
+            for (path, ty) in host[param].clone() {
+                let whole = whole(&path);
                 let element = self.element(&ty).map_err(|why| {
                     format!(
                         "`{}`, an array of {}",
@@ -1049,7 +1062,7 @@ impl<'p> Writer<'p> {
         }
         entry.params.push(Param::Value(turn));
         self.out.push(entry);
-        let callee = self.function(body, &[], &arrays, &[], true, true)?;
+        let callee = self.function(body, &[], &arrays, &[], Some(&host), true)?;
         self.out[0].rows.push(Row {
             line: 0,
             does: Step::Call(callee, Vec::new(), args),
@@ -1058,15 +1071,15 @@ impl<'p> Writer<'p> {
     }
 
     /// The function of `body` whose array parameters are `arrays`, in order. Each parameter
-    /// `modified` marks is the caller's value. A `host` gives its arguments and takes its result
-    /// as memory holds them. Its `parallel` loops are [`Step::ParallelCall`] where it `splits`.
+    /// `modified` marks is the caller's value. A `host` gives these parts of each argument and takes
+    /// the result as memory holds them. Its `parallel` loops are [`Step::ParallelCall`] where it `splits`.
     fn function(
         &mut self,
         body: &Body,
         targets: &[Target],
         arrays: &[Array],
         modified: &[bool],
-        host: bool,
+        host: Option<&[Vec<(Vec<String>, Type)>]>,
         splits: bool,
     ) -> Result<usize, String> {
         let of = body.id.ok_or("a frame with no row")?;
@@ -1094,7 +1107,7 @@ impl<'p> Writer<'p> {
         self.out.push(Func {
             name: said(body, &body.name),
             file: body.file.as_deref().map(str::to_string),
-            results: self.results(body, host)?,
+            results: self.results(body, host.is_some())?,
             ..Func::default()
         });
         self.made.push((key, at));
@@ -1105,7 +1118,7 @@ impl<'p> Writer<'p> {
             loops: Vec::new(),
             says: None,
             answers: self.answers(body)?,
-            host,
+            host: host.is_some(),
             splits,
             shares: if splits { shares(body)? } else { Vec::new() },
             body,
@@ -1120,7 +1133,7 @@ impl<'p> Writer<'p> {
             let mut held = Vec::new();
             let whole = &body.names[p.index()].ty;
             let given: Vec<Leaf> = match host {
-                true => (verdict::captured(whole, f.w.world.ownership.proto.types()).into_iter())
+                Some(given) => (given[i].iter().cloned())
                     .map(|(path, ty)| Leaf {
                         path,
                         ty,
@@ -1128,7 +1141,7 @@ impl<'p> Writer<'p> {
                         case: None,
                     })
                     .collect(),
-                false => f.w.leaves(whole),
+                None => f.w.leaves(whole),
             };
             for leaf in given {
                 let kind = f.w.kind_of(&leaf);
@@ -1149,7 +1162,7 @@ impl<'p> Writer<'p> {
                 });
                 held.push((path, Held::Value(v)));
             }
-            if host {
+            if host.is_some() {
                 held = f.unpacked(held, whole)?;
             }
             let held = Held::of(held);
@@ -2592,7 +2605,7 @@ impl<'p, 'b> Frame<'_, 'p, 'b> {
                 }
             }
         }
-        let callee = (self.w).function(body, targets, &arrays, &modified, false, self.splits)?;
+        let callee = (self.w).function(body, targets, &arrays, &modified, None, self.splits)?;
         let results = self.w.results(body, false)?.into_iter();
         let to = results.map(|kind| self.value(kind, kind.one().1.is_none()));
         let to: Vec<usize> = to.collect();

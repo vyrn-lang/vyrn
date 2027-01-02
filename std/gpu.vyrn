@@ -6,7 +6,7 @@ import { translated, translates, CheckedCode, Translation } from "std/generator/
 import { kernel, matrixKernel } from "std/gpu/translators"
 import {
     Cpu, DeviceArray, DeviceInfo, DeviceKind, Kernels, Shares, Started, Tensors, checkSizes,
-    deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, finished, stayed,
+    deviceArray, reduceEnd, reduceRuns, reduceSize, reduceThere, started, finished, stayed,
     turnsOf, Turns,
 } from "std/gpu/kernels"
 import { unrun } from "std/parallel/turns"
@@ -312,7 +312,11 @@ impl<F> Kernels for Gpu<F> {
     }
 
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
-        return await reduceThere(self, xs, zero, f)
+        return await self.reduceLanes(xs.length, i -> xs[i].copy(), zero, f)
+    }
+
+    fn reduceLanes<T>(self, n: Int64, of: fn(Int64) -> T, zero: T, f: fn(T, T) -> T) -> T {
+        return await reduceThere(self, n, of, zero, f, true)
     }
 
     fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
@@ -320,9 +324,10 @@ impl<F> Kernels for Gpu<F> {
     }
 
     fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T) -> T {
-        let full = xs.length / reduceSize()
-        let runs = await self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
-        return reduceEnd(reduceRuns(xs, full * reduceSize(), runs, f), zero, f)
+        if xs.length < reduceSize() {
+            return reduceEnd(reduceRuns(xs, 0, [], f), zero, f)
+        }
+        return await self.reduceLanes(xs.length, i -> xs[i].copy(), zero, f)
     }
 }
 

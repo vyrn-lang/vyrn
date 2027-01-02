@@ -7257,7 +7257,10 @@ impl Unwrap for Int64 { type Output = Int64  fn get(self) -> Output { return sel
         // The protocol keeps `Output` as a type variable; the impl has resolved it.
         assert_eq!(p.protocols[0].methods[0].ret, Type::Param("Output".into()));
         assert_eq!(p.impls[0].methods[0].ret, Type::Int);
-        assert_eq!(p.impls[0].assoc, vec![("Output".to_string(), Type::Int)]);
+        assert_eq!(
+            p.impls[0].assoc,
+            vec![("Output".to_string(), Arg::Type(Type::Int))]
+        );
 
         let (_, late) = parse_accum(
             lex("protocol Unwrap { type Output  fn get(self) -> Output }

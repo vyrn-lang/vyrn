@@ -15826,7 +15826,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let mut captures = Vec::new();
         for (v, _) in args.get(4..).unwrap_or_default() {
             let ty = cx.sub(&self.core_ty(v, &Type::Int)).into_owned();
-            for (path, leaf) in vyrn_lower::verdict::captured(&ty, cx.types) {
+            for (path, leaf) in vyrn_lower::verdict::captured(&ty, cx.types, &|_| false) {
                 captures.push((v, path, leaf));
             }
         }

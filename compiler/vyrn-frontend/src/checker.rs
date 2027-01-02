@@ -10673,12 +10673,14 @@ impl<'a> Checker<'a> {
             let mut atys: Vec<Type> = vec![Type::Err; args.len()];
             // What the call is for, which an array literal is read at where no argument says
             // more: `let b: Box<Float32, 3> = Box.around([0.0, 0.0, 1.0])`.
-            let asked = (expected.filter(|_| args.iter().any(is_literal))).and_then(|want| {
+            let asked = std::cell::OnceCell::new();
+            let asked_for = || {
+                let want = expected.filter(|t| !type_still_open(t))?;
                 let mut from: HashMap<String, Bound> = HashMap::new();
                 self.unify(ret, want, &mut from, line).ok()?;
                 from.retain(|_, t| !still_open(t));
                 Some(from)
-            });
+            };
             // Pass 1: the non-`fn` arguments bind first, so the lambda in
             // `map<T, U>(xs: Array<T>, f: fn(T) -> U)` sees a concrete `T` and
             // its body infers `U`.
@@ -10696,8 +10698,10 @@ impl<'a> Checker<'a> {
                 // The parameter type is the expectation, so a bare `None`,
                 // `Ok`, `Err` or `[]` types from it.
                 let mut want = crate::types::substitute(pty, &subst);
-                if let (Some(from), true) = (&asked, is_literal(arg)) {
-                    want = crate::types::substitute(&want, from);
+                if is_literal(arg) && type_still_open(&want) {
+                    if let Some(from) = asked.get_or_init(asked_for) {
+                        want = crate::types::substitute(&want, from);
+                    }
                 }
                 // An unsolved bare parameter is no expectation: a `match`
                 // would unify its arms against `T`. Other shapes still name
