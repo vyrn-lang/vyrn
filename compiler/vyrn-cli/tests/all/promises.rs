@@ -236,3 +236,27 @@ fn main() -> Int64 {{
         assert_eq!(said(&mut c), "true\ntrue\n");
     }
 }
+
+/// A login with a name that has no hash takes the time of one that has.
+#[test]
+fn the_time_of_a_login_does_not_tell_that_a_name_is_unknown() {
+    let _end = deadline("the_time_of_a_login", 120);
+    let dir = scratch("logintime");
+    let src = r#"import { print } from "std/io"
+import { hashPassword, verifyPassword } from "std/password"
+import { monotonic } from "std/time"
+fn spent(stored: String) -> Int64 {
+    let from = monotonic()
+    let _ = verifyPassword("b", stored)
+    return (monotonic() - from).toMillis()
+}
+fn main() -> Int64 {
+    let stored = hashPassword("a")
+    print("\{spent("") * 4 > spent(stored)}")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "true\n");
+    }
+}
