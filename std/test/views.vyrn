@@ -898,6 +898,7 @@ fn guarded() -> Html {
 }
 
 test "a form is filled and sent as in a browser" {
+    heard = []
     showView(form)
     assertEq(held(at("[name=title]")), "start")
     assert(isNone(fill(at("[name=title]"), " Milk ")))
