@@ -1,0 +1,4 @@
+an_any_protocol_fixes_the_types_of_its_protocol.vyrn:10:0: `any Stream` does not say what `Item` is, and each type with an `impl Stream` has its own
+  fix: write `any Stream<Item = ..>`
+an_any_protocol_fixes_the_types_of_its_protocol.vyrn:19:18: `words` argument 1 expects any Stream<Item = String>, found Count
+  fix: a type enters `any Stream<Item = String>` by an `impl Stream` with `Item = String`, and Count has none

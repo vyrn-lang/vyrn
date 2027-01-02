@@ -1,0 +1,101 @@
+// `any Stream<Item = T>` holds a stream of any type whose values are `T`: one list holds
+// several, one field takes any, and one that waits is read by `await for`.
+import { print } from "std/io"
+import { Duration } from "std/time/duration"
+import { sleep, timeout } from "std/task"
+
+type Count = { left: Int64 }
+
+impl Stream for Count {
+    fn next(modify self) -> Option<Duration> {
+        if self.left == 0 {
+            return None
+        }
+        self.left -= 1
+        return Some(Duration.millis(self.left))
+    }
+}
+
+type Once = { held: Option<Duration> }
+
+impl Stream for Once {
+    fn next(modify self) -> Option<Duration> {
+        let out = consume self.held
+        self.held = None
+        return out
+    }
+}
+
+type Times = any Stream<Item = Duration>
+
+type Row = { name: String, times: Times }
+
+/// A stream of streams.
+type Counts = { left: Int64 }
+
+impl Stream for Counts {
+    fn next(modify self) -> Option<Times> {
+        if self.left == 0 {
+            return None
+        }
+        self.left -= 1
+        return Some(Count { left: self.left })
+    }
+}
+
+type Door = { name: String }
+
+impl Owned for Door {
+    fn release(consume self) {
+        print("closed \{self.name}")
+    }
+}
+
+type Slow = { left: Int64, door: Door }
+
+impl Stream for Slow {
+    fn next(modify self) -> Option<Duration> {
+        if self.left == 0 {
+            return None
+        }
+        await sleep(Duration.millis(2))
+        self.left -= 1
+        return Some(Duration.millis(self.left))
+    }
+}
+
+fn total<S: Stream<Item = Duration>>(s: consume S) -> Int64 {
+    let mut sum = 0
+    await for d in consume s {
+        sum += d.toMillis()
+    }
+    return sum
+}
+
+fn slow(left: Int64, name: consume String) -> any Stream<Item = Duration> {
+    return Slow { left: left, door: Door { name: name } }
+}
+
+fn rows() -> Array<Row> {
+    return [
+        Row { name: "count", times: Count { left: 3 } },
+        Row { name: "once", times: Once { held: Some(Duration.millis(7)) } },
+    ]
+}
+
+fn main() -> Int64 {
+    let mut all = rows()
+    for i in 0..all.length {
+        await for d in all[i].times {
+            print("\{all[i].name} \{d.toMillis()}")
+        }
+    }
+    let mut deep: any Stream<Item = any Stream<Item = Duration>> = Counts { left: 4 }
+    for s in deep {
+        print(await total(consume s))
+    }
+    print(await total(slow(4, "one")))
+    let late = await timeout(Duration.millis(5), fork total(slow(4000, "two")))
+    print(late == None)
+    return 0
+}

@@ -357,14 +357,19 @@ rules! {
     AnyInUnion { p }
         "`any {p}` is no case of a union: a value of a type with an impl of `{p}` could be either"
         fix "write `any {p}` alone, and `impl {p}` for the other types";
+    AnyFixesNone { p, a } "`any {p}` fixes `{a}`, and `{p}` declares no type of that name";
+    AnyLeaves { p, a, to }
+        "`any {p}` does not say what {a} is, and each type with an `impl {p}` has its own"
+        fix "write `any {p}<{to}>`";
+    AnyFixesParam { p, said }
+        "`any {p}<{said}>` names a type parameter, and the types it may hold are known only \
+        where each type is"
+        fix "take a type parameter, `<S: {p}<{said}>>`: an `any {p}` may be given for it";
     AnyUnfit { p, through, why }
         "`any {p}` cannot be a type: {through}{why}, and a call on an `any {p}` does not \
         know which type it holds"
         fix "take a type parameter, `<T: {p}>`, where one type at a time is enough"
         fix "declare a union of the types, `type U = A | B`, and match on it";
-    AnyHolds { p, why }
-        "`any {p}` cannot hold every value given to it: {why}"
-        fix "return what changes from a member that takes `self` or `consume self`";
     MethodMismatchesProtocol { head, protocol, want, got }
         "`{head}` does not match protocol `{protocol}`: it declares `{want}`, this \
         provides `{got}`";
@@ -775,9 +780,11 @@ rules! {
     AnyOfParam { p, t }
         "take `any {p}` here in place of `{t}`: only each call knows the type `{t}` stands for";
     AnyByImpl { p, ty } "write `impl {p} for {ty}`: a type enters `any {p}` by its impl of `{p}`";
+    AnyByFixed { p, protocol, fixed, ty }
+        "a type enters `any {p}` by an `impl {protocol}` with `{fixed}`, and {ty} has none";
     AnyInside { p, to }
         "build the {to} from its values: a value enters `any {p}` by itself, never inside another";
-    AnyStays { p } "ask it through a member of `{p}`: an `any {p}` does not turn back into its type";
+    AnyStays { p, any } "ask it through a member of `{p}`: an `any {any}` does not turn back into its type";
     ArmMismatch { form, rt, bty } "{form} have differing types: {rt} vs {bty}";
     ParamOperand { t, r } "cannot combine type parameter `{t}` with {r}";
     ParamTakes { t, sign, r, bound, assoc }

@@ -1,0 +1,20 @@
+type Count = { n: Int64 }
+
+impl Stream for Count {
+    fn next(modify self) -> Option<Int64> {
+        self.n += 1
+        return Some(self.n)
+    }
+}
+
+fn open(s: consume any Stream) -> Int64 {
+    return 1
+}
+
+fn words(s: consume any Stream<Item = String>) -> Int64 {
+    return 2
+}
+
+fn main() -> Int64 {
+    return words(Count { n: 0 })
+}

@@ -1313,7 +1313,9 @@ pub fn derive_members(program: &mut Program) {
         })
         .unwrap_or_default();
         let bound = (decl_assoc.into_iter()).map(|(a, _)| (a, Arg::Type(imp.ty.clone())));
-        imp.assoc = bound.collect();
+        if crate::any::of(&imp.ty).is_none() {
+            imp.assoc = bound.collect();
+        }
         imp.derived = true;
         let members = &mut program.functions[next..next + count];
         // Its module wrote the impl, so its private fields are theirs to read.
@@ -1429,9 +1431,20 @@ fn forwarded_to(
     if let Some(m) = cases.iter().find(|m| !open && !implements(m)) {
         return Err(of(m, format!(" has no impl of `{protocol}`")));
     }
-    forwards(decl)?;
+    forwards(decl, &imp.assoc)?;
     let line = imp.line;
-    let own = |t: &Type| crate::types::with_self(t.clone(), &imp.ty);
+    // A type the impl fixes stands for its name in the protocol.
+    let own = |t: &Type| {
+        let mut t = crate::types::with_self(t.clone(), &imp.ty);
+        crate::types::walk_type_mut(&mut t, &mut |t| {
+            let Type::Param(a) = &*t else { return };
+            let fixed = imp.assoc.iter().find(|(n, _)| *n == a.as_str());
+            if let Some((_, Arg::Type(to))) = fixed {
+                *t = to.clone();
+            }
+        });
+        t
+    };
     let block = |stmts| Block { id: Id::NEW, stmts };
     let member = |sig: &crate::ast::MethodSig| {
         let name = &sig.name;
@@ -1458,7 +1471,7 @@ fn forwarded_to(
             let name = name.unwrap_or_else(|| format!("@given{k}"));
             params.push(Param {
                 effects: sig.param_effects[k].clone(),
-                ..param(name, *cap, t.clone())
+                ..param(name, *cap, own(t))
             });
         }
         let this = Expr::var("self", line);
@@ -1467,14 +1480,16 @@ fn forwarded_to(
             if crate::any::held(m, types).is_some() {
                 let held = crate::any::held(m, types).unwrap_or(m);
                 let waits = awaits(program, protocol, held, name);
-                if waits && recv.cap == Capability::Modify {
-                    let why = format!(
-                        "'s `{name}` changes `self` and waits, and a wait that is cancelled \
-                         would leave nothing in it"
-                    );
-                    return Err(of(held, why));
-                }
-                arms.push(any_arm(m, protocol, sig, &params, waits, line));
+                arms.push(any_arm(m, &imp.ty, (protocol, sig), &params, waits, line));
+                continue;
+            }
+            if let Some(n) = crate::types::decl_name(m).filter(|n| crate::any::is_empty(n)) {
+                let why = "a wait that was cancelled left nothing in this value";
+                let body = block(vec![panics(why.into(), line)]);
+                arms.push(MatchArm::new(
+                    Pattern::variant(n, vec![]),
+                    ArmBody::Block(body),
+                ));
                 continue;
             }
             let fields = crate::types::record_fields(m, types).unwrap_or_default();
@@ -1674,11 +1689,12 @@ fn consumed(place: Expr, line: usize) -> Expr {
 
 /// The arm of the member `sig` for the case `m` of an `any P`: the value's own
 /// member, called on the value where the case holds it. A member that changes
-/// `self` takes the value out and puts it back.
+/// `self` takes the value out and puts it back, and where it waits, `self`
+/// holds the case of [`crate::any::empty`] in between.
 fn any_arm(
     m: &Type,
-    protocol: &str,
-    sig: &crate::ast::MethodSig,
+    any: &Type,
+    (protocol, sig): (&str, &crate::ast::MethodSig),
     params: &[Param],
     waits: bool,
     line: usize,
@@ -1711,23 +1727,27 @@ fn any_arm(
             *mutable = true;
         }
         stmts.push(one);
+        let put = |name: String, fields| Stmt::Assign {
+            name: "self".into(),
+            value: Expr::StructLit {
+                id: Id::NEW,
+                alias: None,
+                name,
+                fields,
+                line,
+            },
+            line,
+            id: Id::NEW,
+        };
+        if let Some(any) = crate::any::written_of(any).filter(|_| waits) {
+            stmts.push(put(crate::any::empty(any), Vec::new()));
+        }
         stmts.push(match unit {
             true => Stmt::expr(on("@one")),
             false => Stmt::let_("@out", on("@one"), line),
         });
-        let value = Expr::StructLit {
-            id: Id::NEW,
-            alias: None,
-            name: case.to_string(),
-            fields: vec![(crate::any::VALUE.to_string(), Expr::var("@one", line))],
-            line,
-        };
-        stmts.push(Stmt::Assign {
-            name: "self".into(),
-            value,
-            line,
-            id: Id::NEW,
-        });
+        let held = vec![(crate::any::VALUE.to_string(), Expr::var("@one", line))];
+        stmts.push(put(case.to_string(), held));
         if !unit {
             stmts.push(Stmt::ret(Expr::var("@out", line), line));
         }
@@ -1743,10 +1763,14 @@ fn any_arm(
 }
 
 /// Whether each member of `decl` can be called on a value whose type the call
-/// does not know, and why one cannot.
-pub(crate) fn forwards(decl: &crate::ast::ProtocolDecl) -> Result<(), Hole> {
+/// does not know, where `fixes` is what its type fixes, and why one cannot.
+pub(crate) fn forwards(
+    decl: &crate::ast::ProtocolDecl,
+    fixes: &[(String, Arg)],
+) -> Result<(), Hole> {
     let why = |s: String| Err(Hole::Text(s));
-    if let Some((a, _)) = decl.assoc.first() {
+    let open = |(a, _): &&(String, _)| fixes.iter().all(|(f, _)| f != a);
+    if let Some((a, _)) = decl.assoc.iter().find(open) {
         return why(format!("each of its types fixes `{a}` for itself"));
     }
     if let Some((c, _)) = decl.consts.first() {
@@ -1783,15 +1807,52 @@ pub(crate) fn forwards(decl: &crate::ast::ProtocolDecl) -> Result<(), Hole> {
 }
 
 /// Writes the members of each `any P`'s impls again, over the cases the type
-/// has. Each keeps its row in the program. Returns why a member of one cannot
-/// be called on a case it has, by line.
-pub(crate) fn forward_again(program: &mut Program) -> Vec<(usize, Rule)> {
+/// has. Each keeps its row in the program.
+pub(crate) fn forward_again(program: &mut Program) {
     loop {
         // A member that calls one written later in the pass may wait by it.
+        hold_waits(program);
         let before = waiting_forwards(program);
-        let refused = forward_once(program);
-        if !refused.is_empty() || waiting_forwards(program) == before {
-            return refused;
+        forward_once(program);
+        if waiting_forwards(program) == before {
+            return;
+        }
+    }
+}
+
+/// Adds the case of [`crate::any::empty`] to each `any P` that holds a value
+/// whose member changes it and waits.
+fn hold_waits(program: &mut Program) {
+    let types = crate::types::decl_map(program);
+    let mut found = Vec::new();
+    for imp in program.impls.iter().filter(|i| i.derived) {
+        let Some(any) = crate::any::written_of(&imp.ty) else {
+            continue;
+        };
+        let decl = crate::prelude::declared_or(&program.protocols, &imp.protocol);
+        let cases = crate::types::written_cases(&imp.ty, &types).unwrap_or_default();
+        let held: Vec<&Type> = (cases.iter())
+            .filter_map(|c| crate::any::held(c, &types))
+            .collect();
+        let changes = (decl.iter().flat_map(|d| &d.methods))
+            .filter(|m| (m.recv.as_ref()).is_some_and(|r| r.cap == crate::ast::Capability::Modify));
+        let waits = |m: &crate::ast::MethodSig| {
+            (held.iter()).any(|t| awaits(program, &imp.protocol, t, &m.name))
+        };
+        let empty = crate::any::empty(any);
+        let held_back = types.contains_key(&empty) || found.iter().any(|(_, e)| *e == empty);
+        if !held_back && changes.into_iter().any(waits) {
+            found.push((imp.ty.clone(), empty));
+        }
+    }
+    for (ty, empty) in found {
+        let name = crate::types::decl_name(&ty).unwrap_or_default();
+        let of = program.type_decls.iter_mut().find(|d| d.name == name);
+        if let Some(Type::Union(cases)) = of.map(|d| &mut d.base) {
+            cases.push(Type::Named(empty.as_str().into()));
+            let base = Type::Record(Vec::new());
+            let empty = refinement(empty, Type::Unit, None, Vec::new());
+            program.type_decls.push(TypeDecl { base, ..empty });
         }
     }
 }
@@ -1805,8 +1866,7 @@ fn waiting_forwards(program: &Program) -> usize {
         .count()
 }
 
-fn forward_once(program: &mut Program) -> Vec<(usize, Rule)> {
-    let mut refused = Vec::new();
+fn forward_once(program: &mut Program) {
     let types = crate::types::decl_map(program);
     let mut made: Vec<(usize, Vec<Function>)> = Vec::new();
     for (i, imp) in program.impls.iter().enumerate() {
@@ -1819,15 +1879,10 @@ fn forward_once(program: &mut Program) -> Vec<(usize, Rule)> {
             continue;
         };
         let absent = unread_members(program, imp, &imp.ty, &types);
-        match forwarded_to(&cases, program, imp, decl, &types) {
-            Ok(mut fns) => {
-                fns.retain(|f| !absent.contains(&&*f.name));
-                made.push((i, fns));
-            }
-            Err(why) => {
-                let p = crate::any::of(&imp.ty).unwrap_or_default();
-                refused.push((imp.line, rule!(AnyHolds, p, why)));
-            }
+        // `any::declare` refused the protocol where this cannot.
+        if let Ok(mut fns) = forwarded_to(&cases, program, imp, decl, &types) {
+            fns.retain(|f| !absent.contains(&&*f.name));
+            made.push((i, fns));
         }
     }
     for (i, fns) in made {
@@ -1845,7 +1900,6 @@ fn forward_once(program: &mut Program) -> Vec<(usize, Rule)> {
             program.units += 1;
         }
     }
-    refused
 }
 
 /// The member `sig` of `imp` that `d` derives over `shape`.

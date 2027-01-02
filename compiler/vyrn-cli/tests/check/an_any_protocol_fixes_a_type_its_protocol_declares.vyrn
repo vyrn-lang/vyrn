@@ -1,0 +1,11 @@
+fn named(s: consume any Stream<Elem = String>) -> Int64 {
+    return 2
+}
+
+fn both(s: consume any Stream<Item = String, Elem = String>) -> Int64 {
+    return 2
+}
+
+fn main() -> Int64 {
+    return 0
+}

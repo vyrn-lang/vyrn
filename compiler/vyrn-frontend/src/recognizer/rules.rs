@@ -2767,7 +2767,14 @@ impl Recognizer<'_> {
                     || { me.back(p0); false }
                 })
                 || me._type_name()?
-            ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+            ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.eat(&Tok::Lt)
+                    && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._assoc_fix()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::AnyType, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::AnyType, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
+                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
+                || { me.back(p0); false }
+            }); true }))
             || { me.back(p0); false }
         });
         Ok(hit)
@@ -4777,6 +4784,7 @@ impl Recognizer<'_> {
 /// A rule that holds a list, for a reader that lays one out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
+    AnyType,
     Args,
     ArrayLit,
     Block,

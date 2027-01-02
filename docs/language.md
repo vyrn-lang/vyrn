@@ -388,6 +388,7 @@ fn main() -> Int64 {
 - It has the members of `P` and of each protocol `P` requires, and it satisfies the bound: `fn f<T: P>(x: T)` takes one. An `any P` enters `any Q` where `P` requires `Q`.
 - A call runs the member of the type the value holds. It reads, modifies or consumes `self` as `P` says.
 - The compiler builds it as a union of the types that enter it in the program (`vyrn-frontend/src/any.rs`), so there is no pointer to a function, and a program that writes no `any` pays nothing. A call costs one `match`. An `Int64` or a `String` lies in place, and a record is put in a heap block of its own when it enters (unless it is two `Int64`s), which a union of records does not need.
+- `any P<A = T>` says what an associated type is: `any Stream<Item = String>` holds a stream of strings of any type, and its `next` answers `Option<String>`. Each associated type of `P` is given, and a value enters where its own impl gives the same. `T` names no type parameter: a generic function takes `<S: Stream<Item = T>>`, which an `any Stream` satisfies.
 - `any P` or a union: write a union where you know every type, because `match`, a derived `==` and JSON need the whole list. Write `any P` where you do not.
 
 Limits:
@@ -398,8 +399,8 @@ Limits:
 - A value enters by itself and not inside another: an `Array<Circle>` is no `Array<any Area>`. Build the array with a loop that pushes each.
 - A value whose type is a type parameter does not enter: `fn f<T: Area>(x: T)` cannot store `x` as an `any Area`. Take `any Area` there.
 - `any P` is no case of a union.
-- A protocol cannot be used where a call would need to know the type: one with an associated type or constant, a projection, a `where` clause, a member with no `self`, or `Self` other than as the receiver or the whole result. So there is no `any Eq`. The refusal names the member.
-- A member that takes `modify self` and waits is refused for a type that enters, because a cancelled wait would leave the value empty. Take `self` or `consume self` and answer what changes.
+- A protocol cannot be used where a call would need to know the type: one with an associated constant, a projection, a `where` clause, a member with no `self`, or `Self` other than as the receiver or the whole result. So there is no `any Eq`. The refusal names the member.
+- A member that takes `modify self` and waits holds the value while it waits. If a `timeout` cancels the wait, the value is released.
 - A call may wait where a member of one entering type does, so it is marked `await` as a call through a function value is ([Tasks](#waiting)), and the mark is never refused.
 
 ### Option and Result

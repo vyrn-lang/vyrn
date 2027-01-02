@@ -8197,7 +8197,7 @@ pub(crate) fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut Name)) {
                 Some(p) => {
                     let mut p = p.into();
                     f(&mut p);
-                    *n = crate::any::name(&p).into();
+                    *n = crate::any::renamed(n, &p).into();
                 }
                 None => f(n),
             }

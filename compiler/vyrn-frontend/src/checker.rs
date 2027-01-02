@@ -464,32 +464,22 @@ impl<'a> Sigs<'a> {
 /// implied impls the program rests on ([`crate::implied`]), so a program with
 /// one is checked again with them added.
 pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Recorded) {
-    // One at a time, because a call sorts the cases it adds. The check below states again
-    // what a case is refused for.
+    // One at a time, because a call sorts the cases it adds.
     for held in std::mem::take(&mut program.entered) {
-        let _ = crate::any::close(program, &[held]);
+        crate::any::close(program, &[held]);
     }
     loop {
-        let (mut out, binders, _, derived, mut refused, made) =
-            check_accum_inner(program, true, 0, None);
+        let (out, binders, _, derived, refused, made) = check_accum_inner(program, true, 0, None);
         let made = made.unwrap_or_default();
         // Both grow the program from one check, so it is typed once for them.
         let held: Vec<crate::any::Entry> = made.entered.iter().map(|(_, e)| e.clone()).collect();
-        match crate::any::close(program, &held) {
-            Ok(entered) => {
-                let asked = out.is_empty() && crate::implied::add(program, &made.asks);
-                if asked {
-                    crate::ctor::derive_members(program);
-                }
-                if entered || asked {
-                    continue;
-                }
-            }
-            Err(why) => {
-                let said = |(line, r)| Diagnostic::refusal(line, 0, "check", r);
-                out.extend(why.into_iter().map(said));
-                refused = None;
-            }
+        let entered = crate::any::close(program, &held);
+        let asked = out.is_empty() && crate::implied::add(program, &made.asks);
+        if asked {
+            crate::ctor::derive_members(program);
+        }
+        if entered || asked {
+            continue;
         }
         return ((out, derived, refused), binders, made);
     }
@@ -2854,7 +2844,15 @@ impl Decls for Checker<'_> {
     fn enters(&self, from: &Type, protocol: &str) -> bool {
         // The type a parameter stands for is known at no one place.
         let open = crate::types::mentions_param(from);
-        if open || !self.satisfies(from, &Bounded::plain(protocol)) {
+        let bare = crate::any::bare(protocol);
+        let mut asked = Bounded::plain(bare);
+        if bare != protocol {
+            let any = Type::Named(crate::any::name(protocol).into());
+            let fixed = self.impls.fixes(self.protocols, bare, &any, self);
+            let arg = |(a, b): (String, Bound)| Some((a, b.arg()?));
+            asked.fixes = fixed.into_iter().flatten().filter_map(arg).collect();
+        }
+        if open || !self.satisfies(from, &asked) {
             return false;
         }
         if let Some(r) = self.acc.borrow_mut().record.as_mut() {

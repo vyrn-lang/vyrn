@@ -1,0 +1,2 @@
+an_any_protocol_fixes_no_type_parameter.vyrn:1:0: `any Stream<Item = T>` names a type parameter, and the types it may hold are known only where each type is
+  fix: take a type parameter, `<S: Stream<Item = T>>`: an `any Stream` may be given for it

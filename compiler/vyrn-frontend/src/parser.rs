@@ -3946,7 +3946,16 @@ impl<'a> Build<'a> {
             while self.eat(&Tok::Dot) {
                 of = format!("{of}.{}", self.ident());
             }
-            let any = Type::Named(crate::any::name(&of).into());
+            let mut fixes = Vec::new();
+            if self.eat(&Tok::Lt) {
+                while !self.eat_close() {
+                    let a = self.ident();
+                    self.eat(&Tok::Eq);
+                    fixes.push((a, self.type_arg()));
+                    self.eat(&Tok::Comma);
+                }
+            }
+            let any = crate::any::fixed(&of, fixes);
             self.anys.insert(of);
             return any;
         }

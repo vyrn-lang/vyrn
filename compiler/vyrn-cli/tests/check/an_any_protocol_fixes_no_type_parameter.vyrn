@@ -1,0 +1,11 @@
+fn count<T>(s: consume any Stream<Item = T>) -> Int64 {
+    let mut n = 0
+    for _ in consume s {
+        n += 1
+    }
+    return n
+}
+
+fn main() -> Int64 {
+    return 0
+}

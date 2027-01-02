@@ -3405,7 +3405,13 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
         return true;
     }
     // A case of it, which only its own members build, joins it as any union's does.
-    if let Some(p) = crate::any::of(to).filter(|_| crate::any::held(from, types).is_none()) {
+    if let (Type::Named(n), Some(p)) = (from, crate::any::written_of(to)) {
+        if crate::any::is_empty(n) {
+            return **n == *crate::any::empty(p);
+        }
+    }
+    if let Some(p) = crate::any::written_of(to).filter(|_| crate::any::held(from, types).is_none())
+    {
         return width && types.enters(from, p);
     }
     // Only the protocol's members read it.

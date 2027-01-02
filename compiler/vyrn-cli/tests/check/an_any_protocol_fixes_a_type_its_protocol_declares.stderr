@@ -1,0 +1,2 @@
+an_any_protocol_fixes_a_type_its_protocol_declares.vyrn:1:0: `any Stream` fixes `Elem`, and `Stream` declares no type of that name
+an_any_protocol_fixes_a_type_its_protocol_declares.vyrn:5:0: `any Stream` fixes `Elem`, and `Stream` declares no type of that name
