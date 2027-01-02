@@ -219,7 +219,15 @@ struct Waits {
     /// Each end of a task this host started, as `vyrn_wait.done` reported it, until read.
     ended: Vec<Ended>,
     limit: Option<Limit>,
+    /// How many replies came while a timer was due ([`LATE`]).
+    late: u32,
 }
+
+/// How many replies may come before a timer that is due. They come first, because a reply that
+/// arrived in time is no timeout. But one client that sends without a stop would hold up every
+/// timer. After as many, replies and overdue timers take turns. The twin is `LATE` in
+/// `wasi_host.c`.
+const LATE: u32 = 128;
 
 /// How long the call that runs may take, in real time.
 #[derive(Clone, Copy)]
@@ -264,6 +272,7 @@ impl Waits {
             delivered: Vec::new(),
             ended: Vec::new(),
             limit: None,
+            late: 0,
         }
     }
 
@@ -348,14 +357,23 @@ impl Waits {
                 .filter(|_| real)
                 .map(|i| std::time::Duration::from_millis(self.due[i].0.saturating_sub(from)));
             let short = limit.filter(|l| left.is_none_or(|t| *l < t));
-            if let Some((id, reply)) = self.net.next(short.or(left), !real) {
+            let overdue = left.is_some_and(|l| l.is_zero());
+            let turn = overdue && self.late == LATE;
+            self.late = match (overdue, turn) {
+                (false, _) => 0,
+                (true, true) => LATE - 1,
+                (true, false) => self.late,
+            };
+            let got = (!turn).then(|| self.net.next(short.or(left), !real));
+            if let Some((id, reply)) = got.flatten() {
                 self.fetches.remove(&id);
+                self.late += u32::from(overdue);
                 if real {
                     self.now = from + began.elapsed().as_millis() as u64;
                 }
                 return Ok(Next::Wake(self.deliver(id, 0, Some(reply))));
             }
-            if self.net.rang() || short.is_some() {
+            if !turn && (self.net.rang() || short.is_some()) {
                 self.limit.map(|l| l.left()).transpose()?;
                 return Ok(Next::Paused);
             }

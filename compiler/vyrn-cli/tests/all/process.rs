@@ -12,7 +12,7 @@ fn dir() -> PathBuf {
 }
 
 /// `<from>/<name>` under `vyrn run`, and its native build at the path given.
-fn hosts(from: &Path, name: &str, exe: &Path) -> [Command; 2] {
+pub fn hosts(from: &Path, name: &str, exe: &Path) -> [Command; 2] {
     let built = vyrn()
         .args(["build", name, "-o"])
         .arg(exe)
