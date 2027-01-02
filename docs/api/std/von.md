@@ -11,7 +11,8 @@ one literal value, with no operators, calls, bindings or interpolation.
 `parseVon` reads it with the compiler's `lex()`, which only a `gen fn` can
 call, so a config error is a build error. The strictness rules:
 a bare word is a variant name, never a boolean or a
-string; duplicate fields and map keys are errors naming both lines; numbers
+string, and one with values after it starts with a capital letter, as a function
+does not; duplicate fields and map keys are errors naming both lines; numbers
 keep their source text and refuse a leading zero; `\{` in a string, a tab in
 indentation and a byte-order mark are errors. Errors read
 `line N, col M: <reason>`.
