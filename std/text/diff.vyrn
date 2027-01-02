@@ -40,7 +40,8 @@ export type Hunk = {
 /// What became of a file.
 export type FileChange = "added" | "deleted" | "modified" | "renamed" | "same"
 
-/// One file's changes. `was` is its name before. The lines are all of a text for `fileDiff`,
+/// One file's changes. `was` is its name before. A file that is "added" and has another `was`
+/// is a copy of that one. The lines are all of a text for `fileDiff`,
 /// and the ones the patch shows for `patchFiles`. `binary` says that the patch shows none.
 /// `oldCut` and `newCut` say that the last line of a text has no newline after it.
 export type FileDiff = {
@@ -604,18 +605,28 @@ fn marksOf(words: Array<String>, changed: Array<Bool>) -> Array<Mark> {
 
 // ---- patches ----
 
+/// Whether the lines of `d` are changes to a file of another name.
+fn isMoved(d: FileDiff) -> Bool {
+    return d.change == "renamed" || d.change == "added" && d.was != d.name
+}
+
+fn movedLines(how: String, d: FileDiff) -> String {
+    return how + " from " + quoted(d.was) + "\n" + how + " to " + quoted(d.name) + "\n"
+}
+
 /// The lines git writes for what the rows of `d` do not say: a new name, a file of other bytes
 /// than text, and an empty file that is new or gone. Of the mode of such a file, `d` knows
 /// nothing, so it is the one of a text. The empty line ends them: without it, the names of the
 /// next file's patch would be this file's.
 fn gitLines(d: FileDiff) -> String {
+    let moved = isMoved(d)
     let what: String = match d.change {
-        "added" => "new file mode 100644\n",
+        "added" => if moved { movedLines("copy", d) } else { "new file mode 100644\n" },
         "deleted" => "deleted file mode 100644\n",
-        "renamed" => "rename from " + quoted(d.was) + "\nrename to " + quoted(d.name) + "\n",
+        "renamed" => movedLines("rename", d),
         "modified" | "same" => "",
     }
-    if d.change != "renamed" && !d.binary && (what == "" || d.hunks.length > 0) {
+    if !moved && !d.binary && (what == "" || d.hunks.length > 0) {
         return ""
     }
     let was = quoted("a/" + d.was)
@@ -632,7 +643,7 @@ export fn patchText(d: FileDiff) -> String {
         return git
     }
     let mut out = git + "--- "
-        + if d.change == "added" { "/dev/null" } else { sideName("a/" + d.was) }
+        + if d.change == "added" && !isMoved(d) { "/dev/null" } else { sideName("a/" + d.was) }
         + "\n+++ " + if d.change == "deleted" { "/dev/null" } else { sideName("b/" + d.name) }
         + "\n"
     for h in d.hunks {
@@ -907,6 +918,9 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
                 (_, None) => became("deleted"),
                 (Some(was), Some(new)) => if was == new {
                     became("modified")
+                } else if d.change == "added" {
+                    // The head said that it is a copy.
+                    became("added")
                 } else {
                     became("renamed")
                 },
@@ -943,6 +957,11 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
                     d.change = became("renamed")
                 } else if line.startsWith("rename to ") {
                     d.name = unquoted(line.substring(10, line.byteLength))
+                } else if line.startsWith("copy from ") {
+                    d.was = unquoted(line.substring(10, line.byteLength))
+                    d.change = became("added")
+                } else if line.startsWith("copy to ") {
+                    d.name = unquoted(line.substring(8, line.byteLength))
                 } else if line.startsWith("new file") {
                     d.change = became("added")
                 } else if line.startsWith("deleted file") {
@@ -1233,6 +1252,8 @@ test "a patch keeps the returns of a file, and loses those of its own lines" {
 test "a file with no hunks keeps what became of it" {
     for patch in [
         "diff --git a/o b/n m\nrename from o\nrename to n m\n\n",
+        "diff --git a/o b/n\ncopy from o\ncopy to n\n\n",
+        "diff --git a/o b/n\ncopy from o\ncopy to n\n--- a/o\n+++ b/n\n@@ -1 +1 @@\n-a\n+b\n",
         "diff --git a/o b/o\nnew file mode 100644\n\n",
         "diff --git a/o b/o\ndeleted file mode 100644\n\n",
         "diff --git a/o b/o\nBinary files a/o and b/o differ\n\n",
