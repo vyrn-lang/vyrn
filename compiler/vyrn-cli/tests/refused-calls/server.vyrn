@@ -1,0 +1,53 @@
+import { Duration } from "std/time/duration"
+import { fetchText } from "std/fetch"
+import { Request, Response } from "std/http"
+import { printError } from "std/io"
+import { Listener } from "std/sockets"
+import { sleep, timeout } from "std/task"
+import { Listen, serve } from "std/web/server"
+import { panic } from "std/assert"
+import { exit } from "std/process"
+
+fn page(req: Request) -> Response {
+    return Response.text(200, "text/plain", "page ".repeat(2000) + req.path)
+}
+
+fn serving(port: Int64) -> Int64 {
+    return await serve(page, Listen { host: "127.0.0.1", port: port })
+}
+
+/// A port that nobody has.
+fn freePort() -> Int64 {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else { return 0 }
+    return l.port
+}
+
+fn main() -> Int64 {
+    let port = await freePort()
+    let server = fork serving(port)
+    drop server
+    await sleep(Duration.millis(50))
+    printError("begin")
+    for n in 0..4 {
+        let url = "http://127.0.0.1:\{port}/\{n}"
+        if let Some(r) = await timeout(Duration.millis(100), fork fetchText(url)) {
+            if let Ok(text) = r {
+                if text != "page ".repeat(2000) + "/\{n}" { panic("a wrong page for \{n}") }
+            }
+        }
+    }
+    printError("end")
+    // The server lives: a later client gets its page.
+    let last = await timeout(Duration.seconds(5), fork fetchText("http://127.0.0.1:\{port}/last"))
+    let heard = match last {
+        Some(r) => match r {
+            Ok(_) => "a page",
+            Err(e) => "\{e}",
+        },
+        None => "nothing",
+    }
+    if heard != "a page" { panic("the last client heard \{heard}") }
+    // A kept connection would hold the program for over a minute.
+    exit(0)
+    return 0
+}

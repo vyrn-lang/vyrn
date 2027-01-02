@@ -1,0 +1,25 @@
+import { panic } from "std/assert"
+import { printError } from "std/io"
+import { Cpu, Shares } from "std/gpu/kernels"
+import { parallelMap } from "std/parallel"
+
+fn slow(n: Int64) -> Int64 {
+    let mut out = n
+    for i in 0..200 { out = (out * 31 + i) % 1000003 }
+    return out
+}
+
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = []
+    for i in 0..20000 { xs.push(i) }
+    printError("begin")
+    let all = parallelMap(xs, slow)
+    let cpu = Cpu.threads()
+    let mut more: Array<Int64> = Array.filled(xs.length, 0)
+    parallel i in cpu.lanes(xs.length) { more[i] = slow(i) }
+    printError("end")
+    for i in 0..xs.length {
+        if all[i] != slow(i) || more[i] != slow(i) { panic("a wrong answer at \{i}") }
+    }
+    return 0
+}

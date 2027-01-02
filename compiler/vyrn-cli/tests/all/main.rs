@@ -91,6 +91,8 @@ mod reads;
 mod recheck;
 mod refusaldoc;
 mod refusals;
+#[cfg(target_os = "linux")]
+mod refused_calls;
 mod reload;
 mod repl;
 mod reproducible;

@@ -1,0 +1,18 @@
+import { Info, LogFile, logger, setLogging } from "std/log"
+import { printError } from "std/io"
+import { readFile, writeFile } from "std/files"
+import { panic } from "std/assert"
+
+fn main() -> Int64 {
+    let _ = writeFile("log.txt", "")
+    let before = setLogging(Info, LogFile { path: "log.txt" })
+    printError("begin")
+    for n in 1..5 { logger("part").info("line \{n}") }
+    printError("end")
+    // A line that the file did not take is on standard error, with the reason.
+    let kept = readFile("log.txt") ?? ""
+    for line in kept.lines() {
+        if line != "" && !line.contains("part") { panic("a torn line: `\{line}`") }
+    }
+    return 0
+}

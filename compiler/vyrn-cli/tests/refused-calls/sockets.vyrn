@@ -1,0 +1,56 @@
+import { Duration } from "std/time/duration"
+import { panic } from "std/assert"
+import { printError } from "std/io"
+import { Connection, Listener, NetError, Socket } from "std/sockets"
+import { cancel, timeout } from "std/task"
+
+/// Answers each client with what it said, and goes on after one that failed.
+fn serving(l: consume Listener) -> Int64 {
+    while true {
+        if let Ok(c) = await l.accept() {
+            let _ = await echoed(c)
+        }
+    }
+    return 0
+}
+
+fn echoed(c: consume Connection) -> Result<Bool, NetError> {
+    let said = await c.readExactly(4000)?
+    await c.write(said)?
+    return await c.finish()
+}
+
+fn asked(port: Int64, n: UInt8) -> Result<Array<UInt8>, NetError> {
+    let c = await Connection.open("127.0.0.1", port)?
+    await c.write(Array.filled(4000, n))?
+    return await c.readExactly(4000)
+}
+
+fn same(got: String, want: String) {
+    if got != want { panic("`\{got}` and not `\{want}`") }
+}
+
+fn main() -> Int64 {
+    printError("begin")
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else { return 0 }
+    let port = l.port
+    let server = fork serving(l)
+    for n in 1..4 {
+        // A client whose server lost it waits for an answer that does not come.
+        if let Some(r) = await timeout(Duration.millis(100), fork asked(port, UInt8(n))) {
+            if let Ok(b) = r { same("\{b == Array.filled(4000, UInt8(n))}", "true") }
+        }
+    }
+    printError("end")
+    // The listener lives: a later client is served.
+    let last = await timeout(Duration.seconds(5), fork asked(port, 9))
+    same(match last {
+        Some(r) => match r {
+            Ok(b) => "\{b.length}",
+            Err(e) => "\{e}",
+        },
+        None => "no answer",
+    }, "4000")
+    cancel(server)
+    return 0
+}
