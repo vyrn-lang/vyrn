@@ -60,13 +60,12 @@ export fn loadFileOr<T>(path: String, decode: fn(String) -> Validation<T>, other
 /// A failed write leaves `path` untouched. A host effect, so generators and
 /// comptime code cannot call it.
 ///
-/// The temp is `<path>.tmp.<seed>` with a per-call seed, so concurrent writers
-/// never share a temp; the last rename wins. A failure removes the temp; a
-/// crash can leave one behind. Only the owner can read the temp. The file keeps
-/// the permissions it had, and a new one gets the usual ones.
+/// The temp is `.tmp.<seed>` with a per-call seed, so concurrent writers never
+/// share a temp; the last rename wins. A failure removes the temp; a crash can
+/// leave one behind. Only the owner can read the temp. The file keeps the
+/// permissions it had, and a new one gets the usual ones.
 export fn writeAtomic(path: String, content: String) -> Result<Bool, FileError> {
-    let u: UInt64 = UInt64(randomSeed())
-    return writeAtomicTemp("\{path}.tmp.\{u.toString()}", path, content)
+    return writeAtomicTemp(tempName(path, randomSeed()), path, content)
 }
 
 /// `writeAtomic` with the temp named by the caller, so a test can reach the
@@ -82,16 +81,26 @@ fn writeAtomicTemp(tmp: String, path: String, content: String) -> Result<Bool, F
     return done
 }
 
+/// A name beside `path` that does not hold its name, because that may be as long as a
+/// name can be.
 fn tempName(path: String, seed: Int64) -> String {
-    let u: UInt64 = UInt64(seed)
-    return "\{path}.tmp.\{u.toString()}"
+    return "\{folderOf(path)}.tmp.\{UInt64(seed)}"
+}
+
+/// What of `path` stands before its last name: nothing, or up to a `/`.
+fn folderOf(path: String) -> String {
+    return match path.lastIndexOf("/") {
+        Some(cut) => path.substring(0, cut + 1),
+        None => "",
+    }
 }
 
 test "temp names differ per call, so two writers never share a temp" {
-    assertEq(tempName("state.json", 1), "state.json.tmp.1")
+    assertEq(tempName("state.json", 1), ".tmp.1")
     assert(tempName("state.json", 2) != tempName("state.json", 1))
+    assertEq(tempName("a/b/state.json", 1), "a/b/.tmp.1")
     // A negative seed rides as its UInt64 bit pattern.
-    assertEq(tempName("state.json", 0 - 7), "state.json.tmp.18446744073709551609")
+    assertEq(tempName("state.json", 0 - 7), ".tmp.18446744073709551609")
 }
 
 test "a failed save reports why and leaves the target untouched" {
@@ -108,6 +117,15 @@ test "a failed save reports why and leaves the target untouched" {
         Err(e) => true,
     })
     assert(!exists("wa-rename-failure.tmp"))
+}
+
+test "a name as long as a name can be is saved" {
+    let name = "n".repeat(255)
+    assert(match writeAtomic(name, "{}") {
+        Ok(_) => true,
+        Err(_) => false,
+    })
+    let _ = removeFile(name)
 }
 
 fn wordOf(path: String) -> String {
