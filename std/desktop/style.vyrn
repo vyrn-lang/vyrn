@@ -259,9 +259,13 @@ type Rule = {
 /// The rules of an app. Before the first view `refused` has a line for each part of the rules that a
 /// window cannot show. From then on it has a line for each that an element of a view asked for.
 ///
-/// `always` are those that no element stands for, such as an `@font-face`.
+/// `always` are those that no element stands for, such as an `@font-face`. `by` names a list of
+/// `lists` for what the last compound of a selector asks for, a class with its dot, or else a tag, or
+/// `*`: the rules in order that have such a selector.
 export type Sheet = {
     rules: Array<Rule>,
+    by: Map<String, Int64>,
+    lists: Array<Array<Int64>>,
     always: Array<String>,
     told: Map<String, Bool>,
     used: Bool,
@@ -396,7 +400,15 @@ fn known(name: String) -> Bool {
 impl Sheet {
     /// The rules of `chunks` in order, such as the `vyxCss()` of a components module.
     fn read(chunks: Array<String>) -> Sheet {
-        let mut sheet = Sheet { rules: [], always: [], told: [:], used: false, refused: [] }
+        let mut sheet = Sheet {
+            rules: [],
+            by: [:],
+            lists: [],
+            always: [],
+            told: [:],
+            used: false,
+            refused: [],
+        }
         for c in chunks {
             sheet.block(plain(c), [], "")
         }
@@ -536,6 +548,22 @@ impl Sheet {
                 self.bar(what)
             }
         }
+        for w in ways {
+            let last = w.picks[w.picks.length - 1].copy()
+            let key = if last.classes.length > 0 {
+                ".\{last.classes[0]}"
+            } else if last.tag != "" {
+                last.tag.copy()
+            } else {
+                "*"
+            }
+            let list = self.by[key] ?? self.lists.length
+            if list == self.lists.length {
+                self.by[key] = list
+                self.lists.push([])
+            }
+            self.lists[list].push(self.rules.length)
+        }
         self.rules.push(Rule {
             head: head.copy(),
             ways: ways,
@@ -552,7 +580,22 @@ impl Sheet {
         // By weight, and among equals in order. An `!important` one is heavier than any other.
         let mut found: Array<(Int64, Int64, Int64)> = []
         self.use()
-        for r in 0..self.rules.length {
+        let mut near: Array<Int64> = []
+        if path.length > 0 {
+            let mut keys = path[path.length - 1].classes.map(c -> ".\{c}")
+            keys.append(["*", path[path.length - 1].tag.copy()])
+            for key in keys {
+                if let Some(list) = self.by[key] {
+                    near.append(self.lists[list].copy())
+                }
+            }
+        }
+        let mut before = -1
+        for r in near.sortBy(r -> r) {
+            if r == before {
+                continue
+            }
+            before = r
             let mut heaviest = -1
             let mut faults: Array<String> = []
             for w in 0..self.rules[r].ways.length {
