@@ -61,6 +61,12 @@ fn newlineAt(a: Addr, n: Addr) -> Addr {
     return i
 }
 
+/// Whether the Strings `a` and `b` hold the same bytes.
+export fn strSame(a: Addr, b: Addr) -> Bool {
+    let n = load64At(a, "Array.len")
+    return n == load64At(b, "Array.len") && commonBytes(a + 16, b + 16, Addr(n)) == Addr(n)
+}
+
 /// `strcmp`: unsigned byte order, then length, which is `String` order.
 /// Negative, zero or positive.
 export fn strCmp(a: Addr, b: Addr) -> Int32 {

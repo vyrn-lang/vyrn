@@ -6302,13 +6302,21 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     /// A String operator on two stacked operands: `+` concatenates into the `region`'s arena,
-    /// and a comparison tests the sign of a byte compare.
+    /// `==` and `!=` ask whether the bytes are the same, and an order tests the sign of a byte
+    /// compare.
     fn str_bin(&mut self, b: &mut Frame, op: BinOp, line: usize) -> Result<Type, String> {
         if op == BinOp::Add {
             self.arena_route(b, true);
             b.ins(&Instruction::Call(self.cx.rt.concat));
             self.arena_route(b, false);
             return Ok(Type::string());
+        }
+        if let BinOp::Eq | BinOp::NotEq = op {
+            b.ins(&Instruction::Call(self.cx.rt.str_same));
+            if op == BinOp::NotEq {
+                b.ins(&Instruction::I32Eqz);
+            }
+            return Ok(Type::Bool);
         }
         b.ins(&Instruction::Call(self.cx.rt.strcmp));
         b.ins(&Instruction::I32Const(0));

@@ -1629,6 +1629,8 @@ runtime_calls! {
     str_from_bytes = "strFromBytes" (Addr; 4) -> (I64, I64) for BYTES_CHECKED;
     strlen = "strLen" (Addr) -> (Addr);
     strcmp = "strCmp" (Addr, Addr) -> (I32);
+    /// `==` and `!=`: two lengths tell most unequal texts apart.
+    str_same = "strSame" (Addr, Addr) -> (I32);
     /// Called only from `std/runtime`; the row reserves its index.
     starts = "starts" (Addr, Addr) -> (I32) for [];
     int_str = "intStr" (I64, I32) -> (Addr);
