@@ -19,7 +19,8 @@ fn main() -> Int64 {
 The collection is a relative `.json` path or a `vyrn.json` dependency alias
 (`vyrn add github:iconify/icon-sets@<sha>/json/lucide.json --name icons`).
 Each glyph `circle-check` becomes `fn circleCheck() -> Html`: an inline
-`<svg>` sized `1em`, in `currentColor`, and `aria-hidden`. Two names that
+`<svg>` sized `1em`, in `currentColor`, and `aria-hidden`. A name that is a word of the
+language or starts with a digit gets `icon` before it: `iconImport`. Two names that
 camel-case to one identifier are refused.
 
 A body is someone else's markup in your page, so only what draws is read: shapes,

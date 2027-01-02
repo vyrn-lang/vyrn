@@ -17,7 +17,8 @@
 /// The collection is a relative `.json` path or a `vyrn.json` dependency alias
 /// (`vyrn add github:iconify/icon-sets@<sha>/json/lucide.json --name icons`).
 /// Each glyph `circle-check` becomes `fn circleCheck() -> Html`: an inline
-/// `<svg>` sized `1em`, in `currentColor`, and `aria-hidden`. Two names that
+/// `<svg>` sized `1em`, in `currentColor`, and `aria-hidden`. A name that is a word of the
+/// language or starts with a digit gets `icon` before it: `iconImport`. Two names that
 /// camel-case to one identifier are refused.
 ///
 /// A body is someone else's markup in your page, so only what draws is read: shapes,
@@ -311,12 +312,7 @@ gen fn iconsEmit(
     errs: modify Array<IconErr>,
 ) -> Code {
     let mut body = vyrn""
-    // Seed with the generated module's own names, so a glyph that collides
-    // with one is refused instead of emitted into a module that cannot compile.
     let mut taken: Array<String> = []
-    for r in reservedNames() {
-        taken.push(r.copy())
-    }
     for want in wanted {
         if want.contains(":") {
             errs.push(iconErr(
@@ -327,16 +323,8 @@ gen fn iconsEmit(
                 "`\{want}` names a collection as well as a glyph \u{2014} the collection is the first argument, so write `\{afterColon(want)}`",
             ))
         } else {
-            let fnName = camel(want)
-            if reservedNames().includes(fnName) {
-                errs.push(iconErr(
-                    anchorFile,
-                    path,
-                    line,
-                    col,
-                    "`\{want}` becomes `\{fnName}()`, which the generated module itself needs (\{String.join(reservedNames(), "`, `")}) \u{2014} import the collection twice and take one glyph in each",
-                ))
-            } else if taken.includes(fnName) {
+            let fnName = fnNameOf(want)
+            if taken.includes(fnName) {
                 errs.push(iconErr(
                     anchorFile,
                     path,
@@ -355,6 +343,16 @@ gen fn iconsEmit(
 
         """
     return licence + iconHelper() + body
+}
+
+/// The function of the glyph `want`: `circleCheck`, or `iconImport` where `import` is a word
+/// of the language or a name the generated module binds itself.
+gen fn fnNameOf(want: String) -> String {
+    let plain = camel(want)
+    if reservedNames().includes(plain) || lex(plain)[0].kind != "ident" {
+        return "icon\{plain.toAsciiUpperFirst()}"
+    }
+    return plain
 }
 
 /// The identifiers a generated module binds itself.
@@ -802,7 +800,7 @@ gen fn iconProviderModule(
     line: Int64,
     col: Int64,
 ) -> Code {
-    let drawn = name(camel(glyph))
+    let drawn = name(fnNameOf(glyph))
     return vyrn"""
         import { iconsAt, iconAttrs } from "std/icons"
         import { Html } from "std/html"
@@ -1105,19 +1103,6 @@ test "a JSON document that is not a collection is refused, naming the path" {
     assert(src.contains("the collection `./empty.json` has no `icons` object"))
 }
 
-test "a glyph named like the module's own helper is refused, not emitted broken" {
-    let src = moduleText(
-        "{\"prefix\":\"t\",\"icons\":{\"glyph\":{\"body\":\"<g/>\"}}}",
-        "t",
-        "glyph",
-        "",
-        0,
-        0,
-    )
-    assert(src.contains("`glyph` becomes `glyph()`, which the generated module itself needs"))
-    assert(src.contains("export fn glyph") == false)
-}
-
 test "an entry origin reaches the viewBox" {
     let src = moduleText(
         "{\"prefix\":\"o\",\"width\":16,\"height\":16,\"icons\":{\"shifted\":{\"body\":\"<rect/>\",\"left\":2,\"top\":3}}}",
@@ -1319,4 +1304,13 @@ test "an icon that asks to be turned is refused, as an alias is" {
     }
     let still = "{\"icons\":{\"it\":{\"body\":\"<g/>\",\"rotate\":0,\"hFlip\":false}}}"
     assertEq(moduleText(still, "set", "it", "", 0, 0).contains("refused"), false)
+}
+
+test "an icon named as a word of the language is a function" {
+    let set = "{\"icons\":{\"import\":{\"body\":\"<g/>\"},\"glyph\":{\"body\":\"<g/>\"}}}"
+    let src = moduleText(set, "set", "import glyph", "", 0, 0)
+    assert(src.contains("export fn iconImport() -> Html {"))
+    assert(src.contains("export fn iconGlyph() -> Html {"))
+    assertEq(src.contains("refused"), false)
+    assert(providerText("{\"name\":\"import\"}", "./B.vyx", 7, 1, "toy").contains("g.iconImport()"))
 }
