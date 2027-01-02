@@ -500,7 +500,7 @@ static int op_write(struct op* q, struct span b) {
         q->end = leave_writes;
     }
     /* Only the first watches the socket: another would be woken for room it may
-       not use, and the poll of macOS tells one of two that watch for the same. */
+       not use. */
     return first ? wait_for(q, h->s, POLLOUT) : OP_WAITS;
 }
 

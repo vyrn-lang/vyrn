@@ -20,6 +20,8 @@ typedef SOCKET sock_t;
 #include <pthread.h>
 #ifdef __linux__
 #include <sys/epoll.h>
+#else
+#include <sys/event.h>
 #endif
 #include <sys/socket.h>
 #include <sys/time.h>

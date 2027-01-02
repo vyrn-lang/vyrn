@@ -110,19 +110,20 @@ uint64_t vyrn_ms(void) {
 #endif
 }
 
-#ifdef __linux__
+#ifndef _WIN32
 /* What the system tells of each socket, by its number: whether it is asked, what it said
-   that no operation took yet, and the operations that wait for it. It tells each change
-   once (`EPOLLET`), so a socket is named to it once and a thousand silent ones cost a
-   wait nothing. */
+   that no operation took yet (`SAID_..`), and the operations that wait for it. It tells
+   each change once (`EPOLLET`, `EV_CLEAR`), so a socket is named to it once and a
+   thousand silent ones cost a wait nothing. */
 struct watch {
     struct op* first;
-    uint32_t said;
+    int said;
     int asked;
 };
+enum { SAID_BYTES = 1, SAID_ROOM = 2, SAID_WRONG = 4, SAID_END = 8, SAID_OVER = 16 };
 static struct watch* g_watch;
 static size_t g_nwatch;
-static int g_epoll = -1;
+static int g_news = -1; /* the `epoll` or `kqueue` */
 
 static struct watch* watch_of(sock_t s) {
     if ((size_t)s >= g_nwatch) {
@@ -138,7 +139,7 @@ static struct watch* watch_of(sock_t s) {
 #endif
 
 void vyrn_sock_open(sock_t s) {
-#ifdef __linux__
+#ifndef _WIN32
     /* A new socket may have the number of a closed one. */
     *watch_of(s) = (struct watch){0};
 #endif
@@ -306,46 +307,66 @@ static void rested(void) {
 }
 #endif
 
-#ifdef __linux__
+#ifndef _WIN32
 /* What `said` holds for the one that waits for `events`. */
-static uint32_t heard(uint32_t said, short events) {
-    uint32_t of = EPOLLERR | EPOLLHUP;
-    if (events & POLLIN) of |= EPOLLIN | EPOLLRDHUP;
-    if (events & POLLOUT) of |= EPOLLOUT;
+static int heard(int said, short events) {
+    int of = SAID_WRONG | SAID_OVER;
+    if (events & POLLIN) of |= SAID_BYTES | SAID_END;
+    if (events & POLLOUT) of |= SAID_ROOM;
     return said & of;
 }
 
-/* What `w` said is taken. The end of a connection stays said. */
-static void take(struct watch* w, uint32_t said) {
-    w->said &= ~(said & (EPOLLIN | EPOLLOUT | EPOLLERR));
+/* What `w` said is taken. The end of a connection stays said, so nothing waits for a
+   stream before its connect began: Linux says of such a one that it is over, and `step`
+   would ask again for ever. `vyrn_sock_open` forgets what a closed socket said. */
+static void take(struct watch* w, int said) {
+    w->said &= ~(said & (SAID_BYTES | SAID_ROOM | SAID_WRONG));
 }
 
 /* Whether what `q` waits for came before it waited. */
 static int came(struct op* q) {
     if (q->at == NO_SOCK) return 0;
     struct watch* w = watch_of(q->at);
-    uint32_t said = heard(w->said, q->events);
+    int said = heard(w->said, q->events);
     take(w, said);
     return said != 0;
 }
 
-static void ask(sock_t s) {
-    struct epoll_event e = {.events = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, .data = {.fd = s}};
-    if (g_epoll < 0) g_epoll = epoll_create1(EPOLL_CLOEXEC);
-    if (g_epoll < 0 || (epoll_ctl(g_epoll, EPOLL_CTL_ADD, s, &e) && errno != EEXIST)) {
-        perror("host: no wait for a socket");
-        exit(1);
-    }
+static void no_news(void) {
+    perror("host: no wait for a socket");
+    exit(1);
 }
+
+#ifdef __linux__
+/* Has the system tell of `s`, which waits for `events` and may be `asked` already. */
+static void ask(sock_t s, short events, int asked) {
+    (void)events;
+    if (asked) return;
+    struct epoll_event e = {.events = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, .data = {.fd = s}};
+    if (g_news < 0) g_news = epoll_create1(EPOLL_CLOEXEC);
+    if (g_news < 0 || (epoll_ctl(g_news, EPOLL_CTL_ADD, s, &e) && errno != EEXIST)) no_news();
+}
+#else
+/* As on Linux. Room is asked for each time: the system would tell of it after each
+   write, and most writes never wait. */
+static void ask(sock_t s, short events, int asked) {
+    struct kevent e[2];
+    int n = 0;
+    if (!asked) EV_SET(&e[n++], s, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
+    if (events & POLLOUT) EV_SET(&e[n++], s, EVFILT_WRITE, EV_ADD | EV_ONESHOT, 0, 0, NULL);
+    if (!n) return;
+    if (g_news < 0) g_news = kqueue();
+    if (g_news < 0 || kevent(g_news, e, n, NULL, 0, NULL)) no_news();
+}
+#endif
 
 static void watch(struct op* q) {
     if (q->at == NO_SOCK) return;
     struct watch* w = watch_of(q->at);
     q->beside = w->first;
     w->first = q;
-    if (w->asked) return;
+    ask(q->at, q->events, w->asked);
     w->asked = 1;
-    ask(q->at);
 }
 
 static void unwatch(struct op* q) {
@@ -356,37 +377,7 @@ static void unwatch(struct op* q) {
 }
 
 void vyrn_sock_more(sock_t s) {
-    watch_of(s)->said |= EPOLLIN;
-}
-#elif !defined _WIN32
-/* Row `k` is what the operation `g_parked[k]` waits for; row 0 is the socket that ends a
-   poll (`open_news`). */
-static struct pollfd* g_polled;
-static size_t g_cappolled;
-
-static int came(struct op* q) {
-    (void)q;
-    return 0;
-}
-
-static void watch(struct op* q) {
-    if (g_cappolled < g_capparked) {
-        g_cappolled = g_capparked;
-        if (!(g_polled = realloc(g_polled, g_cappolled * sizeof *g_polled))) oom();
-    }
-    struct pollfd* row = &g_polled[q->place];
-    row->fd = q->at == NO_SOCK ? g_wake : q->at;
-    row->events = q->at == NO_SOCK ? 0 : q->events;
-    row->revents = 0;
-}
-
-/* The last one gets the place of `q`. */
-static void unwatch(struct op* q) {
-    g_polled[q->place] = g_polled[g_nparked];
-}
-
-void vyrn_sock_more(sock_t s) {
-    (void)s;
+    watch_of(s)->said |= SAID_BYTES;
 }
 #endif
 
@@ -476,30 +467,9 @@ void vyrn_say(void) {
    sleeps in between, and waking it makes each send dearer. */
 #define LOOKS 128
 
-#ifdef __linux__
+#ifdef _WIN32
 /* Waits at most `ms` for the sockets, and asks the operations again whose socket is
    ready. What is ready past `LOOKS` waits in the system for the next look. */
-static void look(int ms) {
-    static struct epoll_event got[LOOKS];
-    static int asked;
-    if (!asked) asked = 1, ask(g_wake);
-    int n = epoll_wait(g_epoll, got, LOOKS, ms);
-    for (int k = 0; k < n; k++) {
-        sock_t s = got[k].data.fd;
-        if (s == g_wake) rested();
-        struct watch* w = watch_of(s);
-        uint32_t said = w->said |= got[k].events;
-        for (struct op *q = w->first, *next; q; q = next) {
-            next = q->beside;
-            uint32_t mine = heard(said, q->events);
-            if (!mine) continue;
-            take(watch_of(s), mine);
-            again(q);
-        }
-    }
-}
-#elif defined _WIN32
-/* As on Linux. */
 static void look(int ms) {
     static OVERLAPPED_ENTRY got[LOOKS];
     ULONG n = 0;
@@ -516,35 +486,42 @@ static void look(int ms) {
     }
 }
 #else
-/* The rows up to this one were not looked at since the last poll. A row that moves
-   down into them was looked at, or came later: it waits for nothing that came. */
-static size_t g_look;
-
-/* Asks the operations again that the last poll found ready, until `LOOKS` finished.
-   Returns how many did. */
-static size_t ready(void) {
-    size_t done = 0;
-    if (g_look > g_nparked) g_look = g_nparked;
-    while (g_look && done < LOOKS) {
-        size_t k = g_look--;
-        int came = g_polled[k].revents != 0;
-        g_polled[k].revents = 0;
-        if (came) done += again(g_parked[k]);
+/* The system told `said` of `s`. */
+static void told(sock_t s, int said) {
+    if (s == g_wake) rested();
+    said = watch_of(s)->said |= said;
+    for (struct op *q = watch_of(s)->first, *next; q; q = next) {
+        next = q->beside;
+        int mine = heard(said, q->events);
+        if (!mine) continue;
+        take(watch_of(s), mine);
+        again(q);
     }
-    return done;
 }
 
-/* Waits at most `ms` for the sockets, where the last poll left none that is ready, and
-   asks the operations again whose socket is. */
+/* As on Windows. */
 static void look(int ms) {
-    if (ready()) return;
-    g_polled[0].fd = g_wake;
-    g_polled[0].events = POLLIN;
-    g_polled[0].revents = 0;
-    int n = poll(g_polled, (unsigned)(g_nparked + 1), ms);
-    g_look = n > 0 ? g_nparked : 0;
-    if (n > 0 && g_polled[0].revents) rested();
-    ready();
+    static int asked;
+    if (!asked) asked = 1, ask(g_wake, POLLIN, 0);
+#ifdef __linux__
+    static struct epoll_event got[LOOKS];
+    int n = epoll_wait(g_news, got, LOOKS, ms);
+    for (int k = 0; k < n; k++) {
+        uint32_t e = got[k].events;
+        told(got[k].data.fd, (e & EPOLLIN ? SAID_BYTES : 0) | (e & EPOLLOUT ? SAID_ROOM : 0) | (e & EPOLLERR ? SAID_WRONG : 0) | (e & EPOLLRDHUP ? SAID_END : 0) | (e & EPOLLHUP ? SAID_OVER : 0));
+    }
+#else
+    static struct kevent got[LOOKS];
+    struct timespec most = {ms / 1000, ms % 1000 * 1000000L};
+    int n = kevent(g_news, NULL, 0, got, LOOKS, ms < 0 ? NULL : &most);
+    for (int k = 0; k < n; k++) {
+        int over = got[k].flags & EV_EOF;
+        if (got[k].filter == EVFILT_READ)
+            told((sock_t)got[k].ident, SAID_BYTES | (over ? SAID_END : 0));
+        else
+            told((sock_t)got[k].ident, SAID_ROOM | (over ? SAID_WRONG : 0));
+    }
+#endif
 }
 #endif
 
