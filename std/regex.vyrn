@@ -2642,11 +2642,11 @@ impl Regex {
     }
 }
 
-/// The offset of the first character of `hay` at or after `from`, its length for
-/// none, or a `from` past it.
+/// The offset of the first character of `hay` at or after `from`: 0 for a negative
+/// one, the length of `hay` for none, or a `from` past it.
 fn charFrom(hay: Array<UInt8>, from: Int64) -> Int64 {
-    let mut i = from
-    while i >= 0 && i < hay.length && isInside(hay[i]) {
+    let mut i = if from < 0 { 0 } else { from }
+    while i < hay.length && isInside(hay[i]) {
         i = i + 1
     }
     return i
@@ -3113,6 +3113,19 @@ test "a match stands between characters, whatever member finds it" {
     assertEq(rxOf("x*").count("\u{e9}"), 2)
     assertEq(rxOf("x*").replaceAll("\u{e9}\u{1f600}", "-"), "-\u{e9}-\u{1f600}-")
     assertEq(spanText(rxOf("x*").find("\u{e9}", 1)), "2..2")
+}
+
+test "a search from any offset answers" {
+    for p in ["a", "\\ba", "(a)\\1?"] {
+        let re = rxOf(p)
+        for from in [-9223372036854775807, -1, 0, 1] {
+            assertEq(spanText(re.find("ba a", from)), if p == "\\ba" { "3..4" } else { "1..2" })
+        }
+        for from in [5, 9223372036854775807] {
+            assertEq(spanText(re.find("ba a", from)), "none")
+            assert(re.captures("ba a", from) == None)
+        }
+    }
 }
 
 test "a count repeats its term" {
