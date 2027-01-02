@@ -52,7 +52,7 @@ The window needs SDL 3.4 or later where the app runs, as on the page [Windows an
 | Layout | blocks, flexbox, absolute and relative places, scrolling |
 | Look | colours, borders, rounded corners, shadows, opacity, `:hover`, `:focus-visible`, `@media` |
 | Fields | `input` for text, `checkbox` and `radio`, `textarea`, `select`, forms |
-| Pictures | `img` with a PNG file, and `object-fit` |
+| Pictures | `img` with a PNG or JPEG file, and `object-fit` |
 | Keys | Tab between fields, arrows, selection, copy and paste, input methods |
 
 Grid, `::before`, transitions, tables and other picture formats are missing. `views` reports them when you build:
@@ -63,7 +63,7 @@ ui/Tasks.vyx:13:35: a window cannot show `rotate: 45deg` in `.page`
 
 ## Show a picture {#pictures}
 
-`src` is the path of a PNG file, from the folder where the app runs:
+`src` is the path of a PNG or JPEG file, from the folder where the app runs:
 
 ```vyx
 <img src="pictures/face.png" alt="Your face"/>

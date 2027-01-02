@@ -54,6 +54,9 @@
 - [std/gpu/wgsl](std/gpu/wgsl.md) — Kernels in WGSL, the language of a web page's GPU.
 - [std/graphics/draw](std/graphics/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
 - [std/graphics/font](std/graphics/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
+- [std/graphics/image](std/graphics/image.md) — A picture as its pixels, which is what each reader of a picture format gives: `readPng`, `readJpeg`
+- [std/graphics/image-files](std/graphics/image-files.md) — Reads picture files of any format that std reads: PNG and JPEG. The format is told by the first
+- [std/graphics/jpeg](std/graphics/jpeg.md) — JPEG pictures, in which photographs and the surfaces of most 3D models are stored, read into pixels.
 - [std/graphics/paragraph](std/graphics/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic
 - [std/graphics/png](std/graphics/png.md) — PNG pictures, read into pixels and written from them.
 - [std/graphics/scene](std/graphics/scene.md) — Draws triangles on a GPU into a window, with shaders that are functions of the program.

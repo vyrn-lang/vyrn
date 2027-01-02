@@ -16,7 +16,7 @@ The view of a `.vyx` file goes in the same place: `components` of `std/vyx` make
 each file in a directory, and `vyxCss` of their styles.
 
 State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/desktop/style`
-reads. Pictures are PNG files, and `src` is a path from the folder the app runs in. Tables and
+reads. Pictures are PNG and JPEG files, and `src` is a path from the folder the app runs in. Tables and
 `v-html` are not there yet. `app` names whatever it cannot show on the standard error, and if
 that is in the first view, it opens no window. An [`AppPage`](#apppage) is the same app without a window, so a test clicks and types in it and
 compares its pixels.
@@ -41,7 +41,7 @@ left out and named on the standard error.
 ## AppPage
 
 ```vyrn
-type AppPage = { sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: PlacedView, screen: Screen, scale: Float64, over: Option<Array<Int64>>, focus: Option<Array<Int64>>, held: Option<Array<Int64>>, keys: Bool, x: Float64, y: Float64, edit: Edit, written: Map<String, String>, pictures: Map<String, Png>, sized: Map<String, Png>, menu: Option<Menu>, clipboard: String }
+type AppPage = { sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: PlacedView, screen: Screen, scale: Float64, over: Option<Array<Int64>>, focus: Option<Array<Int64>>, held: Option<Array<Int64>>, keys: Bool, x: Float64, y: Float64, edit: Edit, written: Map<String, String>, pictures: Map<String, Image>, sized: Map<String, Image>, menu: Option<Menu>, clipboard: String }
 ```
 
 An app without a window: a view, where its elements stand, and what the user did to them.
@@ -79,7 +79,7 @@ lines there are.
 ## AppPage.picture
 
 ```vyrn
-fn AppPage.picture(modify self: AppPage, name: String, picture: consume Png) -> Unit
+fn AppPage.picture(modify self: AppPage, name: String, picture: consume Image) -> Unit
 ```
 
 Gives the page the picture that `src="\{name}"` of an `img` shows. [`app`](#app) reads it from the
