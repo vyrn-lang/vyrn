@@ -420,13 +420,15 @@ fn a_result_clause_is_a_check_at_each_return() {
 ";
     let rows = ["proved where-result", "check where-result"];
     assert_eq!(verdicts(src, "pick"), rows);
-    let (err, rows) = oracle(src, "    print(pick(5, 0).toString())", "pick");
+    // Two calls, because what one constant rules out is not in the module.
+    let calls = "    print(pick(1, 2).toString())\n    print(pick(5, 0).toString())";
+    let (err, rows) = oracle(src, calls, "pick");
     assert_eq!(
         (err.as_str(), rows),
         (
             "error: validation failed for the result of `pick`\n",
             vec![
-                "3 0 where-result proved 0".to_string(),
+                "3 0 where-result proved 1".to_string(),
                 "5 0 where-result kept 1".to_string()
             ]
         )

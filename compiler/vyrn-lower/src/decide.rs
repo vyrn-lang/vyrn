@@ -24,6 +24,7 @@ const DEPTH: u8 = 8;
 pub(crate) enum Const {
     Int(i64),
     Bool(bool),
+    Text(String),
     /// A member with no fields of a union, by its name.
     Member(String),
     /// A function the program declares.
@@ -45,6 +46,8 @@ fn fits(c: &Const, ty: &Type, decls: &dyn Decls) -> bool {
             Type::IntN { signed, .. } => *signed || *n >= 0,
             _ => false,
         },
+        // A crossing into a type with a rule is a call of its own.
+        Const::Text(_) => resolved(ty, decls).is_string(),
         Const::Member(m) => tag(ty, m, decls).is_some(),
         Const::Fn(_) => matches!(ty, Type::Fn(..)),
     }
@@ -65,7 +68,7 @@ fn tag(ty: &Type, m: &str, decls: &dyn Decls) -> Option<u64> {
 }
 
 /// Calls `f` with each name the row `s`, or a row under it, may give another value.
-fn assigned(s: &St, f: &mut impl FnMut(Name)) {
+pub(crate) fn assigned(s: &St, f: &mut impl FnMut(Name)) {
     for (s, _) in s.rows() {
         let rhs = match s {
             St::Let(n, rhs) => {
@@ -92,6 +95,16 @@ fn assigned(s: &St, f: &mut impl FnMut(Name)) {
     }
 }
 
+/// The constant that the literal `v` is.
+pub(crate) fn constant(v: &Val) -> Option<Const> {
+    match v {
+        Val::Lit(Lit::Int(n)) => Some(Const::Int(*n)),
+        Val::Lit(Lit::Bool(b)) => Some(Const::Bool(*b)),
+        Val::Lit(Lit::Str(s)) => Some(Const::Text(s.clone())),
+        _ => None,
+    }
+}
+
 impl Known {
     fn forget(&mut self, s: &St) {
         if !self.0.is_empty() {
@@ -103,10 +116,15 @@ impl Known {
     pub(crate) fn val(&self, v: &Val) -> Option<Const> {
         match v {
             Val::Name(n) => self.0.get(n).cloned(),
-            Val::Lit(Lit::Int(n)) => Some(Const::Int(*n)),
-            Val::Lit(Lit::Bool(b)) => Some(Const::Bool(*b)),
-            Val::Lit(_) => None,
+            Val::Lit(_) => constant(v),
         }
+    }
+
+    /// Takes each of `params`, whose constant fits its type, as known from the start of `body`.
+    pub(crate) fn start(world: &World, body: &Body, params: &[(Name, Const)]) -> Known {
+        let decls = world.ownership.proto.types();
+        let fits = |(n, c): &&(Name, Const)| fits(c, &body.names[n.index()].ty, decls);
+        Known(params.iter().filter(fits).cloned().collect())
     }
 
     /// Whether the condition `v` holds.
@@ -303,8 +321,8 @@ impl Decide<'_> {
     }
 }
 
-/// The comparison `op` of two integers. A negative number beside no name of a signed type
-/// may be one past `Int64`'s range.
+/// The comparison `op` of two integers, or whether two texts are equal. A negative number
+/// beside no name of a signed type may be one past `Int64`'s range.
 fn compared(
     op: BinOp,
     vs: &[Val],
@@ -313,8 +331,12 @@ fn compared(
 ) -> Option<Const> {
     let holds = op.row().cmp?;
     let [l, r] = vs else { return None };
-    let (Const::Int(a), Const::Int(b)) = (known.val(l)?, known.val(r)?) else {
-        return None;
+    let (a, b) = match (known.val(l)?, known.val(r)?) {
+        (Const::Int(a), Const::Int(b)) => (a, b),
+        (Const::Text(a), Const::Text(b)) if matches!(op, BinOp::Eq | BinOp::NotEq) => {
+            return Some(Const::Bool((a == b) == (op == BinOp::Eq)))
+        }
+        _ => return None,
     };
     let ordered = (a >= 0 && b >= 0) || signed(l).or(signed(r)) == Some(true);
     ordered.then(|| Const::Bool(holds.holds(Some(a.cmp(&b)))))

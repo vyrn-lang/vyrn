@@ -15,11 +15,19 @@ const DEPTH: u8 = 4;
 
 /// Leaves out of every frame of `body` what does nothing.
 pub(crate) fn leave_out(world: &World, body: &mut Body) {
+    leave_out_given(world, body, Known::default());
+}
+
+/// [`leave_out`], where `given` is known at the start of `body`.
+pub(crate) fn leave_out_given(world: &World, body: &mut Body, given: Known) {
+    // The parameters of a lambda's frame are its own, so only the first frame has them.
+    let mut given = Some(given);
     body.each_frame_mut(&mut |f| {
+        let mut known = given.take().unwrap_or_default();
         let mut unread = Vec::new();
         if branches(&f.stmts) {
             let mut ss = std::mem::take(&mut f.stmts);
-            take_branches(world, f, &mut ss, &mut Known::default(), &mut unread);
+            take_branches(world, f, &mut ss, &mut known, &mut unread);
             f.stmts = ss;
         }
         drop_calls(world, &mut f.stmts, &mut unread);
@@ -72,10 +80,19 @@ fn take_branches(
             world.decider().row(body, &ss[at], known);
         }
         // What follows an exit never runs.
-        if let St::Return { .. } | St::Break { .. } | St::Continue { .. } | St::Trap = ss[at] {
+        if exits(&ss[at]) {
             ss.truncate(at + 1);
         }
         at += 1;
+    }
+}
+
+/// Whether no row after `s` runs.
+fn exits(s: &St) -> bool {
+    match s {
+        St::Return { .. } | St::Break { .. } | St::Continue { .. } | St::Trap => true,
+        St::Block { body, .. } => body.last().is_some_and(exits),
+        _ => false,
     }
 }
 

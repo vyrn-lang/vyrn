@@ -33,15 +33,11 @@ fn main()
 
 fn maybeRing(yes)
   {
-    if yes
-      {
-        let @t1! = fn ringOf(read lit "scrutinee")
-        let @t2! = ctor Some(consume @t1!)
-        return @t2!
-      }
-    else
-    let @nullary = ctor None()
-    return @nullary
+    {
+      let @t1! = fn ringOf(read lit "scrutinee")
+      let @t2! = ctor Some(consume @t1!)
+      return @t2!
+    }
   }
 
 fn overBreak()
@@ -160,8 +156,6 @@ fn overReturn()
       drop outer! minus []
       return lit 5
     }
-    drop outer! minus []
-    return lit 0
   }
 
 fn ringList()

@@ -277,3 +277,131 @@ fn main() -> Int64 {
 "#);
     assert!(!ok && err.contains("validation failed for `P`"), "{err}");
 }
+
+/// A parameter that every call gives one constant is that constant, so the other branch is
+/// not in the module. Each way that a second value can arrive keeps it.
+#[test]
+fn a_parameter_every_call_gives_one_constant_is_decided() {
+    let dir = scratch("settings-constant-args");
+    let text = r#"import { print } from "std/io"
+
+fn text(n: Int64, form: String) -> String {
+    if form == "a" {
+        return "\{n}a"
+    }
+    return "the other form \{n}"
+}
+"#;
+    let say = r#"
+fn say(n: Int64, form: String = "a") {
+    print(text(n, form))
+}
+"#;
+    let through = r#"
+fn through(n: Int64, form: String) -> String {
+    if n > 2 {
+        return through(n - 1, form)
+    }
+    return text(n, form)
+}
+"#;
+    let down = r#"
+fn down(n: Int64, form: String) -> String {
+    if n > 0 {
+        return down(n - 1, form + "b")
+    }
+    return text(n, form)
+}
+"#;
+    let same = r#"
+fn same<T: Show>(n: T, form: String) -> String {
+    if form == "a" {
+        return "\{n}a"
+    }
+    return "the other form \{n}"
+}
+"#;
+    // Whether the other branch stays, the functions beside `text`, the program, what it prints.
+    let cases = [
+        (false, say, "say(1)\nsay(2)", "1a\n2a\n"),
+        (false, through, "print(through(3, \"a\"))", "2a\n"),
+        (
+            true,
+            say,
+            "say(1)\nsay(2, form: \"b\")",
+            "1a\nthe other form 2\n",
+        ),
+        (
+            true,
+            "",
+            "let mut f = \"a\"\nf = \"b\"\nprint(text(3, f))",
+            "the other form 3\n",
+        ),
+        (
+            true,
+            "",
+            "let f = text\nprint(f(4, \"b\"))\nprint(text(1, \"a\"))",
+            "the other form 4\n1a\n",
+        ),
+        (
+            true,
+            "",
+            "print([1].map(n -> text(n, \"a\" + \"b\"))[0])",
+            "the other form 1\n",
+        ),
+        (true, down, "print(down(2, \"a\"))", "the other form 0\n"),
+        (
+            true,
+            same,
+            "print(same(5, \"b\"))\nprint(same(true, \"a\"))",
+            "the other form 5\ntruea\n",
+        ),
+    ];
+    for (kept, beside, body, says) in cases {
+        let src = format!("{text}{beside}\nfn main() -> Int64 {{\n{body}\nreturn 0\n}}\n");
+        std::fs::write(dir.join("app.vyrn"), src).unwrap();
+        assert_eq!(
+            vyrn(&dir, &["run", "app.vyrn"]),
+            (true, says.into(), String::new()),
+            "{body}"
+        );
+        assert_eq!(holds(&module(&dir, &[]), "the other form"), kept, "{body}");
+    }
+}
+
+/// A `match` over the words of a union leaves with the word no call gives.
+#[test]
+fn a_match_over_a_constant_word_keeps_one_arm() {
+    let dir = scratch("settings-constant-word");
+    let src = |call: &str| {
+        format!(
+            r#"import {{ print }} from "std/io"
+
+type Form = "short" | "long"
+
+fn told(n: Int64, form: Form = "short") -> String {{
+    return match form {{
+        "short" => "\{{n}}",
+        "long" => "the number \{{n}}",
+    }}
+}}
+
+fn main() -> Int64 {{
+    print({call})
+    return 0
+}}
+"#
+        )
+    };
+    for (call, kept, says) in [
+        ("told(1)", false, "1\n"),
+        ("told(1, form: \"long\")", true, "the number 1\n"),
+    ] {
+        std::fs::write(dir.join("app.vyrn"), src(call)).unwrap();
+        assert_eq!(
+            vyrn(&dir, &["run", "app.vyrn"]),
+            (true, says.into(), String::new())
+        );
+        assert_eq!(holds(&module(&dir, &[]), "the number"), kept, "{call}");
+    }
+}

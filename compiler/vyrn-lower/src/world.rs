@@ -110,6 +110,12 @@ pub struct World {
     /// parameter. [`World::summaries`] keeps those whose every caller that may
     /// run it walks.
     private: QuickSet<FnId>,
+    /// The declared functions that run only where a call names them: `private`'s, a generic
+    /// one, and an `export` of a module whose unreached functions the load drops
+    /// ([`Program::lazy`]). Neither side of a theorem is one, since a build may call it.
+    pub(crate) called_only: QuickSet<FnId>,
+    /// The parameters every call gives one constant ([`World::constant_args`]).
+    constant_args: OnceLock<crate::constant_args::Fixed>,
     /// The functions no entry of the emitted module reaches over `calls`
     /// ([`unreached`]): what [`World::runs`] answers. Empty but on a host
     /// that folds facts and loaded std lazily.
@@ -517,22 +523,35 @@ impl World {
         let fn_param = |p: &vyrn_frontend::ast::Param| {
             matches!(&*vyrn_frontend::types::resolved(&p.ty, decls), Type::Fn(..))
         };
-        let private = (0..program.functions.len())
-            .filter(|&i| {
-                let f = &program.functions[i];
-                !(f.exported
-                    || f.is_extern
-                    || f.is_export_extern
-                    || f.is_gen
-                    || !f.type_params.is_empty()
-                    || f.line == 0
-                    || f.name == "main"
-                    || f.name.starts_with(vyrn_frontend::loader::RUNTIME_PREFIX)
-                    || vyrn_frontend::types::impl_method_member(&f.name).is_some()
-                    || f.params.iter().any(fn_param))
-            })
-            .map(FnId::nth)
-            .collect();
+        let called = |f: &Function| {
+            !(f.is_extern
+                || f.is_export_extern
+                || f.is_gen
+                || f.line == 0
+                || f.name == "main"
+                || f.name.starts_with(RUNTIME_PREFIX)
+                || vyrn_frontend::types::impl_method_member(&f.name).is_some()
+                || f.params.iter().any(fn_param))
+        };
+        let dropped = |f: &Function| {
+            (f.module.as_ref().zip(program.lazy.as_ref())).is_some_and(|(m, l)| l.contains(&**m))
+        };
+        let of = |keep: &dyn Fn(&Function) -> bool| -> QuickSet<FnId> {
+            let kept = |i: &usize| keep(&program.functions[*i]);
+            (0..program.functions.len())
+                .filter(kept)
+                .map(FnId::nth)
+                .collect()
+        };
+        let private = of(&|f| called(f) && !f.exported && f.type_params.is_empty());
+        let mut called_only = of(&|f| {
+            called(f)
+                && (!f.exported || dropped(f))
+                && !vyrn_frontend::loader::called_by_name(&f.name)
+        });
+        for side in program.swaps.iter().flat_map(|s| s.sides) {
+            called_only.remove(&side);
+        }
         fn sig(f: &Function) -> impl Iterator<Item = &Type> + '_ {
             (f.params.iter().map(|p| &p.ty)).chain(std::iter::once(&f.ret))
         }
@@ -548,6 +567,7 @@ impl World {
         let mut world = World {
             ownership,
             private,
+            called_only,
             records,
             proved: program.proved.clone(),
             walks: vyrn_frontend::proved::Walks::of(program),
@@ -592,7 +612,10 @@ impl World {
     }
 
     /// The body an emitter writes for the function emitted under `name`: the decided
-    /// one ([`World::body_of`]) with its loops joined ([`crate::join`]).
+    /// one ([`World::body_of`]), less what the arguments of every call rule out
+    /// ([`crate::constant_args`]), with its loops joined ([`crate::join`]). What is said of a
+    /// function, such as whether it may trap, reads the decided one, so it does not change
+    /// with the calls.
     pub fn emitted_of(&self, name: &str) -> Option<&Body> {
         self.emitted_at(self.fn_id(name)?)
     }
@@ -604,7 +627,15 @@ impl World {
             return Some(decided);
         }
         let s = self.bodies.get(&id)?.as_ref()?;
-        let new = (s.emitted).get_or_init(|| crate::join::joined(decided, self));
+        let new = (s.emitted).get_or_init(|| {
+            let Some(of) = self.constant_args().get(&id) else {
+                return crate::join::joined(decided, self);
+            };
+            let mut body = decided.clone();
+            let given = crate::decide::Known::start(self, &body, of);
+            crate::idle::leave_out_given(self, &mut body, given);
+            Some(crate::join::joined(&body, self).unwrap_or(body))
+        });
         Some(new.as_ref().unwrap_or(decided))
     }
 
@@ -677,6 +708,14 @@ impl World {
             }
             body
         }))
+    }
+
+    /// The parameters every call gives one constant, and that constant.
+    pub(crate) fn constant_args(&self) -> &crate::constant_args::Fixed {
+        self.constant_args.get_or_init(|| {
+            let _p = vyrn_frontend::prof::phase("constant arguments");
+            crate::constant_args::fixed(self)
+        })
     }
 
     /// What reads the program's constants.
