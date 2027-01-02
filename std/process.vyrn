@@ -31,8 +31,9 @@ intrinsic fn hostProcess(request: Array<UInt8>) -> Array<UInt8> effects process
 /// back in the `CommandOutput`.
 export type Piped = { export input: Array<UInt8> }
 
-/// The program reads and writes this program's own standard streams, as in a
-/// shell, and its `CommandOutput` holds no bytes.
+/// The program reads and writes this program's own standard streams, and its
+/// `CommandOutput` holds no bytes. `readLine` reads ahead, so after a call of it the
+/// program may miss input that came through a pipe or from a file.
 export type Shared = {}
 
 /// Where a program's standard streams lead.
@@ -122,31 +123,44 @@ impl CommandError {
     }
 }
 
+/// `c` as the packed `run` request that the host's `process.c` reads.
+fn request(c: Command) -> Array<UInt8> {
+    // Joined once at the end: a text that grows by `+` is copied for each argument.
+    let mut parts = [field("run"), field(c.program), field(c.folder ?? "")]
+    let mut input: Array<UInt8> = []
+    match c.streams {
+        Piped(bytes) => {
+            parts.push(field("0"))
+            input = bytes.copy()
+        }
+        Shared => {
+            parts.push(field("1"))
+        }
+    }
+    parts.push(field(c.args.length.toString()))
+    for a in c.args {
+        parts.push(field(a))
+    }
+    parts.push(field(c.variables.length.toString()))
+    for name in c.variables.keys() {
+        parts.push(field(name))
+        parts.push(field(c.variables[name] ?? ""))
+    }
+    return packed(String.join(parts, ""), input)
+}
+
 /// Starts `c` and waits until it ends. An exit code other than 0 is an `Ok`
 /// too: only a program that did not start is an `Err`. A `race` or `timeout`
 /// that cancels the wait kills the program. It kills that one alone: a program
 /// it started runs on, and nobody reads what that one writes.
 export fn runCommand(c: Command) -> Result<CommandOutput, CommandError> {
-    let mut head = field("run") + field(c.program) + field(c.folder ?? "")
-    let mut input: Array<UInt8> = []
-    match c.streams {
-        Piped(bytes) => {
-            head = head + field("0")
-            input = bytes.copy()
-        }
-        Shared => {
-            head = head + field("1")
+    // The host reads an empty folder as no folder.
+    if let Some(folder) = c.folder {
+        if folder == "" {
+            return Err(CommandFailed { why: "the folder is not there" })
         }
     }
-    head = head + field(c.args.length.toString())
-    for a in c.args {
-        head = head + field(a)
-    }
-    head = head + field(c.variables.length.toString())
-    for name in c.variables.keys() {
-        head = head + field(name) + field(c.variables[name] ?? "")
-    }
-    let f = replied(await hostProcess(packed(head, input)))
+    let f = replied(await hostProcess(request(c)))
     let outcome = fieldText(f, 0)
     if outcome == "ok" && fieldCount(f) == 4 {
         return Ok(CommandOutput {
@@ -203,4 +217,31 @@ test "a line loses one newline" {
     assertEq(line(bytes("a\r\n")), "a")
     assertEq(line(bytes("a")), "a")
     assertEq(line([255]), "")
+}
+
+test "an empty folder is refused, not read as this program's folder" {
+    let mut c = Command.of("pwd", [])
+    c.folder = Some("")
+    match await runCommand(c) {
+        Ok(done) => assertEq(done.text(), "not started"),
+        Err(e) => assertEq(e.reason(), "the folder is not there"),
+    }
+}
+
+test "a request packs each argument and variable as a field" {
+    let mut c = Command.of("a", ["", "é:"])
+    c.variables["N"] = "v"
+    c.streams = Piped { input: [255] }
+    let mut want = bytes("3:run1:a0:1:01:20:3:é:1:11:N1:v1:")
+    want.push(255)
+    assertEq(request(c), want)
+}
+
+// Takes milliseconds, and many seconds if a request is copied for each argument.
+test "a request of 200,000 arguments" {
+    let mut names: Array<String> = []
+    for i in 0..200000 {
+        names.push("abcdefghij")
+    }
+    assertEq(request(Command.of("a", names)).length, 2600026)
 }

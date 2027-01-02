@@ -192,6 +192,84 @@ fn a_stop_signal_wakes_the_tasks_that_wait_for_it() {
     }
 }
 
+/// A program found by a relative entry of PATH is the one of this program's folder, not one of
+/// the same name in the folder it starts in, which a stranger may have filled.
+#[cfg(unix)]
+#[test]
+fn the_folder_of_a_command_does_not_choose_its_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("whose");
+    for (at, says) in [("bin", "ours"), ("other/bin", "theirs")] {
+        let tool = dir.join(at).join("tool");
+        std::fs::create_dir_all(dir.join(at)).expect("make the folder");
+        std::fs::write(&tool, format!("#!/bin/sh\necho {says}\n")).expect("write the tool");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("its mode");
+    }
+    let src = r#"import { print } from "std/io"
+import { Command, runCommand } from "std/process"
+
+fn main() -> Int64 {
+    let mut tool = Command.of("tool", [])
+    tool.folder = Some("other")
+    match await runCommand(tool) {
+        Ok(done) => print(done.text()),
+        Err(e) => print(e.reason()),
+    }
+    return 0
+}
+"#;
+    std::fs::write(dir.join("whose.vyrn"), src).expect("write the program");
+    let path = format!("bin:{}", std::env::var("PATH").unwrap_or_default());
+    for mut c in hosts(&dir, "whose.vyrn", &dir.join("whose.exe")) {
+        let out = c
+            .current_dir(&dir)
+            .env("PATH", &path)
+            .output()
+            .expect("run it");
+        assert_eq!(norm(&out.stdout), "ours\n", "{}", norm(&out.stderr));
+    }
+}
+
+/// `sh` starts `program &` with Ctrl+C switched off. Waiting for a signal leaves it off.
+#[cfg(unix)]
+#[test]
+fn a_signal_the_starter_switched_off_stays_off() {
+    let _end = deadline("a_signal_the_starter_switched_off_stays_off", 120);
+    let dir = scratch("ignored");
+    let src = r#"import { print } from "std/io"
+import { stopSignal } from "std/process"
+import { Duration } from "std/time/duration"
+import { sleep, timeout } from "std/task"
+
+fn main() -> Int64 {
+    let _ = await timeout(Duration.millis(10), fork stopSignal())
+    print("ready")
+    await sleep(Duration.millis(300))
+    print("alive")
+    return 0
+}
+"#;
+    std::fs::write(dir.join("ignored.vyrn"), src).expect("write the program");
+    for c in hosts(&dir, "ignored.vyrn", &dir.join("ignored.exe")) {
+        let mut child = Command::new("sh")
+            .args(["-c", "trap '' INT; exec \"$0\" \"$@\""])
+            .arg(c.get_program())
+            .args(c.get_args())
+            .current_dir(&dir)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start it");
+        let mut lines = BufReader::new(child.stdout.take().expect("its output")).lines();
+        assert_eq!(lines.next().expect("a line").expect("text"), "ready");
+        let sent = Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status();
+        assert!(sent.expect("run kill").success());
+        assert_eq!(lines.next().expect("a line").expect("text"), "alive");
+        child.wait().expect("its end");
+    }
+}
+
 /// A file opened by a program that was started with its streams closed never takes what the
 /// program prints.
 #[cfg(unix)]

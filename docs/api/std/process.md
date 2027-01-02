@@ -35,8 +35,9 @@ back in the `CommandOutput`.
 type Shared = {  }
 ```
 
-The program reads and writes this program's own standard streams, as in a
-shell, and its `CommandOutput` holds no bytes.
+The program reads and writes this program's own standard streams, and its
+`CommandOutput` holds no bytes. `readLine` reads ahead, so after a call of it the
+program may miss input that came through a pipe or from a file.
 
 ## Streams
 

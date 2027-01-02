@@ -185,7 +185,14 @@ static int listens(void) {
     memset(&a, 0, sizeof a);
     a.sa_handler = on_signal;
     a.sa_flags = SA_RESTART;
-    return !sigaction(SIGINT, &a, NULL) && !sigaction(SIGTERM, &a, NULL);
+    /* A signal the starter switched off, as `sh` does for `program &`, stays off. */
+    const int each[] = {SIGINT, SIGTERM};
+    for (int i = 0; i < 2; i++) {
+        struct sigaction was;
+        if (sigaction(each[i], NULL, &was)) return 0;
+        if (was.sa_handler != SIG_IGN && sigaction(each[i], &a, NULL)) return 0;
+    }
+    return 1;
 }
 #endif
 
@@ -544,16 +551,20 @@ static int runs(const char* path) {
 /* The path of the program `name`, which the caller frees: `name` from this
    program's folder where it holds a separator, else the first match on PATH that
    may run. NULL where there is none, and `*why` is the reason. */
+/* `path` from this program's folder: the child may start in another one. */
+static char* absolute(char* path) {
+    char here[4096];
+    if (*path == '/' || !getcwd(here, sizeof here)) return path;
+    char* whole = joined(here, strlen(here), path);
+    free(path);
+    return whole;
+}
+
 static char* found(const char* name, int* why) {
     *why = ENOENT;
     if (!*name) return NULL;
     if (strchr(name, '/')) {
-        char* path;
-        char here[4096];
-        if (*name != '/' && getcwd(here, sizeof here))
-            path = joined(here, strlen(here), name);
-        else
-            path = text((struct span){(const uint8_t*)name, strlen(name)});
+        char* path = absolute(text((struct span){(const uint8_t*)name, strlen(name)}));
         if (!(*why = runs(path))) return path;
         free(path);
         return NULL;
@@ -564,7 +575,7 @@ static char* found(const char* name, int* why) {
         size_t n = strcspn(at, ":");
         /* An empty entry names the current folder, which is never searched. */
         if (n) {
-            char* path = joined(at, n, name);
+            char* path = absolute(joined(at, n, name));
             int e = runs(path);
             if (!e) return *why = 0, path;
             if (e == EACCES) *why = e;
