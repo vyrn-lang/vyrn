@@ -23,7 +23,9 @@ import { assert, assertEq } from "std/assert"
 
 /// How a page shows what Markdown leaves open.
 export type MarkdownLook = {
-    /// The address of a link's target, or of an image's if the second argument is true.
+    /// The address of a link's target, or of an image's if the second argument is true. The
+    /// target holds characters, `/s?a=1&b=2` for `/s?a=1&amp;b=2`. Entities of characters outside
+    /// ASCII stay, here and in the answer, and a `&` before text that would make one is `&amp;`.
     export address: fn(String, Bool) -> String,
     /// The HTML of a block of code, by its language, which may be "", and its text.
     export code: fn(String, String) -> String,
@@ -1092,7 +1094,9 @@ fn urlEnd(s: String, at: Int64) -> Int64 {
 }
 
 fn urlText(s: String, from: Int64, to: Int64) -> String {
-    return plain(if s[from] == '<' { s.substring(from + 1, to - 1) } else { s.substring(from, to) })
+    return reading(
+        if s[from] == '<' { s.substring(from + 1, to - 1) } else { s.substring(from, to) },
+    )
 }
 
 /// Where the title at `at` ends, or -1 if there is none.
@@ -1186,19 +1190,19 @@ fn numbered(s: String) -> UInt8 {
     return if n >= ' ' && n <= '~' { UInt8(n) } else { 0 }
 }
 
-/// `s` without the backslashes before its marks, and with the characters that its entities stand
-/// for. An entity of a character outside ASCII stays, and so a `&` is `&amp;` if what follows
+/// `s` without the backslashes before its marks, unless `slashes` are text, and with the
+/// characters that its entities stand for. An entity of a character outside ASCII stays, and so a `&` is `&amp;` if what follows
 /// would make an entity of it. `&amp;b` gives `&b`, and `&amp;lt;` gives itself.
-fn reading(s: String) -> String {
+fn reading(s: String, slashes: Bool = false) -> String {
     if !s.contains("&") {
-        return plain(s)
+        return if slashes { s.copy() } else { plain(s) }
     }
     // Each `&` that is text is written as `&amp;` at first, because what follows may hold
     // backslashes and entities itself.
     let mut out: Array<UInt8> = []
     let mut i = 0
     while i < s.byteLength {
-        let marked = s[i] == '\\' && i + 1 < s.byteLength && isMark(s[i + 1])
+        let marked = !slashes && s[i] == '\\' && i + 1 < s.byteLength && isMark(s[i + 1])
         i = if marked { i + 1 } else { i }
         let end = if s[i] == '&' && !marked { entityEnd(s, i) } else { 0 }
         let whole = if end > 0 { s.substring(i, end) } else { "" }
@@ -1487,7 +1491,7 @@ fn inlines(
             }
             l.pieces.push(Piece {
                 part: "address",
-                close: linkTag(Target { url: url, title: "" }, look),
+                close: linkTag(Target { url: reading(url, slashes: true), title: "" }, look),
                 text: shown,
                 open: "</a>",
                 alt: "",
@@ -2062,6 +2066,23 @@ test "a link leads where the page says, and its text says where" {
             look,
         ),
         "<h2>T</h2><p><a href=\"see/b.md\" title=\"t\">a</a> <img src=\"raw/e.png\" alt=\"c d\"> <a href=\"see/f\">r</a></p>[sh]",
+    )
+    for written in ["[a](/s?a=1&amp;b=2)", "[a]\n\n[a]: </s?a=1&#38;b=2>"] {
+        markdownHtml(
+            written,
+            MarkdownLook {
+                address: (target, image) -> {
+                    assertEq(target, "/s?a=1&b=2")
+                    return "/"
+                },
+                code: (lang, text) -> "",
+                under: 0,
+            },
+        )
+    }
+    assertEq(
+        html("https://a.dev?b&amp;c=\\_d [a](/?b&amp;c&ouml;)"),
+        "<p><a href=\"https://a.dev?b&amp;c=\\_d\">https://a.dev?b&amp;c=\\_d</a> <a href=\"/?b&amp;c&ouml;\">a</a></p>",
     )
     assertEq(
         html("See https://a.dev/x_(y). Or (www.b.dev)."),
