@@ -1661,6 +1661,7 @@ compiler/vyrn-cli/tests/gpu/sums.vyrn	0	cbf29ce484222325	20	18	afea4d0b3997b8f7
 compiler/vyrn-cli/tests/gpu/totals.vyrn	0	cbf29ce484222325	20	18	24d50badebc2da2d
 compiler/vyrn-cli/tests/gpu/waits.vyrn	0	cbf29ce484222325	20	18	04fbbe9573f98613
 compiler/vyrn-cli/tests/gpu/wide.vyrn	0	cbf29ce484222325	20	16	4701d6d18d720bec
+compiler/vyrn-cli/tests/maps/chosen_keys.vyrn	0	cbf29ce484222325	20	18	c1673d090695e825
 compiler/vyrn-cli/tests/net/lost.vyrn	0	cbf29ce484222325	20	19	a4b6f8e2a179cf6f
 compiler/vyrn-cli/tests/net/sockets.vyrn	0	cbf29ce484222325	20	17	4b3ae8b271f6d02b
 compiler/vyrn-cli/tests/net/tls.vyrn	0	cbf29ce484222325	20	16	ff27bc61b08df673
@@ -2162,6 +2163,7 @@ compiler/vyrn-cli/tests/workers/lane_shapes.vyrn	0	cbf29ce484222325	20	15	a689e2
 compiler/vyrn-cli/tests/workers/lane_totals.vyrn	0	cbf29ce484222325	20	15	ea33c0dda2015012
 compiler/vyrn-cli/tests/workers/lane_trap.vyrn	0	cbf29ce484222325	20	18	7ad0cecc097f763d
 compiler/vyrn-cli/tests/workers/lanes.vyrn	0	cbf29ce484222325	20	19	0e9cb8a3aa06059a
+compiler/vyrn-cli/tests/workers/map_travels.vyrn	0	cbf29ce484222325	20	18	53becf0610a57171
 compiler/vyrn-cli/tests/workers/nested.vyrn	0	cbf29ce484222325	20	18	521ae11b2696581e
 compiler/vyrn-cli/tests/workers/recursive.vyrn	0	cbf29ce484222325	20	18	52ad3e8f44331d4e
 compiler/vyrn-cli/tests/workers/trap.vyrn	0	cbf29ce484222325	20	16	2862b9b66074e518
@@ -3039,7 +3041,7 @@ std/graphics/png.vyrn	0	cbf29ce484222325	20	17	dd5d42a46bd7d6d0
 std/graphics/scene.vyrn	0	cbf29ce484222325	20	18	9e5d6039e17cf9ab
 std/graphics/vector.vyrn	0	cbf29ce484222325	20	18	411de6777b0d255c
 std/graphics/window.vyrn	0	cbf29ce484222325	20	19	2a2e01af9b586ebe
-std/hash.vyrn	0	cbf29ce484222325	20	18	adf1cc34242a6457
+std/hash.vyrn	0	cbf29ce484222325	20	19	4d0566665ee4edb3
 std/highlight.vyrn	0	cbf29ce484222325	20	16	170537f57aecc1c4
 std/html/attributes.vyrn	0	cbf29ce484222325	20	17	1dc076e5605ea4de
 std/html/component-state.vyrn	0	cbf29ce484222325	20	16	cac1e060e362245f
@@ -3077,8 +3079,8 @@ std/money.vyrn	0	cbf29ce484222325	20	17	b127b29c589dd313
 std/narrow-numbers.vyrn	0	cbf29ce484222325	20	18	025f206606defb04
 std/numbers.vyrn	0	cbf29ce484222325	20	17	b3170984efd75aea
 std/option.vyrn	0	cbf29ce484222325	20	17	8842a00fb3c6a636
-std/parallel/turns.vyrn	0	cbf29ce484222325	20	16	5d531b3a6ad3749e
-std/parallel.vyrn	0	cbf29ce484222325	20	17	a6ef37338f43a3c1
+std/parallel/turns.vyrn	0	cbf29ce484222325	20	18	8b88e185a56c639c
+std/parallel.vyrn	0	cbf29ce484222325	20	16	e08e9b887ae80e06
 std/parse.vyrn	0	cbf29ce484222325	20	18	39c2d8c1cee007d5
 std/password.vyrn	0	cbf29ce484222325	20	17	c41e0d49184e7b88
 std/process.vyrn	0	cbf29ce484222325	20	16	04d94486d6eb6474
@@ -3090,8 +3092,8 @@ std/runtime/address.vyrn	0	cbf29ce484222325	20	17	864e7a14158f79cc
 std/runtime/foreign-work.vyrn	0	cbf29ce484222325	20	20	5e452fc9c3ef1832
 std/runtime/foreign.vyrn	0	cbf29ce484222325	20	16	ffaea811147f6248
 std/runtime/host-fields.vyrn	0	cbf29ce484222325	20	17	9db505e3f9daf168
-std/runtime/memory.vyrn	0	cbf29ce484222325	20	18	4f492db10cbf2c94
-std/runtime.vyrn	0	cbf29ce484222325	20	17	08695c0d6535adeb
+std/runtime/memory.vyrn	0	cbf29ce484222325	20	18	868bbce78402a84c
+std/runtime.vyrn	0	cbf29ce484222325	20	17	10b353ef7c61edeb
 std/s3.vyrn	0	cbf29ce484222325	20	15	ddc880aa748bf905
 std/simd.vyrn	0	cbf29ce484222325	20	20	8726c4a11ead3bdf
 std/sockets.vyrn	0	cbf29ce484222325	20	17	7871e829c0c310f4
@@ -3112,7 +3114,7 @@ std/time/zone.vyrn	0	cbf29ce484222325	20	18	f951bd9cbf8a7cf8
 std/time.vyrn	0	cbf29ce484222325	20	16	8d5f546a4addd36e
 std/tls.vyrn	0	cbf29ce484222325	20	15	2d852de8eef61819
 std/types/array-protocols.vyrn	0	cbf29ce484222325	20	18	a1b880b5fb8550e7
-std/types/builtins.vyrn	0	cbf29ce484222325	20	19	7afd0427377243f7
+std/types/builtins.vyrn	0	cbf29ce484222325	20	20	d0127cd9f6a0c31b
 std/types/float32.vyrn	0	cbf29ce484222325	20	16	b1d848fd8afb724c
 std/types/float64-sum.vyrn	0	cbf29ce484222325	20	18	4ab613f21bff1245
 std/types/float64.vyrn	0	cbf29ce484222325	20	17	7c57557aa709df79

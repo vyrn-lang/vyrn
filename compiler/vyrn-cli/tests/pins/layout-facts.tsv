@@ -16,6 +16,6 @@ V map key column	0
 V heap map	0
 M std/runtime/memory calls in std/allocators	78
 M std/runtime/memory calls in std/parallel/turns	0
-M std/runtime/memory calls in std/parallel	16
+M std/runtime/memory calls in std/parallel	19
 M std/runtime/memory calls in std/runtime/foreign	6
-M std/runtime/memory calls in std/runtime	545
+M std/runtime/memory calls in std/runtime	562

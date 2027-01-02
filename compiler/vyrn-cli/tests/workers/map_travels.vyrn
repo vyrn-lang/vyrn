@@ -1,0 +1,49 @@
+/// A map that crosses between the program and its workers finds its keys on the other side: both
+/// hash with one secret.
+
+import { print } from "std/io"
+import { parallelBoth, parallelRuns } from "std/parallel"
+
+type Member = { team: Int64, name: String }
+
+type Maps = {
+    byText: Map<String, Int64>,
+    byNumber: Map<Int64, Int64>,
+    byRecord: Map<Member, Int64>,
+}
+
+fn made(n: Int64) -> Maps {
+    let mut m = Maps { byText: [:], byNumber: [:], byRecord: [:] }
+    for i in 0..n {
+        m.byText["key \{i}"] = i
+        m.byNumber[i * 7919] = i
+        m.byRecord[Member { team: i, name: "\{i}" }] = i
+    }
+    return m
+}
+
+fn found(m: Maps, n: Int64) -> Int64 {
+    let mut all = 0
+    for i in 0..n {
+        let text = m.byText["key \{i}"] ?? -1
+        let number = m.byNumber[i * 7919] ?? -1
+        let record = m.byRecord[Member { team: i, name: "\{i}" }] ?? -1
+        if text == i && number == i && record == i {
+            all += 1
+        }
+    }
+    return all
+}
+
+fn main() -> Int64 {
+    let here = made(300)
+    for there in parallelRuns([1, 2, 3, 4], 1, run -> found(here, 300)) {
+        print("here, found there: \{there}")
+    }
+    for there in parallelRuns([100, 200, 300], 1, run -> made(run[0])) {
+        print("there, found here: \{found(there, there.byText.length)}")
+    }
+    let both = parallelBoth(() -> made(50), () -> made(60))
+    print("\{found(both.first, 50)} \{found(both.second, 60)}")
+    return 0
+}

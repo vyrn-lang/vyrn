@@ -6,8 +6,10 @@ import { panic } from "std/assert"
 import { askHost, saysCheck, stepped, textOf } from "std/gpu/device-table"
 import { malloc, stop } from "std/runtime"
 import { Addr } from "std/runtime/address"
-import { store32, storeAddr } from "std/runtime/memory"
-import { landing, sendImage, setAside, putBack, waitFor, hands } from "std/parallel"
+import { storeAddr } from "std/runtime/memory"
+import {
+    closeImage, landing, openImage, sendImage, setAside, putBack, waitFor, hands,
+} from "std/parallel"
 
 // The compiler calls these for a loop over a value that implements `Lanes`. It writes each
 // run of turns as a job of its own: an image of what the turns read, and of each array they
@@ -30,7 +32,7 @@ export to "std/gpu/kernels" fn runOf(n: Int64, jobs: Int64) -> Int64 {
 
 /// Opens an image; `runSend` closes it.
 export to "std/gpu/kernels" fn runOpen() -> Addr {
-    return setAside()
+    return openImage()
 }
 
 /// A block of `n` bytes of the open image.
@@ -38,11 +40,10 @@ export to "std/gpu/kernels" fn runBlock(n: Int64) -> Addr {
     return malloc(n)
 }
 
-/// Hands the image whose first block is `root` to a worker, and returns the job's id.
-export to "std/gpu/kernels" fn runSend(saved: Addr, root: Addr) -> Int32 {
-    store32(root - 8, 4294967295)
-    let id = sendImage(root - 8)
-    putBack(saved, false)
+/// Hands `image`, whose turns start at the block `root`, to a worker, and returns the job's id.
+export to "std/gpu/kernels" fn runSend(image: Addr, root: Addr) -> Int32 {
+    let id = sendImage(image, root, true)
+    closeImage(image)
     return id
 }
 
@@ -66,8 +67,8 @@ export to "std/gpu/kernels" fn runAnswer(root: Addr) -> Addr {
 }
 
 /// Puts back what `runOpen` set aside.
-export to "std/gpu/kernels" fn runClose(saved: Addr) {
-    putBack(saved, false)
+export to "std/gpu/kernels" fn runClose(image: Addr) {
+    closeImage(image)
 }
 
 /// Ends a program whose kernel gave no result. The host wrote why into `table`: what a failed
