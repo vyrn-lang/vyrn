@@ -2337,37 +2337,43 @@ gen fn uiVyxRuntime(pages: Array<UiPageInfo>, layouts: Int64, errors: Int64) -> 
         i = i + 1
     }
     let mut pulls = vyrn""
+    let mut asks: Array<Code> = []
     for m in mods {
         pulls = pulls + vyrn"""
-            for chunk in \{m} {
-                uiVyxKeep(seen, chunk)
-            }
+            uiVyxKeep(seen, \{m})
             """
+        asks.push(vyrn"uiVyxHasRule(\{m})")
     }
     return vyrn"""
         import { Head, sheetBefore } from "std/web/pages"
-        fn uiVyxKeep(seen: modify Array<String>, chunk: String) {
-            for s in seen {
-                if s == chunk {
-                    return
+        fn uiVyxKeep(seen: modify Map<String, Bool>, chunks: Array<String>) {
+            for chunk in chunks {
+                seen[chunk.copy()] = true
+            }
+        }
+        fn uiVyxHasRule(chunks: Array<String>) -> Bool {
+            for chunk in chunks {
+                if chunk != "" {
+                    return true
                 }
             }
-            seen.push(chunk.copy())
+            return false
         }
         fn uiVyxSheet() -> String {
-            let mut seen: Array<String> = []
+            let mut seen: Map<String, Bool> = [:]
             \{pulls}
             let mut out = ""
-            for s in seen {
+            for s in seen.keys() {
                 out = out + s
             }
             return out
         }
+        // Each page asks this, so it does not build the sheet.
+        fn uiVyxStyled() -> Bool {
+            return \{join(asks, vyrn" || ")}
+        }
         fn uiVyxHead(h: consume Head) -> Head {
-            if uiVyxSheet() == "" {
-                return h
-            }
-            return sheetBefore(h, "/vyx.css")
+            return if uiVyxStyled() { sheetBefore(h, "/vyx.css") } else { h }
         }
 
         """
