@@ -28,7 +28,8 @@ impl Figures for Cents {
 
 ### `fn figures(self) -> String`
 
-The number in digits, `-1234.5`, with an exponent or without.
+The number in digits, `-1234.5`, with an exponent or without. An exponent past 9999
+is shown as an infinity, and one below -9999 as zero.
 
 ## Priced
 

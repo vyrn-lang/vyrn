@@ -16,12 +16,14 @@
         { "text": "/*", "to": "text/block" },
         { "text": "'", "to": "string" },
         { "text": "\"", "to": "name" },
+        { "text": "$", "tag": "name", "then": "$", "to": "dollars" },
         { "text": "$", "paint": "parameter", "name": "parameter" },
         { "text": ":", "when": "letter", "paint": "parameter", "name": "parameter" },
         { "text": "::" }
       ]
     },
     "string": { "paint": "string", "rules": [{"text": "''", "paint": "escape"}, {"text": "'", "back": true}] },
+    "dollars": { "paint": "string", "rules": [{"text": "$", "same": true, "then": "$", "back": true}] },
     "name": { "paint": "property", "rules": [{"text": "\"", "back": true}] }
   }
 }

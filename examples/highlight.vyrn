@@ -19,6 +19,8 @@ import {
     reading,
 } from "std/highlight"
 import { languages } from languagesIn("std/highlight")
+import { ready } from codePage("rust", "let a = \"b\" // c")
+import { codePage } from "./lib/code_page"
 
 /// The parts of `src`, read one line at a time.
 fn byLine(all: Languages, lang: String, src: String) -> Array<Ink> {
@@ -68,6 +70,8 @@ fn main() -> Int64 {
     show(all, "site.yaml", siteYaml())
     show(all, "count.sql", countSql())
     print(inkHtml("a < \"b\"", inksOf(all, "js", "a < \"b\"")))
+    // A generator colours fixed text, so a program can hold the HTML and no highlighter.
+    print(ready())
     // Type arguments may stand before the `(` of a call. A `<` that compares opens none.
     for lang in ["vyrn", "ts", "rust", "java", "cpp", "js"] {
         for src in [

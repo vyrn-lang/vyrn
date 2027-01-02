@@ -12,7 +12,7 @@
 
 // Every buffer decoded here is an ASCII escape of valid UTF-8, so the `Err`
 // arm of the decode is unreachable.
-import { panic } from "std/assert"
+import { assertEq, panic } from "std/assert"
 
 /// A handler: `run` takes the parts of the host's report of an event and reads from them
 /// the fields its kind has. `std/html/events` makes one for each kind, so a program holds the
@@ -63,6 +63,19 @@ export fn el(tag: consume String, attrs: consume Array<Attr>, kids: consume Arra
     return El(tag, attrs, kids)
 }
 
+/// A text node. It is escaped in each element, `script` and `style` too, where a browser
+/// does not undo the escape: `a < b` arrives there as `a &lt; b`. Write code of the program as
+/// `Raw(TrustedMarkup(code))`, and a value that a script reads as JSON without a `<`, which
+/// could end the element:
+///
+/// ```vyrn
+/// import { Html, Raw, TrustedMarkup, attr, el } from "std/html"
+///
+/// fn data(names: Array<String>) -> Html {
+///     let json = toJson(names).replace("<", "\\u003C")
+///     return el("script", [attr("type", "application/json")], [Raw(TrustedMarkup(json))])
+/// }
+/// ```
 export fn text(s: consume String) -> Html {
     return Text(s)
 }
@@ -83,6 +96,20 @@ export fn cls(s: consume String) -> Attr {
     return Cls(s)
 }
 
+/// An attribute. Its value is escaped and cannot leave its quotes, but the browser still
+/// acts on it: an address may be `javascript:..`, `srcdoc` holds a page, and `style` and `onclick`
+/// hold code. Keep text from input out of the last three, and give an address from input a
+/// type that names its schemes:
+///
+/// ```vyrn
+/// import { Html, attr, el, text } from "std/html"
+///
+/// type WebUrl = String where value =~ "https?://.+"
+///
+/// fn link(to: WebUrl) -> Html {
+///     return el("a", [attr("href", to.copy())], [text(to.copy())])
+/// }
+/// ```
 export fn attr(n: consume String, v: consume String) -> Attr {
     return A(n, v)
 }
@@ -91,7 +118,7 @@ export fn on(event: consume String, handler: consume EventHandler) -> Attr {
     return On(event, handler)
 }
 
-/// Keying a non-element node returns it unchanged.
+/// `node` with the key `k`, in the place of one it has. A non-element node returns unchanged.
 export fn keyed(k: consume String, node: consume Html) -> Html {
     // `consume node`: the binders take the payloads, so the rebuilt node is
     // owned. A plain `match` would make `keyed` return a borrow.
@@ -105,6 +132,12 @@ export fn keyed(k: consume String, node: consume Html) -> Html {
 
 fn withKey(attrs: consume Array<Attr>, k: consume String) -> Array<Attr> {
     let mut out = attrs
+    for i in 0..out.length {
+        if let Key(_) = out[i] {
+            out[i] = Key(k)
+            return out
+        }
+    }
     out.push(Key(k))
     return out
 }
@@ -195,6 +228,31 @@ fn isVoid(tag: String) -> Bool {
     }
 }
 
+/// Whether a browser drops a line break right after the opening tag. The renderer writes
+/// one for it to drop, so a break that belongs to the content stays.
+fn dropsFirstBreak(tag: String) -> Bool {
+    return match tag {
+        "pre" | "textarea" | "listing" => true,
+        _ => false,
+    }
+}
+
+/// Whether what `kids` print starts with a line break. A browser reads `\r` as one too.
+fn startsWithBreak(kids: Array<Html>) -> Bool {
+    for k in kids {
+        let s = match k {
+            Text(s) => s,
+            Raw(TrustedMarkup(s)) => s,
+            El(_, _, _) => "<",
+            Empty => "",
+        }
+        if s != "" {
+            return s[0] == '\n' || s[0] == '\r'
+        }
+    }
+    return false
+}
+
 /// Adds one attribute with its leading space: ` class="row"`.
 fn addAttr(out: modify String, a: Attr) {
     match a {
@@ -233,6 +291,9 @@ fn addEl(out: modify String, tag: String, attrs: Array<Attr>, kids: Array<Html>)
             )
         }
         return
+    }
+    if startsWithBreak(kids) && dropsFirstBreak(tag) {
+        out += "\n"
     }
     for k in kids {
         addHtml(out, k)
@@ -315,4 +376,35 @@ fn pushed(attrs: consume Array<Attr>, a: consume Attr) -> Array<Attr> {
     let mut out = attrs
     out.push(a)
     return out
+}
+
+test "a key takes the place of the key an element has" {
+    let node = keyed("2", keyed("1", el("li", [cls("row")], [])))
+    assertEq(toHtmlString(node), "<li class=\"row\" data-key=\"2\"></li>")
+}
+
+test "a line break at the start of pre and textarea stays" {
+    let none: Array<Html> = [Empty, Text("")]
+    let cases: Array<(String, Html, String)> = [
+        ("pre", Text("\nx"), "<pre>\n\nx</pre>"),
+        ("pre", Text("\r\nx"), "<pre>\n\r\nx</pre>"),
+        ("textarea", Text("\n"), "<textarea>\n\n</textarea>"),
+        ("pre", Raw(TrustedMarkup("\n<b>x</b>")), "<pre>\n\n<b>x</b></pre>"),
+        ("pre", Text("x\n"), "<pre>x\n</pre>"),
+        ("pre", El("b", [], [Text("\n")]), "<pre><b>\n</b></pre>"),
+        ("p", Text("\nx"), "<p>\nx</p>"),
+    ]
+    for (tag, first, page) in cases {
+        let mut kids = none.copy()
+        kids.push(first.copy())
+        assertEq(toHtmlString(el(tag.copy(), [], kids)), page)
+    }
+    assertEq(toHtmlString(el("pre", [], none)), "<pre></pre>")
+}
+
+test "text in a script cannot end it" {
+    assertEq(
+        toHtmlString(el("script", [], [text("\"</script>\"")])),
+        "<script>&quot;&lt;/script&gt;&quot;</script>",
+    )
 }

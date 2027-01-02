@@ -156,7 +156,8 @@ start closed. `changes` says what became of a file.
 fn patchTree(files: Array<FileDiff>) -> Array<FileNode>
 ```
 
-The tree of the files of a patch.
+The tree of the files of a patch. A file that the patch changes twice has one row, with what
+became of it last.
 
 ## fileHref
 
@@ -164,4 +165,6 @@ The tree of the files of a patch.
 fn fileHref(to: String, path: String) -> String
 ```
 
-Where the row of the file at `path` leads: its diff on the page for "#", or `to` and the path.
+Where the row of the file at `path` leads: its diff on the page for "#", or `to` and the path
+with each of its names encoded. It stays below `to`: a path that starts with a `/` names no
+other site, and one with a `..` in it is one encoded name, which a browser does not resolve.

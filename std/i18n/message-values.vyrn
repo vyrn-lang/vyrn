@@ -18,7 +18,8 @@
 /// }
 /// ```
 export protocol Figures {
-    /// The number in digits, `-1234.5`, with an exponent or without.
+    /// The number in digits, `-1234.5`, with an exponent or without. An exponent past 9999
+    /// is shown as an infinity, and one below -9999 as zero.
     fn figures(self) -> String
 }
 

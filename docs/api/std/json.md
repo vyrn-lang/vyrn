@@ -317,10 +317,11 @@ writes them as `VyrnRt_` placeholders the compiler folds back.
 ## JsonReader
 
 ```vyrn
-type JsonReader = { src: String, n: Int64, pos: Int64, depth: Int64, err: String }
+type JsonReader = { src: String, n: Int64, pos: Int64, depth: Int64, err: String, ahead: Bool, ends: Map<Int64, Int64> }
 ```
 
 A cursor over one document, which `std/json/reader`'s functions read. It is
 declared here so that `fromJson`'s generated decoders can name it. `depth`
 counts the arrays and objects open at `pos`; `err` is the refusal, or `""` if nothing
-was refused.
+was refused. While `ahead`, the reader looks for a union's tag, and `ends` keeps where
+each long value it passes ends, by the value's first byte.

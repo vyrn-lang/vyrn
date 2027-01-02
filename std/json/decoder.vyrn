@@ -11,7 +11,8 @@
 /// `T = Option<U>` it has no wire form. Every message is the canonical wording,
 /// byte for byte. A refused document yields its `json.parse` Issue alone, and a
 /// record's Issues follow its members' declaration order, whatever the
-/// document's key order.
+/// document's key order. Once a document has 1,000 Issues, the rest of its
+/// arrays and maps is read for its grammar alone.
 ///
 /// The tree accessors (`fieldsOf`, `fieldAt` and the rest) serve programs that
 /// read a `Json` from `parseJson`.
@@ -131,14 +132,25 @@ export fn indexPath(parent: String, i: Int64) -> String {
 /// `path[idx]` for an element, and `path.seg` for a member when `idx` is `-1`.
 /// A decoder builds it only for an Issue or for its own members, so a value
 /// that decodes builds no path.
+///
+/// Every record in an array copies the array's path, and a stranger chooses the
+/// keys in it. So a value whose path would pass 1,000 bytes has the path of the
+/// nearest value around it that stays below.
 export fn pathAt(path: String, seg: String, idx: Int64) -> String {
-    if idx == -2 {
+    if idx == -2 || path.byteLength + seg.byteLength > 1000 {
         return path.copy()
     }
     if idx >= 0 {
         return indexPath(path, idx)
     }
     return fieldPath(path, seg)
+}
+
+/// Whether `iss` holds as many Issues as one document may cause. The elements
+/// and entries that follow are then read past: a wrong one of 3 bytes causes an
+/// Issue for each member of its type.
+export fn full(iss: Array<Issue>) -> Bool {
+    return iss.length >= 1000
 }
 
 // The reader the generated decoders call. Generated source spells only this
@@ -263,43 +275,87 @@ export fn skipMember(p: modify JsonReader, keys: modify JsonKeySet, key: String)
     }
 }
 
+/// Moves the cursor from an object to the value of its member `key` and answers
+/// whether it has one. It refuses what the decode would refuse up to there.
+fn seekMember(p: modify JsonReader, key: String) -> Bool {
+    if jr.enterJsonObject(p) == false {
+        return false
+    }
+    let mut seen = jr.jsonKeySet()
+    while true {
+        let k = jr.readJsonKey(p)
+        if k == key {
+            jr.readJsonColon(p)
+            return jr.jsonRefused(p) == false
+        }
+        if mapMember(p, seen, k) == false {
+            return false
+        }
+        jr.skipJsonValue(p)
+        if jr.nextJsonMember(p) == false {
+            return false
+        }
+    }
+    return false
+}
+
 /// The value of the member `key` of the object at the cursor, a string's text or
 /// the number or keyword as written, and `""` if it has none. The cursor
-/// stays, and a document refused on the way is refused again by the decode.
+/// stays, unless the document is refused on the way.
 export fn tagAt(p: modify JsonReader, key: String) -> String {
     let at = p.pos
     let depth = p.depth
     let mut tag = ""
-    if jr.enterJsonObject(p) {
-        while true {
-            let found = jr.readJsonKey(p) == key
-            jr.readJsonColon(p)
-            if found {
-                let k = jr.jsonKindAt(p)
-                match k {
-                    '"' => {
-                        tag = jr.readJsonString(p)
-                    }
-                    't' => {
-                        tag = jr.readJsonKeyword(p).toString()
-                    }
-                    '0' => {
-                        tag = jr.readJsonNumber(p).toString()
-                    }
-                    _ => {},
-                }
-                break
+    p.ahead = true
+    if seekMember(p, key) {
+        let k = jr.jsonKindAt(p)
+        match k {
+            '"' => {
+                tag = jr.readJsonString(p)
             }
-            jr.skipJsonValue(p)
-            if jr.nextJsonMember(p) == false {
-                break
+            't' => {
+                tag = jr.readJsonKeyword(p).toString()
             }
+            '0' => {
+                tag = jr.readJsonNumber(p).toString()
+            }
+            _ => {},
         }
     }
-    p.pos = at
-    p.depth = depth
-    p.err = ""
+    p.ahead = false
+    if jr.jsonRefused(p) == false {
+        p.pos = at
+        p.depth = depth
+    }
     return tag
+}
+
+/// Records why the tag `tag`, as `tagAt` answers it, names no member of the union at
+/// the cursor: the field `key` at `path` is missing or is none of `expected`.
+export fn pushTag(
+    p: modify JsonReader,
+    iss: modify Array<Issue>,
+    path: String,
+    key: String,
+    expected: String,
+    tag: String,
+) -> Unit {
+    if tag != "" {
+        pushType(iss, path, expected, "`\{tag}`")
+        return
+    }
+    let at = p.pos
+    let depth = p.depth
+    if seekMember(p, key) {
+        let k = jr.jsonKindAt(p)
+        pushType(iss, path, expected, if k == '"' { "an empty string" } else { jr.jsonKindName(k) })
+    } else {
+        pushMissing(iss, path, key)
+    }
+    if jr.jsonRefused(p) == false {
+        p.pos = at
+        p.depth = depth
+    }
 }
 
 /// Moves `iss[base..]` out, in order: a record puts its members' Issues back
@@ -427,7 +483,8 @@ export fn dUInt(
 }
 
 /// A JSON number, rounded once: decimal to `Float64` to `Float32` rounds twice and
-/// is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`.
+/// is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`. A
+/// number past the largest float is refused, because no JSON writes `inf` back.
 export fn dFloat64(
     p: modify JsonReader,
     path: String,
@@ -436,9 +493,15 @@ export fn dFloat64(
     iss: modify Array<Issue>,
 ) -> Array<Float64> {
     let mut out: Array<Float64> = []
-    if expect(p, path, seg, idx, iss, '0', "number") {
-        out.push(jr.readJsonNumber(p).toFloat64())
+    if expect(p, path, seg, idx, iss, '0', "number") == false {
+        return out
     }
+    let n = jr.readJsonNumber(p).toFloat64()
+    if n - n == 0.0 {
+        out.push(n)
+        return out
+    }
+    pushType(iss, pathAt(path, seg, idx), "a finite `Float64`", "a larger number")
     return out
 }
 
@@ -456,11 +519,13 @@ export fn dFloat32(
     let start = p.pos
     if jr.skipJsonNumber(p) {
         if let Some(n) = parseFloat32Range(p.src, start, p.pos) {
-            out.push(n)
-            return out
+            if n - n == Float32(0.0) {
+                out.push(n)
+                return out
+            }
         }
     }
-    pushType(iss, pathAt(path, seg, idx), "number", "number")
+    pushType(iss, pathAt(path, seg, idx), "a finite `Float32`", "a larger number")
     return out
 }
 
@@ -734,8 +799,12 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             if VyrnRd_enterArray(p) {
                 let mut i = 0
                 while true {
-                    for e in \{jsonDecoder(t, n.args[0])}(p, here, "", i, iss) {
-                        acc.push(e)
+                    if VyrnRd_full(iss) {
+                        VyrnRd_skipValue(p)
+                    } else {
+                        for e in \{jsonDecoder(t, n.args[0])}(p, here, "", i, iss) {
+                            acc.push(e)
+                        }
                     }
                     i = i + 1
                     \{counted}
@@ -803,7 +872,9 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             if VyrnRd_enterObject(p) {
                 while true {
                     let key = VyrnRd_readKey(p)
-                    if VyrnRd_mapMember(p, keys, key) {
+                    if VyrnRd_full(iss) {
+                        VyrnRd_skipMember(p, keys, key)
+                    } else if VyrnRd_mapMember(p, keys, key) {
                         \{put}
                     }
                     if VyrnRd_nextMember(p) == false {
@@ -905,8 +976,10 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
         let here = VyrnRd_pathAt(path, seg, idx)
         let base = iss.length
         let mut unk = VyrnRd_keySet()
+        let mut want = 0
 
         """
+    let mut guesses: Array<Code> = []
     let mut spelled: Array<Code> = []
     let mut named: Array<Code> = []
     let mut arms: Array<Code> = []
@@ -980,6 +1053,12 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
             value.push(vyrn"\{v}[0]")
         }
         let found = vyrn"ix = \{i}"
+        let guess = vyrn"""
+            if VyrnRd_keyIs(p, \{m.name}) {
+                \{found}
+            }
+            """
+        guesses.push(arm(vyrn"want == \{i}", guess))
         spelled.push(arm(vyrn"VyrnRd_keyIs(p, \{m.name})", found))
         named.push(arm(vyrn"key == \{m.name}", found))
         let member = vyrn"""
@@ -992,6 +1071,8 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
         arms.push(arm(vyrn"ix == \{i}", member))
         i = i + 1
     }
+    // `want` is the member after the one read last. Most documents have a type's
+    // members in its order, so the decoder tries that name before it compares all.
     // A key spelled as its member is matched in place; any other key is read,
     // so an escaped spelling still names its member and an unknown key is kept
     // for the duplicate check.
@@ -1008,7 +1089,11 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
         claim = vyrn"""
             let mut key = ""
             let mut ix = 0 - 1
-            \{ifChainOr(spelled, read)}
+            \{ifChain(guesses)}
+            if ix < 0 {
+                \{ifChainOr(spelled, read)}
+            }
+            want = ix + 1
             \{ifChainOr(arms, skip)}
             """
     }
@@ -1072,11 +1157,7 @@ gen fn jsonTaggedBody(t: TypeArg, i: Int64) -> Code {
     }
     let other = vyrn"""
         let at = VyrnVd_fieldPath(VyrnRd_pathAt(path, seg, idx), \{n.predicate})
-        if tag == "" {
-            VyrnRd_pushMissing(iss, at, \{n.predicate})
-        } else {
-            VyrnRd_pushType(iss, at, \{expected}, "`" + tag + "`")
-        }
+        VyrnRd_pushTag(p, iss, at, \{n.predicate}, \{expected}, tag)
         VyrnRd_skipValue(p)
         """
     return vyrn"""
@@ -1234,12 +1315,36 @@ test "a sized integer out of range is a type issue, not a wrap" {
     assertEq(iss[1].path, "u32v")
 }
 
+test "a number past the largest float is a type issue, not `inf`" {
+    let mut iss: Array<Issue> = []
+    let mut p = openDoc("-1e309")
+    assertEq(dFloat64(p, "big", "", 0 - 2, iss).length, 0)
+    let mut q = openDoc("3.4028236e38")
+    assertEq(dFloat32(q, "", "", 0 - 2, iss).length, 0)
+    assertEq(iss.length, 2)
+    assertEq(iss[0].path, "big")
+    assertEq(iss[0].message(), "expected a finite `Float64`, found a larger number")
+    assertEq(iss[1].message(), "expected a finite `Float32`, found a larger number")
+    let mut top = openDoc("[1.7976931348623157e308, 3.4028235e38]")
+    enterArray(top)
+    assertEq(dFloat64(top, "", "", 0, iss).length, 1)
+    nextItem(top)
+    assertEq(dFloat32(top, "", "", 1, iss).length, 1)
+}
+
 test "a wrong kind is a type issue, and the value is read past" {
     let mut iss: Array<Issue> = []
     let mut p = openDoc("{\"a\":[1]} ")
     assertEq(dString(p, "s", "", 0 - 2, iss).length, 0)
     assertEq(iss[0].message(), "expected string, found object")
     assertEq(closeDoc(p).length, 0)
+}
+
+test "a path stops before it passes 1,000 bytes" {
+    let key = "k".repeat(1001)
+    assertEq(pathAt("a", key, 0 - 1), "a")
+    assertEq(pathAt("a", "b", 0 - 1), "a.b")
+    assertEq(pathAt(key, "", 3), key)
 }
 
 test "paths compose the canonical way" {
