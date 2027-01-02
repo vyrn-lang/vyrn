@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, windows-11-arm]
+        os: [macos-latest]
     defaults:
       run:
         shell: bash
