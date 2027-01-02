@@ -29,6 +29,26 @@ none
 2.5 false true 3
 ";
 
+/// What `tests/clib/lent.vyrn` prints.
+const LENT: &str = "\
+123
+10
+-5.25
+true false
+one 3
+é 2
+two 3
+5 with nothing
+-1 with something
+";
+
+/// What `tests/clib/waits.vyrn` prints.
+const WAITS: &str = "\
+another task runs
+4.0
+[2, 4] world none
+";
+
 fn library() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clib")
 }
@@ -38,9 +58,8 @@ fn clang() -> Option<()> {
     require_tools("clang", "CLANG", found).map(drop)
 }
 
-/// A program over `c/shapes.h`, in a directory of its own, and what the command
-/// `args` says of it: whether it succeeded, and stderr.
-fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String) {
+/// A program over `c/shapes.h`, in a directory of its own.
+fn placed(tag: &str, program: &str) -> Scratch {
     let dir = scratch(tag);
     let manifest = std::fs::read_to_string(library().join("vyrn.json")).expect("read vyrn.json");
     let c = library().join("c").to_string_lossy().replace('\\', "/");
@@ -48,6 +67,12 @@ fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String) {
         .replace("\"c/shapes.c\"", &format!("{:?}", format!("{c}/shapes.c")));
     std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
     std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
+    dir
+}
+
+/// What the command `args` says of [`placed`]'s program: whether it succeeded, and stderr.
+fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String) {
+    let dir = placed(tag, program);
     let out = (vyrn().args(args).arg("main.vyrn"))
         .current_dir(&dir)
         .output()
@@ -58,13 +83,93 @@ fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String) {
 #[test]
 fn a_run_calls_the_library() {
     let Some(()) = clang() else { return };
-    let out = (vyrn().args(["run", "main.vyrn"]))
-        .env("VYRN_LEAK_CHECK", "1")
-        .current_dir(library())
-        .output()
-        .expect("run vyrn");
-    assert_eq!(norm(&out.stderr), "");
-    assert_eq!(norm(&out.stdout), PRINTS);
+    for (program, prints) in [
+        ("main.vyrn", PRINTS),
+        ("lent.vyrn", LENT),
+        ("waits.vyrn", WAITS),
+    ] {
+        let out = (vyrn().args(["run", program]))
+            .env("VYRN_LEAK_CHECK", "1")
+            .current_dir(library())
+            .output()
+            .expect("run vyrn");
+        assert_eq!(norm(&out.stderr), "");
+        assert_eq!(norm(&out.stdout), prints);
+    }
+}
+
+/// C cannot say that it keeps a function, calls it on another thread or leaves out a pointer, so
+/// the program ends there.
+#[test]
+fn a_function_that_c_may_not_call_ends_the_program() {
+    let Some(()) = clang() else { return };
+    let after = " calls a function of the program after its own call ended, or on another thread (main.vyrn:2)\n";
+    let rows = [
+        (
+            "keep(by: fn(Int64) -> Int64)\nextern \"shapes\" fn kept(n: Int64) -> Int64",
+            "keep(x -> x)\n    kept(1)",
+            format!("error: keep{after}"),
+        ),
+        (
+            "counter_visit(c: counter, d: Option<void>, see: fn(counter, Option<void>))\n\
+             extern \"shapes\" type counter\nextern \"shapes\" type void\n\
+             extern \"shapes\" fn counter_new(start: Int64) -> counter",
+            "counter_visit(counter_new(1), None, (c, d) -> {})",
+            "error: counter_visit gives NULL to a function of the program, whose declaration has \
+             no Option (main.vyrn:2)\n"
+                .to_string(),
+        ),
+        (
+            "fold(n: Int64, by: fn(Int64, Int32) -> Int64) -> Int64",
+            "let xs = [1, 2]\n    print(fold(3, (sum, i) -> sum + xs[Int64(i)]))",
+            "error: array index 2 out of bounds\n".to_string(),
+        ),
+    ];
+    for (sig, call, says) in rows {
+        let program = format!(
+            "import {{ print }} from \"std/io\"\nextern \"shapes\" fn {sig}\n\
+             fn main() -> Int64 {{\n    print(\"before\")\n    {call}\n    return 0\n}}\n"
+        );
+        for said in ends(&placed("clib-stray", &program), &says) {
+            assert_eq!(said, says);
+        }
+    }
+    // The library may not go on after a trap of the function, so no task of a server does.
+    let program = r#"
+import { print } from "std/io"
+import { Listener } from "std/sockets"
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+extern "shapes" fn fold(n: Int64, by: fn(Int64, Int32) -> Int64) -> Int64
+
+fn work(xs: Array<Int64>) -> Int64 {
+    await sleep(Duration.millis(5))
+    return fold(3, (sum, i) -> sum + xs[Int64(i)])
+}
+
+fn main() -> Int64 {
+    if let Ok(l) = await Listener.open("127.0.0.1", 0) {
+        print("before")
+        let t = fork work([1, 2])
+        await sleep(Duration.millis(500))
+        print("after")
+    }
+    return 0
+}
+"#;
+    ends(
+        &placed("clib-serves", program),
+        "array index 2 out of bounds",
+    );
+    // What the program printed is not written from another thread.
+    let program = "extern \"shapes\" fn apart(by: fn(Int64) -> Int64) -> Int64\n\
+                   fn main() -> Int64 { return apart(x -> x) }\n";
+    let (ok, err) = said("clib-apart", program, &["run"]);
+    assert!(
+        !ok && err.starts_with("error: apart calls a function of the program after"),
+        "{err}"
+    );
 }
 
 /// What `main` got from C may be an address, which a copy of the memory does not make its own.
@@ -90,9 +195,37 @@ fn handle(req: Request) -> Response {
     let args = ["serve", "--port", "0", "--workers", "2"];
     let (ok, err) = said("clib-workers", program, &args);
     assert!(
-        !ok && err.contains("calls the C library `shapes` before it serves"),
+        !ok && err.contains("calls the library `shapes` before it serves"),
         "{err}"
     );
+}
+
+/// A library goes on when the function returns, so no `await` helps.
+#[test]
+fn a_function_lent_to_a_library_does_not_wait() {
+    let Some(()) = clang() else { return };
+    let program = r#"
+import { print } from "std/io"
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+extern "shapes" fn fold(n: Int64, by: fn(Int64, Int32) -> Int64) -> Int64
+
+fn slow(sum: Int64, i: Int32) -> Int64 {
+    await sleep(Duration.millis(1))
+    return sum
+}
+
+fn main() -> Int64 {
+    print(fold(2, slow))
+    return await fold(2, (sum, i) -> await slow(sum, i))
+}
+"#;
+    let (ok, err) = said("clib-waits", program, &["check"]);
+    let refused = err
+        .matches("`fold` waits only because it calls `by` with no `await`")
+        .count();
+    assert!(!ok && refused == 2, "{err}");
 }
 
 /// A library's C is described in the library's directory, and runs only where
@@ -111,7 +244,7 @@ fn a_library_brings_its_own_c() {
     );
     write(
         &lib.join("vyrn.json"),
-        r#"{"c":{"one":{"headers":["one.h"],"include":["."],"sources":["one.c"]}}}"#,
+        r#"{"libraries":{"one":{"by":"std/foreign/c","headers":["one.h"],"include":["."],"sources":["one.c"]}}}"#,
     );
     write(
         &lib.join("one.vyrn"),
@@ -130,11 +263,11 @@ fn a_library_brings_its_own_c() {
         (norm(&out.stdout), norm(&out.stderr))
     };
     assert_eq!(
-        run(r#"{"c":{"one":{"from":"lib"}}}"#),
+        run(r#"{"libraries":{"one":{"from":"lib"}}}"#),
         ("1\n".to_string(), String::new())
     );
     let (_, refused) = run("{}");
-    assert!(refused.contains("no C library `one`"), "{refused}");
+    assert!(refused.contains("no library `one`"), "{refused}");
 }
 
 #[test]
@@ -152,16 +285,20 @@ fn a_native_binary_calls_the_library() {
     };
     let dir = scratch("clib-native");
     let exe = dir.join("main.exe");
-    let built = (vyrn().args(["build", "main.vyrn", "-o"]).arg(&exe))
-        .env("VYRN_WASM2C", w2c)
-        .env("VYRN_SIMDE", simde)
-        .current_dir(library())
-        .output()
-        .expect("run vyrn build");
-    assert!(built.status.success(), "{}", norm(&built.stderr));
-    let out = std::process::Command::new(&exe).output().expect("run it");
-    assert_eq!(norm(&out.stderr), "");
-    assert_eq!(norm(&out.stdout), PRINTS);
+    for by in [None, Some("--clang")] {
+        for (program, prints) in [("main.vyrn", PRINTS), ("lent.vyrn", LENT)] {
+            let built = (vyrn().args(["build", program, "-o"]).arg(&exe).args(by))
+                .env("VYRN_WASM2C", &w2c)
+                .env("VYRN_SIMDE", &simde)
+                .current_dir(library())
+                .output()
+                .expect("run vyrn build");
+            assert!(built.status.success(), "{}", norm(&built.stderr));
+            let out = std::process::Command::new(&exe).output().expect("run it");
+            assert_eq!(norm(&out.stderr), "");
+            assert_eq!(norm(&out.stdout), prints);
+        }
+    }
 }
 
 /// Each declaration that disagrees with the header is refused at its line.
@@ -221,12 +358,235 @@ fn clang_holds_a_declaration_to_the_header() {
         let (ok, said) = said("clib-header", &program, &["run"]);
         assert!(!ok, "{sig} runs");
         assert!(
-            said.starts_with("error: C library `shapes`: clang refused it\n"),
+            said.starts_with("error: library `shapes`: clang refused it\n"),
             "row {k}, {sig}:\n{said}"
         );
         assert!(said.contains(says), "row {k}, {sig}:\n{said}");
         assert!(said.contains("main.vyrn:"), "row {k}, {sig}:\n{said}");
     }
+}
+
+/// The files of a library in a repository are pinned as a module is: fetched once, held to
+/// their hash, vendored, and moved only by `vyrn update`.
+#[test]
+fn a_package_brings_its_c_from_a_repository() {
+    let Some(()) = clang() else { return };
+    let dir = scratch("clib-package");
+    let (repo, app) = (dir.join("git/someone/triple"), dir.join("app"));
+    std::fs::create_dir_all(repo.join("lib/c")).expect("make the repository");
+    std::fs::create_dir_all(&app).expect("make the project");
+    let write = |at: &Path, text: &str| std::fs::write(at, text).expect("write a file");
+    let git = |args: &[&str]| {
+        let who = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        let out = (std::process::Command::new("git").args(who).args(args))
+            .current_dir(&repo)
+            .output()
+            .expect("run git");
+        assert!(out.status.success(), "{}", norm(&out.stderr));
+    };
+    let commit = |times: u32| {
+        let c = format!("#include \"t.h\"\nint times(int x) {{ return {times} * x; }}\n");
+        write(&repo.join("lib/c/t.c"), &c);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "times"]);
+        git(&["tag", "-f", "v1"]);
+    };
+    write(&repo.join("lib/c/t.h"), "int times(int x);\n");
+    write(&repo.join("README"), "no part of the library\n");
+    write(
+        &repo.join("lib/vyrn.json"),
+        r#"{"libraries":{"t":{"by":"std/foreign/c","headers":["t.h"],"include":["c"],"sources":["c/t.c"]}}}"#,
+    );
+    git(&["init", "-q"]);
+    commit(3);
+    let spec = "github:someone/triple@v1/lib";
+    write(
+        &app.join("vyrn.json"),
+        &format!(r#"{{"libraries":{{"t":{{"from":"{spec}"}}}}}}"#),
+    );
+    write(
+        &app.join("main.vyrn"),
+        "import { print } from \"std/io\"\nextern \"t\" fn times(x: Int32) -> Int32\n\
+         fn main() -> Int64 {\n    print(times(14))\n    return 0\n}\n",
+    );
+    let base = dir.join("git").to_string_lossy().replace('\\', "/");
+    let base = format!(
+        "url.file://{}{base}/.insteadOf",
+        if base.starts_with('/') { "" } else { "/" }
+    );
+    let at = |home: &str, args: &[&str]| {
+        let home = dir.join(home);
+        std::fs::create_dir_all(&home).expect("make the home");
+        let out = (vyrn().args(args))
+            .current_dir(&app)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", &base)
+            .env("GIT_CONFIG_VALUE_0", "https://github.com/")
+            .output()
+            .expect("run vyrn");
+        (norm(&out.stdout), norm(&out.stderr))
+    };
+    let run = ["run", "main.vyrn"];
+    let offline = ["run", "--offline", "main.vyrn"];
+    let printed = |s: &str| (s.to_string(), String::new());
+    assert!(at("a", &offline).1.contains("is not in vyrn.lock"));
+    assert_eq!(at("a", &run), printed("42\n"));
+    let pin = || std::fs::read_to_string(app.join("vyrn.lock")).expect("read the lock");
+    let first = pin();
+    assert!(
+        first.starts_with(&format!("{spec}\thttps://github.com/someone/triple/tree/"))
+            && first.contains("/lib\t"),
+        "{first}"
+    );
+    // The tag moves, and the program does not.
+    commit(4);
+    assert_eq!(at("a", &offline), printed("42\n"));
+    assert!(at("b", &offline).1.contains("is not cached"));
+    at("a", &["vendor"]);
+    assert_eq!(at("b", &offline), printed("42\n"));
+    at("a", &["update", "t"]);
+    assert_ne!(pin(), first);
+    assert_eq!(at("a", &run), printed("56\n"));
+    // Another hash than the lock's is refused.
+    let sha = pin()
+        .trim()
+        .rsplit('\t')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    write(
+        &app.join("vyrn.lock"),
+        &pin().replace(&sha, &"0".repeat(64)),
+    );
+    assert!(at("c", &run).1.contains("the upstream changed"));
+}
+
+/// A record has the memory order of C, so it crosses by value, by address and in an array.
+#[test]
+fn a_record_crosses_as_the_library_has_it() {
+    let Some(()) = clang() else { return };
+    let out = (vyrn().args(["run", "records.vyrn"]))
+        .env("VYRN_LEAK_CHECK", "1")
+        .current_dir(library())
+        .output()
+        .expect("run vyrn");
+    assert_eq!(norm(&out.stderr), "");
+    assert_eq!(
+        norm(&out.stdout),
+        "254 253 252 150\n2.0 1.5 -1 3.0 true\n7.0\ntrue false true\n264\n"
+    );
+}
+
+/// Each record that disagrees with the header is refused at its line.
+#[test]
+fn clang_holds_a_record_to_the_header() {
+    let Some(()) = clang() else { return };
+    let rows = [
+        (
+            "g: UInt8, r: UInt8, b: UInt8, a: UInt8",
+            "color.g has another type or place in C",
+        ),
+        (
+            "r: UInt8, g: UInt8, b: UInt8, a: Int8",
+            "color.a has another type or place in C",
+        ),
+        (
+            "r: UInt8, g: UInt8, b: UInt8, x: UInt8",
+            "no member named 'x'",
+        ),
+        (
+            "r: UInt8, g: UInt8, b: UInt8",
+            "color has other fields in C",
+        ),
+        (
+            "r: Array<UInt8, 2>, b: UInt8, a: UInt8",
+            "color.r has another type or place in C",
+        ),
+    ];
+    for (fields, says) in rows {
+        let program = format!(
+            "// A line before it.\nextern \"shapes\" type color = {{ {fields} }}\n\
+             extern \"shapes\" fn reds(cs: Array<color>) -> Int32\n\
+             fn main() -> Int64 {{ return Int64(reds([])) }}\n"
+        );
+        let (ok, said) = said("clib-record", &program, &["run"]);
+        assert!(!ok, "{fields} runs");
+        assert!(
+            said.contains(says) && said.contains("main.vyrn:2:"),
+            "{fields}:\n{said}"
+        );
+    }
+}
+
+/// The module `by` names says which keys a library has, and a project may bring its own.
+#[test]
+fn a_module_of_the_project_builds_a_library() {
+    let Some(()) = clang() else { return };
+    let dir = scratch("clib-by");
+    let write = |at: &str, text: &str| std::fs::write(dir.join(at), text).expect("write a file");
+    write(
+        "answers.vyrn",
+        r#"import { built, ForeignLibrary, inputFolder, outputFile, refusedLibrary, BuildStep, WrittenFile } from "std/foreign"
+import { Translation } from "std/generator/checked-code"
+
+export gen fn library(lib: ForeignLibrary) -> Translation {
+    if lib.settings.length != 1 || lib.settings[0].name != "answer" {
+        return refusedLibrary("it has one key, `answer`")
+    }
+    let text = "const char* \{lib.calls[0].entry}(unsigned char* m, unsigned long long* s) { s[0] = \{lib.settings[0].values[0]}; return 0; }"
+    let mut args = ["-c", "-o", outputFile(), "\{inputFolder()}/a.c"]
+    if lib.host != "windows" { args.push("-fPIC") }
+    return built(
+        [BuildStep {
+            tool: "clang",
+            args: args,
+            offline: [],
+            files: [WrittenFile { name: "a.c", text: text }],
+            kept: [],
+        }],
+        [],
+    )
+}
+"#,
+    );
+    write(
+        "main.vyrn",
+        "extern \"deep\" fn thought() -> Int64\nimport { print } from \"std/io\"\nfn main() -> Int64 {\n    print(thought())\n    return 0\n}\n",
+    );
+    let run = |key: &str| {
+        write(
+            "vyrn.json",
+            &format!(r#"{{"libraries":{{"deep":{{"by":"./answers",{key}}}}}}}"#),
+        );
+        let out = (vyrn().args(["run", "main.vyrn"]))
+            .current_dir(&dir)
+            .output()
+            .expect("run vyrn");
+        (norm(&out.stdout), norm(&out.stderr))
+    };
+    assert_eq!(run(r#""answer":"42""#), ("42\n".to_string(), String::new()));
+    let (_, refused) = run(r#""question":"6x9""#);
+    assert_eq!(refused, "error: library `deep`: it has one key, `answer`\n");
+    write("vyrn.json", r#"{"libraries":{"deep":{"by":"./none"}}}"#);
+    let out = (vyrn().args(["run", "main.vyrn"]))
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn");
+    let refused = norm(&out.stderr);
+    assert!(
+        refused.starts_with("error: library `deep`: `by` in ")
+            && refused.contains("vyrn.json names `./none`, which cannot be read: "),
+        "{refused}"
+    );
 }
 
 /// A NULL the declaration does not admit, a text that is not UTF-8 and one that
@@ -239,31 +599,41 @@ fn a_value_that_breaks_its_declaration_ends_the_program() {
             "shapes",
             "missing() -> String",
             "missing()",
-            "missing gave NULL, and its declaration has no Option",
+            "missing gave NULL, and its declaration has no Option (main.vyrn:1)",
         ),
         (
             "shapes",
             "latin() -> String",
             "latin()",
-            "a C library's text is not UTF-8",
+            "the text that latin gives is not UTF-8",
         ),
         (
             "text",
             "strstr(a: String, b: String) -> Option<String>",
             "strstr(\"a\\u{0}b\", \"b\") ?? \"\"",
-            "strstr takes a text that holds a NUL, where C would end it",
+            "strstr takes a text that holds a NUL, where C would end it (main.vyrn:1)",
         ),
     ];
     for (library, sig, call, says) in rows {
         let program = format!(
             "extern \"{library}\" fn {sig}\n\
-             fn main() -> Int64 {{\n    print({call})\n    return 0\n}}\n\
+             fn main() -> Int64 {{\n    print(\"before\")\n    print({call})\n    return 0\n}}\n\
              import {{ print }} from \"std/io\"\n"
         );
-        let (ok, said) = said("clib-value", &program, &["run"]);
-        assert!(!ok, "{sig} runs");
-        assert!(said.contains(says), "{sig}:\n{said}");
+        ends(&placed("clib-value", &program), says);
     }
+}
+
+/// The host ends such a program, and not a check of its own. A project would refuse it.
+#[test]
+fn a_page_s_function_ends_a_program_that_printed() {
+    let program = "extern fn pageTitle() -> Int64\n\
+                   fn main() -> Int64 {\n    print(\"before\")\n    return pageTitle()\n}\n\
+                   import { print } from \"std/io\"\n";
+    let says = "error: extern `pageTitle` is not available on this target\n";
+    let dir = scratch("clib-page");
+    std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
+    ends(&dir, says);
 }
 
 /// A build is deterministic, so a generator calls no C.
@@ -274,7 +644,10 @@ fn a_generator_calls_no_c() {
                    fn main() -> Int64 { return 0 }\n";
     let (ok, said) = said("clib-gen", program, &["check"]);
     assert!(!ok);
-    assert!(said.contains("which calls the C function `half`"), "{said}");
+    assert!(
+        said.contains("which calls the foreign function `half`"),
+        "{said}"
+    );
 }
 
 /// A wasm module has no C. A declaration it does not reach costs it nothing.
@@ -291,11 +664,31 @@ fn a_wasm_build_that_reaches_c_is_refused() {
     assert!(!ok);
     assert_eq!(
         refused,
-        "error: `half` calls the C library `shapes`, and a wasm module has none: build it \
+        "error: `half` calls the library `shapes`, and a wasm module has none: build it \
          without `--target`, or run it with `vyrn run`\n"
     );
     assert_eq!(
         said("clib-wasm", &program(""), &build),
         (true, String::new())
+    );
+}
+
+/// A page answers a call at once, and has no thread for one that waits.
+#[test]
+fn a_page_makes_no_call_on_another_thread() {
+    let dir = scratch("clib-page");
+    let manifest = r#"{"libraries":{"sums":{"by":"std/foreign/c","page":true}}}"#;
+    std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+    let program = "extern \"sums\" fn half(x: Float32) -> Float32 effects waits\n\
+                   fn main() -> Int64 {\n    await half(1.0)\n    return 0\n}\n";
+    std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
+    let out = (vyrn().args(["build", "--target", "wasm", "main.vyrn"]))
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn");
+    assert_eq!(
+        norm(&out.stderr),
+        "error: `half` of the library `sums` has `effects waits`, which makes its call on \
+         another thread, and a page has none for it: leave the clause out\n"
     );
 }

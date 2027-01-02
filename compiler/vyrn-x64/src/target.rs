@@ -246,6 +246,26 @@ pub enum Abi {
     Apple,
 }
 
+/// What a C function takes before the arguments of its call.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum First {
+    /// The instance, for a function of the host.
+    Instance,
+    /// The module's memory, for a function of a library (`std/foreign`), which takes each whole
+    /// argument as 64 bits.
+    Memory,
+}
+
+impl First {
+    /// The register that holds it, of the two.
+    pub fn register(self, instance: Reg, memory: Reg) -> Reg {
+        match self {
+            First::Instance => instance,
+            First::Memory => memory,
+        }
+    }
+}
+
 /// The registers of locals. A call may change the first `lost` of each kind, so only a
 /// local that no call crosses lives there, or one used so much that it is saved around
 /// each call. A function that uses one of the others saves it.
@@ -424,13 +444,12 @@ pub trait Target: Default + Sized {
 
     // The code between the module's functions and the host.
 
-    /// Calls the C function `symbol` with the word at `first` of the instance, or the
-    /// instance itself, and then the arguments of `ty`.
+    /// Calls the C function `symbol` with `first` and then the arguments of `ty`.
     ///
     /// # Errors
     ///
     /// A type of function the generator does not take, as for [`Target::from_c`].
-    fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<Code, String>;
+    fn to_c(ty: &FuncType, symbol: u32, first: First, abi: Abi) -> Result<Code, String>;
     /// The function `symbol` as C calls it, with the instance as the first argument.
     ///
     /// # Errors
@@ -453,8 +472,13 @@ pub fn helper<T: Target>(h: Helper, wide: bool, trap: u32, grow: u32, abi: Abi) 
         Helper::Overflow => T::end(2, trap, abi),
         Helper::Grow => {
             let address = if wide { ValType::I64 } else { ValType::I32 };
-            T::to_c(&FuncType::new([address], [address]), grow, None, abi)
-                .expect("one argument and one result")
+            T::to_c(
+                &FuncType::new([address], [address]),
+                grow,
+                First::Instance,
+                abi,
+            )
+            .expect("one argument and one result")
         }
         Helper::Copy => T::bytes(true),
         Helper::Fill => T::bytes(false),

@@ -1,0 +1,38 @@
+import { args } from "std/env"
+import { print } from "std/io"
+import { callbacks, numbers, panics, records, results, tallies, Tally, texts } from "./kinds"
+
+fn main() -> Int64 {
+    if args().length > 0 {
+        panics()
+    }
+    numbers()
+    texts()
+    results()
+    records()
+    owned()
+    callbacks()
+    print(tallies())
+    return 0
+}
+
+fn owned() {
+    let mut a = Tally.new("a")
+    print("\{a.add(3)} \{a.add(4)} \{a.total()}")
+    let mut held: Array<Tally> = []
+    if let Some(b) = Tally.fromCounts([10]) {
+        held.push(b)
+    }
+    if let Some(b) = Tally.fromCounts([20]) {
+        print("\{a.larger(None)} \{a.larger(Some(b))}")
+    }
+    print(if isNone(Tally.fromCounts([])) { "none" } else { "a tally" })
+    let both = a.merge(Tally.new("b"))
+    print(both.total())
+    let counts = both.intoCounts()
+    print("\{counts.length} \{held.length} \{tallies()}")
+}
+
+fn isNone(t: Option<Tally>) -> Bool {
+    return match t { Some(_) => false, None => true }
+}

@@ -1,1 +1,1 @@
-error: std/graphics/scene.vyrn: a device cannot run the lambda of line 434: it has a `String`, which no kernel holds
+error: std/graphics/scene.vyrn: a device cannot run the lambda of line 438: it has a `String`, which no kernel holds

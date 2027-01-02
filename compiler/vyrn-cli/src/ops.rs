@@ -35,6 +35,8 @@ pub struct Net {
     tls: Clients,
     /// The TLS sessions the module holds.
     sessions: Sessions,
+    /// The threads that run a foreign library's work, which may use the module's memory.
+    libraries: Vec<std::thread::JoinHandle<()>>,
 }
 
 /// An operation that waits for its socket, or until a time.
@@ -142,6 +144,7 @@ impl Net {
             rung: false,
             tls: Clients::new(test_roots),
             sessions: Sessions::default(),
+            libraries: Vec::new(),
         }
     }
 
@@ -172,21 +175,23 @@ impl Net {
         self.begin(id, Step::Done(reply, Undo::Tls(session)));
     }
 
-    /// Waits for the work of a C library that `request` names as operation `id`.
+    /// Waits for the work of a foreign library that `request` names as operation `id`.
     pub fn foreign(&mut self, id: i64, request: Vec<u8>) {
-        self.run(
+        let thread = self.run(
             id,
             Box::new(move |_| {
-                crate::clib::wait(&request);
+                crate::foreign::wait(&request);
                 Vec::new()
             }),
         );
+        self.libraries.retain(|t| !t.is_finished());
+        self.libraries.push(thread);
     }
 
     /// Operation `id` began and came to `step`.
     fn begin(&mut self, id: i64, step: Step) {
         match step {
-            Step::Runs(job) => self.run(id, job),
+            Step::Runs(job) => drop(self.run(id, job)),
             step => {
                 self.flying.insert(id, None);
                 self.step(id, step);
@@ -234,8 +239,17 @@ impl Net {
         self.parked.swap_remove(k)
     }
 
+    /// Waits until no library works for the module. Nothing can stop one, so its work ends before
+    /// the module's memory does.
+    pub fn join_libraries(&mut self) {
+        for t in self.libraries.drain(..) {
+            // A panic of one ended nothing else.
+            let _ = t.join();
+        }
+    }
+
     /// Runs `job` as operation `id` on a thread of its own.
-    fn run(&mut self, id: i64, job: Job) {
+    fn run(&mut self, id: i64, job: Job) -> std::thread::JoinHandle<()> {
         let abort = Arc::new(Abort::default());
         self.flying.insert(id, Some(Arc::clone(&abort)));
         let post = self.post.clone();
@@ -244,7 +258,7 @@ impl Net {
             if !abort.cancelled() {
                 post.send(id, reply);
             }
-        });
+        })
     }
 
     /// Whether an operation waits for a socket.

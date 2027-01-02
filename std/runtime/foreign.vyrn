@@ -1,0 +1,83 @@
+/// Takes the texts and arrays that a library of another language hands back.
+///
+/// The compiler writes the calls of this module around a declaration that returns one, so no
+/// module but this one may import it.
+
+export module to "./foreign", "std/runtime/foreign-work"
+
+import { panic } from "std/assert"
+import { malloc } from "std/runtime"
+import { Addr } from "std/runtime/address"
+import { adopt, store64At } from "std/runtime/memory"
+import { stringFromBytes } from "std/text"
+
+/// A text or an array of `T` that stands in the library's own memory, in the five numbers that
+/// `KeptElements` of `std/foreign` lists: the address, the count of elements, their bytes, the
+/// function that gives them back or 0, and a number for it.
+export type Handed<T> = { export words: Array<Int64, 5> }
+
+/// Moves `x` into the block at `at`.
+intrinsic fn blockPut<T>(at: Addr, x: consume T)
+
+/// Copies what stands at `at` into `to` and gives it back to the library.
+extern "vyrn" fn vyrn_take(
+    at: Int64,
+    count: Int64,
+    release: Int64,
+    number: Int64,
+    to: modify Array<UInt8>,
+)
+
+/// Copies `bytes` into memory of the library's own and answers the address, as `Callback` of
+/// `std/foreign` says.
+extern "vyrn" fn vyrn_give(bytes: Array<UInt8>) -> Int64
+
+/// The place where the library says what it keeps.
+export fn nothingKept<T>() -> Handed<T> {
+    return Handed { words: [0, 0, 0, 0, 0] }
+}
+
+/// An array of the program's own with the elements of `kept`, which goes back to the library.
+export fn taken<T>(kept: Handed<T>) -> Array<T> {
+    let (at, count, size) = (kept.words[0], kept.words[1], kept.words[2])
+    let block = malloc(16 + size)
+    store64At(block, "Array.len", UInt64(size))
+    store64At(block, "Array.cap", UInt64(size))
+    let mut bytes: Array<UInt8> = adopt(block)
+    vyrn_take(at, count, kept.words[3], kept.words[4], bytes)
+    // The block goes on as the result's, so `bytes` must not free it: its address goes where the
+    // length is written next.
+    blockPut(block, bytes)
+    store64At(block, "Array.len", UInt64(count))
+    store64At(block, "Array.cap", UInt64(count))
+    return adopt(block)
+}
+
+/// `taken` as text. Bytes that are not UTF-8 end the program, and the message names the function
+/// `name` that gave them: a declaration that says `Array<UInt8>` takes them as they are.
+export fn takenText(kept: Handed<UInt8>, name: String) -> String {
+    return match stringFromBytes(taken(kept)) {
+        Ok(s) => s,
+        Err(e) => panic("the text that \{name} gives is not UTF-8: \{e}"),
+    }
+}
+
+/// A copy of the `count` elements of `size` bytes at `at`, which a library lends to a function of
+/// the program.
+export fn lent<T>(at: Int64, count: Int64, size: Int64) -> Array<T> {
+    let kept: Handed<T> = Handed { words: [at, count, size, 0, 0] }
+    return taken(kept)
+}
+
+/// `lent` as text.
+export fn lentText(at: Int64, size: Int64) -> String {
+    return match stringFromBytes(lent(at, size, size)) {
+        Ok(s) => s,
+        Err(e) => panic("the text that a library gives to a function is not UTF-8: \{e}"),
+    }
+}
+
+/// Hands the text that a function of the program returns to the library that called it.
+export fn givenText(text: String) -> Int64 {
+    return vyrn_give(bytes(text))
+}

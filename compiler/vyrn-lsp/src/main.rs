@@ -251,7 +251,11 @@ fn manifest_of(dir: &std::path::Path) -> Result<Option<vyrn_frontend::manifest::
             return m.clone();
         }
         let m = find_manifest(dir);
-        kept.borrow_mut().insert(file, (stamp, m.clone()));
+        // A build that fetches a package changes what the manifest says, and not its file.
+        let here = |l: &vyrn_frontend::manifest::Library| l.package.as_ref().is_none_or(|p| p.held);
+        if !matches!(&m, Ok(Some(m)) if !m.libraries.iter().all(here)) {
+            kept.borrow_mut().insert(file, (stamp, m.clone()));
+        }
         m
     })
 }

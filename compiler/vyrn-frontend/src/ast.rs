@@ -694,7 +694,7 @@ pub struct Host {
     /// Whether the module counts how often each line runs (`vyrn test --coverage`).
     pub cover: bool,
     /// Whether no device runs a kernel, and the CPU computes each result: the module is for a
-    /// page, and a host of its devices calls a C library no page gives
+    /// page, and a host of its devices calls a foreign library no page gives
     /// (`vyrn_lower::sends::place_in_page`).
     pub no_device: bool,
 }
@@ -1119,6 +1119,9 @@ pub struct TypeDecl {
     /// Whether an `impl Owned` states the release of this type. Only
     /// [`crate::types::decl_map`] sets it, as it does `sum`.
     pub released: bool,
+    /// The library of another language that has the record this declares
+    /// ([`crate::foreign::place`]).
+    pub library: Option<String>,
     pub line: usize,
 }
 
@@ -1254,10 +1257,27 @@ impl TypeDecl {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Field {
     pub name: String,
     pub ty: Type,
+    /// Whether it stands in memory in the order it is written, as each field of a record that
+    /// another language declares ([`crate::foreign`]) does. Every other record is ordered by
+    /// [`crate::layout`].
+    pub placed: bool,
+}
+
+/// The text keys a type's symbols ([`crate::types::struct_key`]), so it says `placed` only of a
+/// field that is.
+impl std::fmt::Debug for Field {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut out = f.debug_struct("Field");
+        out.field("name", &self.name).field("ty", &self.ty);
+        if self.placed {
+            out.field("placed", &true);
+        }
+        out.finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1711,10 +1731,19 @@ impl Function {
 /// `Mul$Vec3*Float64$mul` ([`ImplBlock::member`]). No type key holds it.
 pub const BY: char = '*';
 
+/// The protocol of an impl that holds the projections of a type's own `impl Model { .. }`. No
+/// source spells it.
+pub const OWN: &str = "@own";
+
 /// The [`ImplBlock::selector`] of an operand that is a parameter of the impl.
 pub const ANY: &str = "_";
 
 impl ImplBlock {
+    /// Whether it holds the projections of a type's own `impl`, which implements no protocol.
+    pub fn is_own(&self) -> bool {
+        self.protocol == OWN
+    }
+
     /// The types the impl itself writes: its head's and each binding's.
     pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
         std::iter::once(&mut self.ty).chain(self.assoc.iter_mut().map(|(_, t)| t))
@@ -2174,6 +2203,23 @@ pub struct Binder {
     pub line: usize,
     pub col: usize,
     pub id: Id,
+}
+
+/// What the names of the parameters begin with in the lambda that stands for a generic function
+/// used as a value. No program can write it.
+pub const GENERIC_VALUE: &str = "@value";
+
+/// The generic function that the lambda of `params` and `body` stands for, where the program wrote
+/// the function's name ([`GENERIC_VALUE`]).
+pub fn generic_value<'a>(params: &[LambdaParam], body: &'a LambdaBody) -> Option<&'a str> {
+    let stands = params.first()?.name.starts_with(GENERIC_VALUE);
+    match body {
+        LambdaBody::Expr(e) => match &**e {
+            Expr::Call { name, .. } if stands => Some(name),
+            _ => None,
+        },
+        LambdaBody::Block(_) => None,
+    }
 }
 
 /// A lambda's parameter: a binder, and its type where the lambda writes one.
@@ -3459,6 +3505,7 @@ impl Type {
                 .map(|(i, ty)| Field {
                     name: i.to_string(),
                     ty,
+                    placed: false,
                 })
                 .collect(),
         )

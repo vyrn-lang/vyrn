@@ -1,0 +1,74 @@
+/// Calls on another thread, `effects waits`. The crate's gate opens from another task, so a call
+/// that held this thread would never come back.
+
+import { print } from "std/io"
+import { both, cancel, sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+extern "waits" type Tally
+
+extern "waits" impl Tally {
+    fn new(name: String) -> Tally effects waits
+    fn add(modify self, n: Int64) -> Int64 effects waits
+    fn total(self) -> Int64
+}
+
+extern "waits" fn alive() -> Int64
+extern "waits" fn openGate()
+extern "waits" fn gateSum(items: Array<Int64>) -> Int64 effects waits
+extern "waits" fn gateFill(items: modify Array<UInt8>) effects waits
+extern "waits" fn meet(n: Int64) -> Int64 effects waits
+extern "waits" fn half(x: Float32) -> Float32 effects waits
+extern "waits" fn nth(items: Array<Int64>, k: Int64) -> Option<Int64> effects waits
+extern "waits" fn addTo(total: modify Int64, n: Int64) effects waits
+extern "waits" fn shout(text: String) -> String effects waits
+extern "waits" fn pairs(data: Array<UInt8>) -> Result<Array<UInt16>, String> effects waits
+
+fn opens() -> Int64 {
+    await sleep(Duration.millis(1))
+    print("another task runs")
+    openGate()
+    return 1
+}
+
+/// Its call goes on after it is cancelled, and reads `items` until then.
+fn filled() {
+    let mut items: Array<UInt8> = [1, 2, 3]
+    let text = "released"
+    await gateFill(items)
+    print("\{items[0]} is never printed, \{text}")
+}
+
+fn main() -> Int64 {
+    let sums = await both(fork gateSum([1, 2, 3]), fork opens())
+    print(sums.first)
+    let met = await both(fork meet(4), fork meet(5))
+    print(met.first + met.second)
+
+    print("\{await half(3.0)} \{await shout("quiet")} \{await nth([7, 8], 1) ?? -1}")
+    let mut n = 40
+    await addTo(n, 2)
+    print(n)
+    let sized: Array<Array<UInt8>> = [[1, 2, 3, 4], [1]]
+    for data in sized {
+        match await pairs(data) {
+            Ok(p) => print("\{p.length} pairs"),
+            Err(why) => print(why),
+        }
+    }
+    await owned()
+    print(alive())
+
+    let t = fork filled()
+    await sleep(Duration.millis(1))
+    cancel(t)
+    openGate()
+    print("cancelled")
+    await sleep(Duration.millis(20))
+    return 0
+}
+
+fn owned() {
+    let mut t = await Tally.new("a")
+    print("\{await t.add(3)} \{await t.add(4)} \{t.total()}")
+}

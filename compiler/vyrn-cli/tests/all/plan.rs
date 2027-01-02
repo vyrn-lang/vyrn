@@ -441,6 +441,7 @@ fn a_record_releases_its_places() {
     let want = DropKind::Deep(Type::Record(vec![Field {
         name: "slots".into(),
         ty: Type::array(Type::Int),
+        placed: false,
     }]));
     assert_eq!(
         o.proto.release_kind(&Type::Named("Ring".into())),
@@ -519,10 +520,12 @@ fn a_record_with_a_taken_field_is_reclaimed_minus_the_hole() {
                 Field {
                     name: "title".into(),
                     ty: Type::string(),
+                    placed: false
                 },
                 Field {
                     name: "body".into(),
                     ty: Type::string(),
+                    placed: false
                 },
             ]))),
             Some(DropKind::FreeArr),

@@ -27,7 +27,8 @@ const HEADERS_SIZE: usize = OPTIONAL + 60;
 const CHECKSUM: usize = OPTIONAL + 64;
 const STACK_RESERVE: usize = OPTIONAL + 72;
 const DIRECTORIES: usize = OPTIONAL + 112;
-/// The directory of the rows that describe functions.
+/// The directory of the functions it exports, and of the rows that describe functions.
+const EXPORTS: usize = DIRECTORIES;
 const FUNCTIONS: usize = DIRECTORIES + 8 * 3;
 const ROW: usize = 40;
 /// What a loader maps at once, for either processor.
@@ -60,6 +61,27 @@ fn in_file(file: &[u8], v: u64) -> Option<usize> {
     Some((v - number(row, 12, 4) + number(row, 20, 4)) as usize)
 }
 
+/// The functions that `file` exports: those of its libraries that the program calls.
+fn exports(file: &[u8]) -> Option<Vec<(&str, u64)>> {
+    let (head, _) = header(file);
+    let table = match number(file, head + EXPORTS, 4) {
+        0 => return Some(Vec::new()),
+        at => in_file(file, at)?,
+    };
+    // The places of the functions, of the names, and for each name the number of its function.
+    let list = |at| in_file(file, number(file, table + at, 4));
+    let (functions, names, of) = (list(28)?, list(32)?, list(36)?);
+    (0..number(file, table + 24, 4) as usize)
+        .map(|k| {
+            let name = in_file(file, number(file, names + 4 * k, 4))?;
+            let name = file.get(name..)?.split(|b| *b == 0).next()?;
+            let n = number(file, of + 2 * k, 2) as usize;
+            let at = number(file, functions + 4 * n, 4);
+            Some((std::str::from_utf8(name).ok()?, at))
+        })
+        .collect()
+}
+
 /// Reads `file`, whose table of functions stands behind [`MARK`].
 pub fn read(file: &[u8]) -> Option<Host<'_>> {
     let (head, _) = header(file);
@@ -69,7 +91,7 @@ pub fn read(file: &[u8]) -> Option<Host<'_>> {
         loaded = loaded.max((number(r, 20, 4) + number(r, 16, 4)) as usize);
     }
     let image = number(file, head + IMAGE_BASE, 8);
-    let mut symbols = HashMap::new();
+    let mut symbols: HashMap<&str, u64> = exports(file)?.into_iter().collect();
     let mut at = file.windows(MARK.len()).position(|w| w == MARK)? + MARK.len();
     // Each row is the address of a name and of what it names, and a row of zeros ends them.
     while number(file, at, 8) != 0 {

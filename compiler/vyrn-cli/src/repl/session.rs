@@ -562,6 +562,9 @@ impl<'p> Session<'p> {
             Ok(c) => c,
             Err(e) => return Ok(Answer::Refused(format!("error: {e}"))),
         };
+        let bytes = self
+            .p
+            .with_libraries(ROOT, &program, bytes, vyrn_cli::foreign::Use::Load)?;
         let ended = self.entries.run(&bytes)?;
         self.end = left.end;
         self.know(&(program, world));
