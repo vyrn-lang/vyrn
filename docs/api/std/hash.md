@@ -11,7 +11,7 @@ it for ids and checksums, not for security. A `Map` hashes its keys itself, with
 ## fnv1a
 
 ```vyrn
-fn fnv1a<B>(data: B) -> UInt64
+fn fnv1a<B: Bytes>(data: B) -> UInt64
 ```
 
 The FNV-1a-64 hash of `data`, text or bytes.

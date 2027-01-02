@@ -94,7 +94,7 @@ The bytes of the file at `p`.
 ## writeFile
 
 ```vyrn
-fn writeFile<B>(p: String, b: B) -> Result<Bool, FileError>
+fn writeFile<B: Bytes>(p: String, b: B) -> Result<Bool, FileError>
 ```
 
 Creates or truncates the file at `p` and writes `b`, text or bytes.
@@ -103,7 +103,7 @@ Creates or truncates the file at `p` and writes `b`, text or bytes.
 ## appendFile
 
 ```vyrn
-fn appendFile<B>(p: String, b: B) -> Result<Bool, FileError>
+fn appendFile<B: Bytes>(p: String, b: B) -> Result<Bool, FileError>
 ```
 
 Writes `b`, text or bytes, at the end of the file at `p`, which is created if

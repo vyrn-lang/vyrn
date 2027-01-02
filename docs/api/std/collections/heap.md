@@ -5,7 +5,7 @@
 ## Heap
 
 ```vyrn
-type Heap<T> = { items: Array<T> }
+type Heap<T: Ord> = { items: Array<T> }
 ```
 
 Values of any type with `Ord`, the smallest first. A type that orders by
@@ -18,7 +18,7 @@ from 1, the parent of `m` is `m / 2`.
 ## Heap.of
 
 ```vyrn
-fn Heap.of<T>(xs: consume Array<T>) -> Heap<T>
+fn Heap.of<T: Ord>(xs: consume Array<T>) -> Heap<T>
 ```
 
 A heap of the values of `xs`.
@@ -26,7 +26,7 @@ A heap of the values of `xs`.
 ## Heap.push
 
 ```vyrn
-fn Heap.push<T>(modify self: Heap<T>, v: consume T) -> Unit
+fn Heap.push<T: Ord>(modify self: Heap<T>, v: consume T) -> Unit
 ```
 
 Adds `v`, in at most `log2 n` steps.
@@ -34,7 +34,7 @@ Adds `v`, in at most `log2 n` steps.
 ## Heap.peek
 
 ```vyrn
-fn Heap.peek<T>(self: Heap<T>) -> Option<T>
+fn Heap.peek<T: Ord>(self: Heap<T>) -> Option<T>
 ```
 
 A copy of the smallest value, or `None` if the heap is empty.
@@ -42,7 +42,7 @@ A copy of the smallest value, or `None` if the heap is empty.
 ## Heap.pop
 
 ```vyrn
-fn Heap.pop<T>(modify self: Heap<T>) -> Option<T>
+fn Heap.pop<T: Ord>(modify self: Heap<T>) -> Option<T>
 ```
 
 Removes the smallest value and returns it, in at most `2 * log2 n`
@@ -52,7 +52,7 @@ any order.
 ## Heap.clear
 
 ```vyrn
-fn Heap.clear<T>(modify self: Heap<T>) -> Unit
+fn Heap.clear<T: Ord>(modify self: Heap<T>) -> Unit
 ```
 
 Removes every value.

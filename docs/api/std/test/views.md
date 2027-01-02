@@ -21,7 +21,8 @@ An event goes the way a browser's goes: `std/web/dom` runs the handlers from the
 outwards, then the view renders again. A click on a submit button sends its form, a
 click on a checkbox turns it over, and a disabled control does nothing. What only a
 browser has is not here: layout, focus, scripts, following a link, and the check of a
-form's fields, so a form whose `required` field is empty is sent.
+form's fields, so a form whose `required` field is empty is sent. Nor is the markup of a
+`Raw`: its text is read, but no selector finds its elements.
 
 A selector is CSS's: `button`, `#total`, `.row`, `[name=title]`, `ul > li`,
 `form input` and a list of them joined by `,`. `button:has-text("Save")` is a button

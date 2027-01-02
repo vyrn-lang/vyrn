@@ -16,7 +16,7 @@ On `Float32` these run in a kernel of `std/gpu`: `trunc`, `floor`, `ceil`, `roun
 ## min
 
 ```vyrn
-fn min<T>(a: T, b: T) -> T
+fn min<T: Ord>(a: T, b: T) -> T
 ```
 
 The lesser of two values, `a` if they are equal.
@@ -24,7 +24,7 @@ The lesser of two values, `a` if they are equal.
 ## max
 
 ```vyrn
-fn max<T>(a: T, b: T) -> T
+fn max<T: Ord>(a: T, b: T) -> T
 ```
 
 The greater of two values, `a` if they are equal.
@@ -32,7 +32,7 @@ The greater of two values, `a` if they are equal.
 ## clamp
 
 ```vyrn
-fn clamp<T>(x: T, lo: T, hi: T) -> T
+fn clamp<T: Ord>(x: T, lo: T, hi: T) -> T
 ```
 
 `x` if it lies between `lo` and `hi`, otherwise the nearer of them.
@@ -48,7 +48,7 @@ A number with a sign: what `abs` takes.
 ## abs
 
 ```vyrn
-fn abs<T>(x: T) -> T
+fn abs<T: Magnitude>(x: T) -> T
 ```
 
 `x` without its sign. `abs(Int64.min)` saturates to `Int64.max`: the

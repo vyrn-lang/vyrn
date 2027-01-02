@@ -79,7 +79,7 @@ An allocator with free lists over `size` units.
 ## open
 
 ```vyrn
-fn open<A>(a: modify A) -> Unit
+fn open<A: Places>(a: modify A) -> Unit
 ```
 
 Opens a region over `a`, which stays where it is until [`close`](#close).
@@ -87,7 +87,7 @@ Opens a region over `a`, which stays where it is until [`close`](#close).
 ## openElse
 
 ```vyrn
-fn openElse<A>(a: modify A) -> Unit
+fn openElse<A: Places>(a: modify A) -> Unit
 ```
 
 Opens a region with an `else` over `a`.

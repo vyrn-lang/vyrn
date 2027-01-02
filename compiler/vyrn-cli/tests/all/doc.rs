@@ -266,6 +266,96 @@ fn verify_flags_a_stale_extra_page() {
     assert_eq!(verified.status.code(), Some(1));
 }
 
+/// Runs `vyrn doc` in `dir` with `args`.
+fn doc_in(dir: &Path, args: &[&str]) -> std::process::Output {
+    let mut doc = vyrn();
+    doc.arg("doc").args(args).current_dir(dir).output().unwrap()
+}
+
+#[test]
+fn a_run_removes_only_the_pages_an_earlier_run_wrote() {
+    let dir = scratch("doc-own-pages");
+    std::fs::write(dir.join("a.vyrn"), "export fn a() -> Int64 { return 1 }\n").unwrap();
+    std::fs::write(dir.join("b.vyrn"), "export fn b() -> Int64 { return 1 }\n").unwrap();
+    std::fs::create_dir_all(dir.join("docs/api")).unwrap();
+    std::fs::write(dir.join("docs/api/mine.md"), "# Mine\n").unwrap();
+    assert!(doc_in(&dir, &["a.vyrn"]).status.success());
+    // As git checks it out on Windows.
+    let index = dir.join("docs/api/index.md");
+    let crlf = (std::fs::read_to_string(&index).unwrap()).replace('\n', "\r\n");
+    std::fs::write(index, crlf).unwrap();
+    let second = doc_in(&dir, &["b.vyrn"]);
+    assert_eq!(
+        String::from_utf8_lossy(&second.stdout),
+        "wrote 2 files to docs/api, removed 1 page of no module\n"
+    );
+    let page = |name: &str| dir.join("docs/api").join(name).exists();
+    assert!(page("mine.md") && page("b.md") && !page("a.md"));
+}
+
+#[test]
+fn a_page_never_replaces_a_file_of_somebody_else() {
+    for own in ["a.md", "index.md"] {
+        let dir = scratch("doc-own-file");
+        std::fs::write(dir.join("a.vyrn"), "export fn a() -> Int64 { return 1 }\n").unwrap();
+        std::fs::create_dir_all(dir.join("docs/api")).unwrap();
+        std::fs::write(dir.join("docs/api").join(own), "# Mine\n").unwrap();
+        let out = doc_in(&dir, &["a.vyrn"]);
+        assert_eq!(out.status.code(), Some(1), "{own}");
+        let kept = std::fs::read_to_string(dir.join("docs/api").join(own)).unwrap();
+        assert_eq!(kept, "# Mine\n");
+        let pages = std::fs::read_dir(dir.join("docs/api")).unwrap().count();
+        assert_eq!(pages, 1, "a refused run writes nothing");
+    }
+}
+
+#[test]
+fn an_index_that_points_outside_the_docs_removes_nothing_there() {
+    let dir = scratch("doc-outside");
+    std::fs::write(dir.join("a.vyrn"), "export fn a() -> Int64 { return 1 }\n").unwrap();
+    std::fs::write(dir.join("README.md"), "# Mine\n").unwrap();
+    std::fs::create_dir_all(dir.join("docs/api")).unwrap();
+    let index = "# API Reference\n\n- [x](../../README.md)\n";
+    std::fs::write(dir.join("docs/api/index.md"), index).unwrap();
+    assert!(doc_in(&dir, &["a.vyrn"]).status.success());
+    assert!(dir.join("README.md").exists());
+}
+
+#[test]
+fn every_page_stays_in_the_docs_and_beside_the_index() {
+    let dir = scratch("doc-names");
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    std::fs::write(dir.join("up.vyrn"), "export fn u() -> Int64 { return 1 }\n").unwrap();
+    let index = "import { u } from \"../up\"\nexport fn i() -> Int64 { return u() }\n";
+    std::fs::write(dir.join("app/index.vyrn"), index).unwrap();
+    let app = dir.join("app");
+    assert!(doc_in(&app, &["index.vyrn"]).status.success());
+    let listed = std::fs::read_to_string(app.join("docs/api/index.md")).unwrap();
+    assert_eq!(
+        listed,
+        "# API Reference\n\n- [../up](_up/up.md)\n- [index](_index.md)\n"
+    );
+    assert!(app.join("docs/api/_up/up.md").exists());
+    assert!(app.join("docs/api/_index.md").exists());
+    assert!(!app.join("docs/up.md").exists());
+    assert!(doc_in(&app, &["index.vyrn", "--verify"]).status.success());
+}
+
+#[test]
+fn a_signature_shows_the_bounds_of_its_parameters() {
+    let dir = scratch("doc-bounds");
+    let source = "export type Box<T: Ord> = { export v: T }\n\n\
+        export fn low<K: Hashable + Ord, V: Mul<Other = K>>(k: K, v: V) -> K { return k }\n";
+    std::fs::write(dir.join("a.vyrn"), source).unwrap();
+    assert!(doc_in(&dir, &["a.vyrn"]).status.success());
+    let page = std::fs::read_to_string(dir.join("docs/api/a.md")).unwrap();
+    assert!(page.contains("type Box<T: Ord> = "), "{page}");
+    assert!(
+        page.contains("fn low<K: Hashable + Ord, V: Mul<Other = K>>(k: K, v: V) -> K"),
+        "{page}"
+    );
+}
+
 /// The faults of the code blocks in the doc comments of `source`, each with its line: a
 /// block without a language, one that is only indented, and Vyrn or JSON that does not
 /// parse. A block of Vyrn is a module or the statements of a body.

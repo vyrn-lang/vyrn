@@ -210,7 +210,7 @@ Whether a marked block states its plan and returns. The compiler writes the call
 ## planWith
 
 ```vyrn
-fn planWith<T>(m: T) -> Unit
+fn planWith<T: TestMark>(m: T) -> Unit
 ```
 
 Applies the mark `m` to the plan. The compiler writes the call for each mark of a block,

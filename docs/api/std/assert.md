@@ -26,7 +26,7 @@ Fails with `assertion failed at line N` unless `c` holds.
 ## assertEq
 
 ```vyrn
-fn assertEq<T>(a: T, b: T, callerLine: Int64) -> Unit
+fn assertEq<T: Eq + Show>(a: T, b: T, callerLine: Int64) -> Unit
 ```
 
 Fails with `assertion failed at line N: a != b` unless `a == b`, each side

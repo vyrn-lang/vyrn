@@ -169,7 +169,7 @@ still 0.
 ## MxBlock
 
 ```vyrn
-type MxBlock<E> = { e8m0: UInt8, elements: E }
+type MxBlock<E: MxElements> = { e8m0: UInt8, elements: E }
 ```
 
 An MX block: 32 elements and the scale they share. `E` is their format, as
@@ -178,7 +178,7 @@ in `MxBlock<E4M3>.of(xs)`.
 ## MxBlock.of
 
 ```vyrn
-fn MxBlock.of<E>(xs: Array<Float32, 32>) -> MxBlock<E>
+fn MxBlock.of<E: MxElements>(xs: Array<Float32, 32>) -> MxBlock<E>
 ```
 
 The block of `xs`.
