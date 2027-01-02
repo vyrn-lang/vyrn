@@ -1,0 +1,210 @@
+/// What Rocks sounds like. Every sound is made here from numbers, so the game has no sound files.
+import { assert } from "std/assert"
+import { Pose } from "std/graphics/pose"
+import { Vec3 } from "std/graphics/vector"
+import { exp, pow, sin } from "std/math"
+import { Clip, Mixer, Playing, Sound, Source } from "std/sound"
+import { Duration } from "std/time/duration"
+import { Game, Rock, newGame } from "./game"
+
+/// Samples in a second. So few are enough, because nothing here is higher than 2,000 Hz.
+fn rate() -> Int64 { return 12000 }
+
+fn wave(hertz: Float64, seconds: Float64) -> Float64 { return sin(hertz * seconds * 6.283185307) }
+
+/// The low roll of a rock. It is two seconds of 50 tones that start apart. Each has a whole number
+/// of waves in that time, so the end meets the start.
+fn roll() -> Sound {
+    let mut samples: Array<Float32> = []
+    for i in 0..rate() * 2 {
+        let t = Float64(i) / Float64(rate())
+        let mut sum = 0.0
+        for k in 0..50 {
+            let hertz = 45.0 + Float64(k * k) * 0.25
+            let apart = Float64(k * 37 % 50) / 50.0
+            sum += wave(Float64(Int64(hertz * 2.0)) / 2.0, t + apart) * 0.05 * 45.0 / hertz
+        }
+        samples.push(Float32(sum))
+    }
+    return Sound.mono(rate(), samples)
+}
+
+/// The hum of the ship: a chord that repeats after a second.
+fn hum() -> Sound {
+    let mut samples: Array<Float32> = []
+    for i in 0..rate() {
+        let t = Float64(i) / Float64(rate())
+        let low = wave(55.0, t) * 0.08 + wave(110.0, t) * 0.05
+        samples.push(Float32(low + wave(111.0, t) * 0.03 + wave(165.0, t) * 0.02))
+    }
+    return Sound.mono(rate(), samples)
+}
+
+/// A crash: a thud that falls, and pieces that ring after it.
+fn crash() -> Sound {
+    let mut samples: Array<Float32> = []
+    let mut turned = 0.0
+    for i in 0..rate() * 2 {
+        let t = Float64(i) / Float64(rate())
+        turned += (45.0 + 75.0 * exp(-9.0 * t)) / Float64(rate())
+        let mut sum = wave(1.0, turned) * exp(-3.2 * t) * 0.6
+        for k in 0..12 {
+            let since = t - Float64(k * k) * 0.008 - 0.03
+            if since > 0.0 {
+                sum += wave(500.0 + Float64(k * 383 % 900), since) * exp(-30.0 * since) * 0.1
+            }
+        }
+        samples.push(Float32(sum * (1.0 - t / 2.0)))
+    }
+    return Sound.mono(rate(), samples)
+}
+
+/// A string that was plucked `age` samples ago. `side` is 0 on the left and 1 on the right.
+type Pluck = { hertz: Float64, loud: Float64, side: Float64, age: Int64 }
+
+/// The music, which is made while it plays: eight notes and two of the bass for each chord.
+type Tune = { step: Int64, ringing: Array<Pluck> }
+
+/// The tone `n` half steps above a low A.
+fn tone(n: Int64) -> Float64 { return 55.0 * pow(2.0, Float64(n) / 12.0) }
+
+impl Source for Tune {
+    fn rate(self) -> Int64 { return rate() }
+
+    fn next(modify self) -> Array<Float32> {
+        let chords = [[0, 24, 28, 31], [-4, 24, 27, 32], [3, 22, 27, 31], [-2, 22, 26, 29]]
+        let chord = self.step / 8 % 4
+        let beat = self.step % 8
+        if beat == 0 || beat == 5 {
+            let bass = tone(chords[chord][0])
+            self.ringing.push(Pluck { hertz: bass, loud: 0.22, side: 0.5, age: 0 })
+        }
+        let up = [1, 3, 2, 3, 1, 2, 3, 2]
+        self.ringing.push(Pluck {
+            hertz: tone(chords[chord][up[beat]] + 12),
+            loud: 0.09,
+            side: if beat % 2 == 0 { 0.3 } else { 0.7 },
+            age: 0,
+        })
+        self.step += 1
+
+        let mut out: Array<Float32> = []
+        for i in 0..rate() * 3 / 8 {
+            let mut left = 0.0
+            let mut right = 0.0
+            for note in self.ringing {
+                let t = Float64(note.age + i) / Float64(rate())
+                let start = if t < 0.005 { t / 0.005 } else { 1.0 }
+                let sound = wave(note.hertz, t) * exp(-2.0 * t)
+                    + wave(note.hertz * 2.0, t) * exp(-5.0 * t) * 0.4
+                left += sound * start * note.loud * (1.0 - note.side)
+                right += sound * start * note.loud * note.side
+            }
+            out.push(Float32(left))
+            out.push(Float32(right))
+        }
+        let mut still: Array<Pluck> = []
+        for note in self.ringing {
+            let age = note.age + rate() * 3 / 8
+            if age < rate() * 4 {
+                still.push(Pluck { hertz: note.hertz, loud: note.loud, side: note.side, age: age })
+            }
+        }
+        self.ringing = still
+        return out
+    }
+}
+
+/// Plays a game. `rocks` and `ship` are what plays while the ship flies.
+export type Noises = {
+    export mixer: Mixer,
+    roll: Clip,
+    hum: Clip,
+    crash: Clip,
+    music: Playing,
+    ship: Playing,
+    rocks: Array<Playing>,
+    over: Bool,
+}
+
+/// Where a rock is heard from, which is where it is drawn.
+fn place(rock: Rock) -> Vec3 { return [rock.at.x, rock.at.y, 0.0] }
+
+export fn newNoises() -> Noises {
+    let mut mixer = Mixer.of()
+    let hum = mixer.add(hum())
+    let ship = mixer.play(hum, repeat: true)
+    return Noises {
+        roll: mixer.add(roll()),
+        hum: hum,
+        crash: mixer.add(crash()),
+        music: mixer.stream(Tune { step: 0, ringing: [] }),
+        ship: ship,
+        rocks: [],
+        over: false,
+        mixer: mixer,
+    }
+}
+
+/// Changes the sounds to those of `game` as it is now. Call it once a frame.
+export fn follow(noises: modify Noises, game: Game) {
+    if game.over && !noises.over {
+        noises.mixer.play(noises.crash, priority: 1)
+        noises.mixer.setVolume(noises.music, 0.3)
+        noises.mixer.stop(noises.ship, fade: Duration.millis(200))
+        for rock in noises.rocks {
+            noises.mixer.stop(rock, fade: Duration.millis(400))
+        }
+        noises.rocks = []
+    }
+    if noises.over && !game.over {
+        noises.mixer.setVolume(noises.music, 1.0)
+        noises.ship = noises.mixer.play(noises.hum, repeat: true)
+    }
+    noises.over = game.over
+    if game.over {
+        return
+    }
+
+    let ship: Vec3 = [game.ship, 0.0, 0.0]
+    noises.mixer.listen(
+        Pose.looking(ship, ship + [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        headphones: true,
+    )
+    for i in 0..game.rocks.length {
+        let rock = game.rocks[i]
+        if i == noises.rocks.length {
+            noises.rocks.push(
+                noises.mixer.playAt(noises.roll, place(rock), repeat: true, near: 1.0, far: 16.0),
+            )
+        }
+        noises.mixer.move(noises.rocks[i], place(rock), going: [0.0, 0.0 - game.speed(), 0.0])
+        noises.mixer.setSpeed(noises.rocks[i], 1.5 - Float64(rock.size))
+    }
+}
+
+/// The mean of the squares of half a second.
+fn power(noises: modify Noises) -> Float32 {
+    let mut sum: Float32 = 0.0
+    for sample in noises.mixer.take(24000) {
+        sum += sample * sample
+    }
+    return sum / 48000.0
+}
+
+test "a rock beside the ship is louder than one far ahead, and a crash ends both" {
+    let mut noises = newNoises()
+    noises.mixer.stop(noises.music)
+    noises.mixer.stop(noises.ship)
+    let mut game = newGame(0)
+    game.rocks.push(Rock { at: [0.0, 12.0], size: 0.5, shape: 0.0 })
+    follow(noises, game)
+    let far = power(noises)
+    game.rocks[0].at.y = 1.0
+    follow(noises, game)
+    assert(power(noises) > far * 10.0)
+    game.over = true
+    follow(noises, game)
+    noises.mixer.take(48000 * 3)
+    assert(power(noises) == 0.0)
+}

@@ -180,7 +180,7 @@ impl Effect for ToLeft {
 mixer.addEffect(music, ToLeft {})
 ```
 
-A `Source` makes its sound while it plays, such as a synthesizer. `mixer.stream(source)` plays it. The page of [std/sound](/docs/std/sound.html) has an example.
+A `Source` makes its sound while it plays, such as a synthesizer. `mixer.stream(source)` plays it. The page of [std/sound](/docs/std/sound.html) has an example. [Rocks](https://github.com/vyrn-lang/vyrn/tree/main/examples/rocks) makes all its sounds and its music from numbers.
 
 ## Test without speakers {#test}
 
