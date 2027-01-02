@@ -29,7 +29,7 @@ pub(super) type Dead = (usize, String, String, bool);
 pub(super) type HoleTaken = (Name, String, usize, Vec<Fix>);
 
 /// How many entries a node of a [`Table`] holds, as a power of two.
-const BITS: u32 = 4;
+const BITS: u32 = 5;
 const WIDTH: usize = 1 << BITS;
 
 /// A node: the entries of `WIDTH` names, or the nodes below it.
