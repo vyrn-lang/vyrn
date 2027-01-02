@@ -109,7 +109,7 @@ fn main() -> Int64 {
 
 ## Change a value in a map {#entries}
 
-`m[k].push(v)` is refused, because the key may be missing. A default says what to add first:
+`m[k].push(v)` is refused, because the key may be missing. `m.getOrInsert(k, d)` gives the value to change, and adds a missing key first:
 
 ```vyrn
 import { print } from "std/io"
@@ -117,14 +117,16 @@ import { print } from "std/io"
 fn main() -> Int64 {
     let mut groups: Map<String, Array<Int64>> = [:]
     let mut counts: Map<String, Int64> = [:]
-    (groups["a"] ?? []).push(1)
-    (counts["a"] ?? 0) += 1
+    groups.getOrInsert("a", []).push(1)
+    counts.getOrInsert("a", 0) += 1
     print(counts["a"] ?? 0)
     return 0
 }
 ```
 
-The default is computed only for a missing key. The map takes the key over, so write `k.copy()` to keep it.
+- `d` is computed on each call, also if the key is there.
+- The map copies a key that it adds, so you keep `k`.
+- `m[k] ?? d` is a value, so a change of it is refused.
 
 ## Keys {#keys}
 

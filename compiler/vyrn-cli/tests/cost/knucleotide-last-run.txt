@@ -16,7 +16,7 @@ fn unpack(key: Int64, k: Int64) -> String
        loop 1   index check: it needs the value of line 78 >= 0, and that value is the result of `modulusOf(..)` at line 76, whose signature does not state it
    81           allocates `Result<String, String>`  last run: 20 blocks, 480 bytes
 fn pack(frag: String) -> Int64
-   89           allocates `Array<UInt8>`  last run: 5 blocks, 144 bytes
+   89           allocates `Array<UInt8>`  last run: 0 blocks, 0 bytes
 fn fixed3(x: Float64) -> String
    98           allocates `String`: rendering a value as text  last run: 20 blocks, 480 bytes
   100  loop 1   allocates `String`: joining Strings  last run: 3 blocks, 72 bytes

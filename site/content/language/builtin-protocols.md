@@ -42,6 +42,7 @@ These protocols connect a type to the language. An `impl` needs no import. If a 
 | `for v in x` | `Iterate` | `fn size(self) -> Int64`, `fn nth(read self, i: Int64) -> read Item` |
 | `x.length` | `Length` | `fn length(self) -> Int64` |
 | `x.has(k)` | `Contains` | `fn has(self, k: Key) -> Bool` |
+| `x.getOrInsert(k, v)` | `GetOrInsert` | `fn getOrInsert(modify self, k: Key, missing: consume Item) -> modify Item` |
 | a key of a map | `Hashable`, requires `Eq` | `fn hash(self) -> UInt64` |
 
 - A type with `Length` has no field named `length`.
