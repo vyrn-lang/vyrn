@@ -5,7 +5,8 @@ export module to "std/gpu", "std/gpu/kernels"
 import { panic } from "std/assert"
 import { askHost, saysCheck, stepped, textOf } from "std/gpu/device-table"
 import { malloc, stop } from "std/runtime"
-import { Addr, store32, storeAddr } from "std/runtime/memory"
+import { Addr } from "std/runtime/address"
+import { store32, storeAddr } from "std/runtime/memory"
 import { landing, sendImage, setAside, putBack, waitFor, hands } from "std/parallel"
 
 // The compiler calls these for a loop over a value that implements `Lanes`. It writes each

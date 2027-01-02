@@ -56,7 +56,7 @@ jobs:
       - name: The server by each compiler
         run: |
           mkdir bins
-          for step in main:0be254ae4 before:0506e9d44 now:HEAD; do
+          for step in before:0506e9d44 now:HEAD; do
             git checkout -q "${step#*:}" -- compiler std
             (cd compiler && cargo build --quiet --release --locked -p vyrn-cli)
             compiler/target/release/vyrn update --locked || true
@@ -66,8 +66,9 @@ jobs:
       - name: Speed
         run: |
           ulimit -n 20000 || true
-          npm install --global --allow-scripts=bun bun@1.5.0
+          npm install --global bun@1.5.0 || npm install --global --allow-scripts=bun bun@1.5.0
           bun=bun; py=python3
           if [ "$RUNNER_OS" = Windows ]; then bun="$(cygpath -m "$(npm root -g)")/bun/bin/bun.exe"; py=python; fi
+          which go || brew install --quiet go
           go build -o load.exe try/load.go
-          "$py" try/server.py ./load.exe 5 3 "main=bins/main.exe --port PORT" "before=bins/before.exe --port PORT" "now=bins/now.exe --port PORT" "node=node try/itemserver.node.js PORT" "bun=$bun try/itemserver.bun.js PORT"
+          "$py" try/server.py ./load.exe 5 3 "before=bins/before.exe --port PORT" "now=bins/now.exe --port PORT" "OLD=bins/now.exe --port PORT" "node=node try/itemserver.node.js PORT" "bun=$bun try/itemserver.bun.js PORT"

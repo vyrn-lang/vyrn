@@ -26,7 +26,7 @@ for busy, silent in [(64, 0), (1000, 0), (64, 5000)]:
     for r in range(rounds):
         for name, cmd in servers if r % 2 == 0 else servers[::-1]:
             port += 1
-            p = subprocess.Popen(cmd.replace("PORT", str(port)).split(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            p = subprocess.Popen(cmd.replace("PORT", str(port)).split(), stdout=subprocess.DEVNULL, stderr=None if r == 0 else subprocess.DEVNULL, env=dict(os.environ, VYRN_TRY_OLD="1") if name == "OLD" else None)
             pin(p, 1)
             for _ in range(200):
                 try:

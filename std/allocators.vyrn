@@ -1,10 +1,10 @@
 /// Memory allocators written in Vyrn, and the regions that use them.
 
 import { free as heapFree, malloc as heapMalloc } from "std/runtime"
+import { Addr, UAddr } from "std/runtime/address"
 import {
-    Addr, UAddr, addr, addrBytes, adopt, fieldBytes, fullRegion, load32, load32At, load64, load64At,
-    loadAddr, loadAddrAt, partAt, regionWord, store32, store32At, store64, store64At, storeAddr,
-    storeAddrAt,
+    addr, addrBytes, adopt, fieldBytes, fullRegion, load32, load32At, load64, load64At, loadAddr,
+    loadAddrAt, partAt, regionWord, store32, store32At, store64, store64At, storeAddr, storeAddrAt,
 } from "std/runtime/memory"
 import { panic } from "std/assert"
 

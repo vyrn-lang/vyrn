@@ -138,6 +138,10 @@ static struct watch* watch_of(sock_t s) {
 }
 #endif
 
+#ifdef _WIN32
+struct watch;
+static void forget_watch(sock_t s);
+#endif
 void vyrn_sock_open(sock_t s) {
 #ifndef _WIN32
     /* A new socket may have the number of a closed one. */
@@ -146,6 +150,7 @@ void vyrn_sock_open(sock_t s) {
 #ifdef _WIN32
     u_long on = 1;
     ioctlsocket(s, FIONBIO, &on);
+    forget_watch(s);
     SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
 #else
     fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK);
@@ -191,6 +196,9 @@ typedef NTSTATUS(NTAPI* ask_t)(HANDLE, HANDLE, PVOID, PVOID, PIO_STATUS_BLOCK, U
 typedef NTSTATUS(NTAPI* drop_t)(HANDLE, PIO_STATUS_BLOCK, PIO_STATUS_BLOCK);
 static ask_t g_ask;
 static drop_t g_drop;
+struct notice;
+typedef DWORD(WINAPI* tell_t)(HANDLE, UINT32, struct notice*, UINT32, ULONG, OVERLAPPED_ENTRY*, UINT32*);
+static tell_t g_tell;
 static HANDLE g_port, g_driver;
 static struct news* g_spare_news;
 
@@ -218,7 +226,64 @@ static void open_news(void) {
     g_drop = (drop_t)of_nt("NtCancelIoFileEx");
     g_port = CreateIoCompletionPort(g_driver, NULL, 0, 1);
     if (!g_port) no_news("the port", (long)GetLastError());
+    if (!getenv("VYRN_TRY_OLD")) g_tell = (tell_t)(void*)GetProcAddress(GetModuleHandleW(L"ws2_32.dll"), "ProcessSocketNotifications");
     SetFileCompletionNotificationModes(g_driver, FILE_SKIP_SET_EVENT_ON_HANDLE);
+}
+
+/* Windows 11 has a call that tells of a socket for as long as it is ready, so a connection
+   is named to it once, and what changes goes with the next wait. `on` is what it tells of
+   each socket, by its number. */
+struct notice {
+    SOCKET s;
+    PVOID key;
+    UINT16 events;
+    UINT8 what, how;
+    DWORD failed;
+};
+enum { TELL_BYTES = 1, TELL_ROOM = 2, TELL_ON = 1, TELL_OFF = 2, TELL_WHILE = 2 | 4 };
+struct watch {
+    struct op* first;
+    uint8_t on, asked, listed, plain;
+};
+static struct watch* g_watch;
+static size_t g_nwatch;
+static struct notice* g_notices;
+static UINT32 g_nnotices, g_capnotices;
+
+static struct watch* watch_of(sock_t s) {
+    size_t k = (size_t)s / 4;
+    if (k >= g_nwatch) {
+        size_t n = g_nwatch ? g_nwatch : 256;
+        while (n <= k) n *= 2;
+        g_watch = realloc(g_watch, n * sizeof *g_watch);
+        if (!g_watch) oom();
+        memset(g_watch + g_nwatch, 0, (n - g_nwatch) * sizeof *g_watch);
+        g_nwatch = n;
+    }
+    return &g_watch[k];
+}
+
+static void forget_watch(sock_t s) {
+    *watch_of(s) = (struct watch){.listed = watch_of(s)->listed};
+}
+
+static uint8_t wants(short events) {
+    return (events & POLLIN ? TELL_BYTES : 0) | (events & POLLOUT ? TELL_ROOM : 0);
+}
+
+static struct notice notice(sock_t s, uint8_t on) {
+    return (struct notice){s, (PVOID)s, on, on ? TELL_ON : TELL_OFF, TELL_WHILE, 0};
+}
+
+/* The next wait has the system tell what `on` says of `s`. */
+static void list(sock_t s, struct watch* w) {
+    if (w->listed) return;
+    w->listed = 1;
+    if (g_nnotices == g_capnotices) {
+        g_capnotices = g_capnotices ? g_capnotices * 2 : 64;
+        if (!(g_notices = realloc(g_notices, g_capnotices * sizeof *g_notices))) oom();
+    }
+    g_notices[g_nnotices++].s = s;
 }
 
 /* Ends the event loop's wait, from another thread. */
@@ -238,8 +303,7 @@ static NTSTATUS ask(struct news* a) {
     return g_ask(g_driver, NULL, NULL, a, &a->io, ASK_NEWS, &a->ask, sizeof a->ask, &a->ask, sizeof a->ask);
 }
 
-static void watch(struct op* q) {
-    if (q->at == NO_SOCK) return;
+static void watch_once(struct op* q) {
     struct news* a = g_spare_news;
     if (a) g_spare_news = a->next;
     else if (!(a = malloc(sizeof *a))) oom();
@@ -265,9 +329,44 @@ static void watch(struct op* q) {
     if (e < 0) no_news("the request", e);
 }
 
+static void watch(struct op* q) {
+    if (q->at == NO_SOCK) return;
+    struct watch* w = watch_of(q->at);
+    if (!g_tell || w->plain) {
+        watch_once(q);
+        return;
+    }
+    uint8_t want = wants(q->events);
+    if (!w->asked) {
+        struct notice first = notice(q->at, w->on = want);
+        UINT32 n = 0;
+        w->asked = 1;
+        DWORD e = g_tell(g_port, 1, &first, 0, 0, NULL, &n);
+        if (e || first.failed) {
+            static int said;
+            if (!said++) fprintf(stderr, "TELL refused %lu %lu\n", e, first.failed);
+            w->plain = 1;
+            watch_once(q);
+            return;
+        }
+    } else if (want & ~w->on) {
+        w->on |= want;
+        list(q->at, w);
+    }
+    q->beside = w->first;
+    w->first = q;
+}
+
 /* The request answers all the same, to nobody. */
 static void unwatch(struct op* q) {
     IO_STATUS_BLOCK io;
+    if (q->at == NO_SOCK) return;
+    if (!q->asked && g_tell && !watch_of(q->at)->plain) {
+        struct op** at = &watch_of(q->at)->first;
+        while (*at != q) at = &(*at)->beside;
+        *at = q->beside;
+        return;
+    }
     if (!q->asked) return;
     q->asked->q = NULL;
     g_drop(g_driver, &q->asked->io, &io);
@@ -473,6 +572,44 @@ void vyrn_say(void) {
 static void look(int ms) {
     static OVERLAPPED_ENTRY got[LOOKS];
     ULONG n = 0;
+    if (g_tell) {
+        UINT32 m = 0, k = 0;
+        for (UINT32 j = 0; j < g_nnotices; j++) {
+            struct watch* w = watch_of(g_notices[j].s);
+            w->listed = 0;
+            if (w->asked && !w->plain) g_notices[k] = notice(g_notices[j].s, w->on), k++;
+        }
+        g_nnotices = 0;
+        DWORD e = g_tell(g_port, k, g_notices, ms < 0 ? INFINITE : (DWORD)ms, LOOKS, got, &m);
+        static int said;
+        if (e && e != WAIT_TIMEOUT && !said++) fprintf(stderr, "TELL says %lu of %u\n", e, k);
+        for (UINT32 j = 0; j < m; j++) {
+            if (got[j].lpOverlapped) {
+                struct news* a = (struct news*)got[j].lpOverlapped;
+                struct op* q = a->q;
+                a->next = g_spare_news;
+                g_spare_news = a;
+                if (q) q->asked = NULL, again(q);
+                continue;
+            }
+            sock_t s = (sock_t)got[j].lpCompletionKey;
+            if (!s) continue;
+            DWORD told = got[j].dwNumberOfBytesTransferred;
+            uint8_t taken = 0;
+            for (struct op *q = watch_of(s)->first, *next; q; q = next) {
+                next = q->beside;
+                uint8_t want = wants(q->events);
+                if (!(told & (want | 0x44))) continue;
+                taken |= want;
+                again(q);
+            }
+            struct watch* w = watch_of(s);
+            uint8_t off = told & w->on & (uint8_t)~(taken & TELL_BYTES);
+            for (struct op* q = w->first; q; q = q->beside) off &= (uint8_t)~wants(q->events);
+            if (off) w->on &= (uint8_t)~off, list(s, w);
+        }
+        return;
+    }
     if (!GetQueuedCompletionStatusEx(g_port, got, LOOKS, &n, ms < 0 ? INFINITE : (DWORD)ms, FALSE)) return;
     for (ULONG k = 0; k < n; k++) {
         struct news* a = (struct news*)got[k].lpOverlapped;

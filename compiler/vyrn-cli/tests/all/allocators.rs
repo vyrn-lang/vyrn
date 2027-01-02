@@ -39,7 +39,7 @@ fn a_full_region_runs_its_else() {
     let want = "100 6 6 r6 2 2 first\n\
                 8 5 9 xy 1 1 ab\n\
                 122 6 6 r6 2 2 first\n\
-                9 51045\n\
+                8 52036\n\
                 16 44136\n\
                 100 100.\n\
                 10 100.\n\

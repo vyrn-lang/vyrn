@@ -104,7 +104,7 @@ fn scriptDownload(p: InstallTarget) -> String {
                 <CopyBox :code="shellHtml(manualCheck())" what="the checksum command"/>
                 <p>Uninstall:</p>
                 <CopyBox :code="shellHtml(uninstall())" what="the uninstall command"/>
-                <p>Build from source, for the newest commit or a machine with no archive. It needs a recent Rust toolchain. A native binary also needs <code>clang</code>, and wabt's <code>wasm2c</code> and simde, which <code>vyrn update --locked</code> fetches.</p>
+                <p>Build from source, for the newest commit or a machine with no archive. It needs a recent Rust toolchain. A project with C libraries of its own also needs <code>clang</code>.</p>
                 <CopyBox :code="shellHtml(sourceBuild())" what="the build commands"/>
             </details>
         </section>

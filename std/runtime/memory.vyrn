@@ -6,17 +6,12 @@
 /// trap out of bounds, and a host call may trap, so each declares `trap`.
 ///
 /// An address, and a count of bytes that may be as large as one, is an `Addr`. A
-/// number of a stated width converts: `p + Addr(n)`. So the two lines below decide
+/// number of a stated width converts: `p + Addr(n)`. `std/runtime/address` decides
 /// the width of each.
 
 export module to "std/runtime", "std/task", "std/parallel", "std/allocators", "std/parallel/turns"
 
-/// An address in this memory: as wide as the target's, so an `Int32` on wasm32.
-export type Addr = Int32
-
-/// The bits of an `Addr` as a number that is never negative: two addresses compare
-/// in it, and `Int64(UAddr(p))` widens one.
-export type UAddr = UInt32
+import { Addr, UAddr } from "std/runtime/address"
 
 /// The bytes an `Addr` takes in memory.
 export intrinsic fn addrBytes() -> Addr
