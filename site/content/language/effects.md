@@ -72,4 +72,4 @@ A call of a function parameter without a limit counts what every function of tha
 - `effects` limits the body and is no promise.
 - A caller counts what the body really does, even if the limit allows more.
 - A default argument runs at the call, so its effects belong to the caller.
-- An `extern fn` takes no `effects`.
+- An `extern fn` of the host takes no `effects`. One of a [library](/language/outside.html#waits) takes only `effects waits`.
