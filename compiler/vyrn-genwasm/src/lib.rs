@@ -789,7 +789,7 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
     }
     p.functions.extend(entries);
     p.functions.extend(dec.fns);
-    p.number();
+    vyrn_frontend::number_again(p);
     Some(())
 }
 

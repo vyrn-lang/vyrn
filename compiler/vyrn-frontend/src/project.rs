@@ -134,6 +134,11 @@ impl Expansions {
         self.picks.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Whether the table holds the place of an array literal ([`Expansions::from_items`]).
+    pub fn has_arrays(&self) -> bool {
+        !self.read().arrays.is_empty()
+    }
+
     /// Forbids making a tree until the guard drops, for a section that builds
     /// bodies on many threads: there a tree's ids would depend on the thread
     /// order, so a site typing did not expand panics instead. An unshared

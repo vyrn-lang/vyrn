@@ -1,0 +1,28 @@
+import { assertEq } from "std/assert"
+import { Set } from "std/collections/set"
+
+// The literal stands for a call of `Set`'s own, so its elements are checked there.
+
+type P = { a: Int64 }
+
+impl P {
+    fn twice(self) -> Int64 { return self.a * 2 }
+}
+
+gen fn g() -> Int64 {
+    let p = P { a: 4 }
+    let s: Set<Int64> = [p.twice(), 1]
+    return s.length
+}
+
+fn main() -> Int64 { return 0 }
+
+test "a generator" {
+    assertEq(g(), 2)
+}
+
+bench "a bench" {
+    let p = P { a: 4 }
+    let s: Set<Int64> = [p.twice(), 1]
+    blackBox(s.length)
+}

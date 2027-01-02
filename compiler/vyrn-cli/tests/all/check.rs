@@ -133,6 +133,21 @@ fn a_loop_that_takes_its_array_runs_its_tests() {
     assert!(text.contains("4 passed, 0 failed"), "{text}");
 }
 
+/// A generator's program is numbered again after its check, and still calls a method in an array
+/// literal that stands for a call of a type's own.
+#[test]
+fn a_generator_calls_a_method_in_an_array_literal() {
+    let out = vyrn()
+        .arg("test")
+        .arg("a_generator_and_a_bench_call_a_method_in_an_array_literal.vyrn")
+        .current_dir(check_dir())
+        .output()
+        .expect("run vyrn test");
+    let text = norm(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("1 passed, 0 failed"), "{text}");
+}
+
 /// A `?` hands on a failure of fewer kinds as one of more, a record as one with fewer fields, and
 /// both also to a type's own `Fallible`.
 #[test]
