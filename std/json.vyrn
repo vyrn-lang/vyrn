@@ -837,13 +837,16 @@ gen fn jsonTagged(tag: String, value: Code) -> Code {
 /// A cursor over one document, which `std/json/reader`'s functions read. It is
 /// declared here so that `fromJson`'s generated decoders can name it. `depth`
 /// counts the arrays and objects open at `pos`; `err` is the refusal, or `""` if nothing
-/// was refused.
+/// was refused. While `ahead`, the reader looks for a union's tag, and `ends` keeps where
+/// each long value it passes ends, by the value's first byte.
 export type JsonReader = {
     export src: String,
     export n: Int64,
     export pos: Int64,
     export depth: Int64,
     export err: String,
+    export ahead: Bool,
+    export ends: Map<Int64, Int64>,
 }
 
 test "emits compact JSON with correct escaping" {

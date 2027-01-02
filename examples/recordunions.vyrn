@@ -1,6 +1,7 @@
 /// Unions of declared records: `A | B` is a value of one of them, told apart
 /// by the record's name.
 import { print } from "std/io"
+import { assertEq } from "std/assert"
 
 type Circle = { kind: "circle", r: Int64 }
 
@@ -182,4 +183,20 @@ fn main() -> Int64 {
     }
     print(jsonSchema<Shape>())
     return 0
+}
+
+fn refused(text: String) -> String {
+    return match fromJson<Shape>(text) {
+        Valid(_) => "valid",
+        Invalid(issues) => String.join(issues.map(i -> "\{i.path}: \{i.message()}"), "; "),
+    }
+}
+
+test "a tag that is there but names no member says what was found" {
+    let one = "kind: expected one of `circle`, `square`, found "
+    assertEq(refused("{\"kind\":null}"), one + "null")
+    assertEq(refused("{\"r\":1,\"kind\":{}}"), one + "object")
+    assertEq(refused("{\"kind\":\"\"}"), one + "an empty string")
+    assertEq(refused("{\"kind\":\"tri\"}"), one + "`tri`")
+    assertEq(refused("{\"r\":1}"), "kind: missing required field `kind`")
 }

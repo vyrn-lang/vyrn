@@ -60,9 +60,17 @@ test "text escapes the four entities" {
     assertEq(toHtmlString(text("a & b < c > d \" e")), "a &amp; b &lt; c &gt; d &quot; e")
 }
 
-test "attribute values escape amp and quote only, not angle brackets" {
-    let node = el("p", [attr("data-x", "a & \"b\" < c")], [])
-    assertEq(toHtmlString(node), "<p data-x=\"a &amp; &quot;b&quot; < c\"></p>")
+test "an attribute value escapes the same four" {
+    let node = el("p", [attr("data-x", "a & \"b\" < c > d")], [])
+    assertEq(toHtmlString(node), "<p data-x=\"a &amp; &quot;b&quot; &lt; c &gt; d\"></p>")
+}
+
+test "a value cannot end the noscript around it" {
+    let picture = el("img", [attr("alt", "</noscript><script>go()</script>")], [])
+    assertEq(
+        toHtmlString(el("noscript", [], [picture])),
+        "<noscript><img alt=\"&lt;/noscript&gt;&lt;script&gt;go()&lt;/script&gt;\"></noscript>",
+    )
 }
 
 test "raw bypasses escaping" {

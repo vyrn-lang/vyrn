@@ -62,6 +62,8 @@ test "transKey checks a runtime String against the finite key set" {
     assertEq(lookup("home.subtitle"), "Your dashboard")
     assertEq(lookup("home.nope"), "<missing>")
     assertEq(lookup(""), "<missing>")
+    // A key whose message takes a value has its own function, `tCartItems`.
+    assertEq(lookup("cart.items"), "<missing>")
     setLocale(Uk)
     assertEq(lookup("home.title"), "Ласкаво просимо")
 }
