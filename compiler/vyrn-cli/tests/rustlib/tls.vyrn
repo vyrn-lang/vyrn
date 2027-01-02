@@ -1,0 +1,19 @@
+// A program with Rust of its own that speaks TLS, which the runtime also has from Rust.
+import { print } from "std/io"
+import { Connection, NetError } from "std/sockets"
+import { TlsConnection } from "std/tls"
+import { tallies } from "./kinds"
+
+fn secure() -> Result<Bool, NetError> {
+    let c = await TlsConnection.over(await Connection.open("127.0.0.1", 1)?, "localhost", "")?
+    return Ok(true)
+}
+
+fn main() -> Int64 {
+    print(tallies())
+    match await secure() {
+        Ok(_) => print("a connection"),
+        Err(_) => print("no connection"),
+    }
+    return 0
+}

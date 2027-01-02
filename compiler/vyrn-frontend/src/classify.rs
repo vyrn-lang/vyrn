@@ -91,6 +91,10 @@ fn runs_in(
             continue;
         }
         let word = words.next_if_eq(&at).is_some();
+        if read.names.binary_search(&at).is_ok() {
+            at += 1;
+            continue;
+        }
         if let Tok::TemplateStr { exprs, .. } = &toks[at].tok {
             let mut from = span.start;
             for hole in exprs {
@@ -218,6 +222,12 @@ mod tests {
     fn a_hole_after_a_newline_and_wide_text_finds_its_byte() {
         let src = "let a = \"\u{e9}\n\u{e9}\\{x.y()}\"\n";
         assert_eq!(class(src, "y"), Some(Function));
+    }
+
+    #[test]
+    fn a_reserved_word_that_names_a_field_has_no_colour() {
+        let src = "type A = { type: Int64 }\nfn f(a: A) -> Int64 { return a.type }\n";
+        assert_eq!(runs(src).iter().filter(|r| r.0 == "type").count(), 1);
     }
 
     #[test]

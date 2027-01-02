@@ -54,7 +54,7 @@ static PFN_vkCmdDrawMeshTasksEXT vkCmdDrawMeshTasksEXT;
 #define MOST_SHOWN 16
 /* The bindings a shader has (`std/gpu/spirv`): in set 0 the slots and arrays, and in set 1 the list of
    pictures and the ways to read one. From its low bits up a `Picture` is its way (2 bits),
-   its place in the list (6) and the renderer. */
+   its place in the list (10) and the renderer (20). */
 #define MOST_ARRAYS 15
 /* The binding of set 0 where a shader leaves the number of a text for a check that failed. Each
    pipeline has its own word, as far from the next as any device asks. */
@@ -62,7 +62,8 @@ static PFN_vkCmdDrawMeshTasksEXT vkCmdDrawMeshTasksEXT;
 #define APART 256
 /* The most groups of mesh or task shaders of one command that every device takes. */
 #define MOST_GROUPS 65535
-#define MOST_PICTURES 64
+/* A picture takes up to three pieces of memory, and some devices give a program no more than 4096. */
+#define MOST_PICTURES 1023
 #define MOST_PIPELINES 1024
 /* The most pictures one draw goes into, which every device takes. */
 #define MOST_LAYERS 4
@@ -125,8 +126,11 @@ struct scene {
     int32_t pipeline_count;
     /* The pictures a program draws into, and the one that is shown. */
     struct picture pictures[MOST_PICTURES], screen;
-    int32_t picture_count;
-    /* One black pixel, in the place of a picture with nothing in it yet and of the one being drawn. */
+    int32_t picture_count, most_pictures;
+    /* The list a shader reads, one longer than the pictures. */
+    VkDescriptorImageInfo listed[MOST_PICTURES + 1];
+    /* One black pixel, in the place of a picture with nothing in it yet, of the one being drawn and of
+       every number past the last. */
     struct picture blank;
     /* The set of the pictures, NULL where one of them changed since. */
     VkDescriptorSet list;
@@ -578,14 +582,15 @@ static bool new_frame(const struct scene* s, struct frame* f) {
 }
 
 /* What a command hands its shaders (`std/gpu/spirv`): the first patch, how many there are, and how bright
-   the first picture is drawn. */
+   the first picture is drawn, and the number of pictures. */
 struct pushed {
     uint64_t from, count;
     float bright;
-    uint32_t rest;
+    uint32_t apart;
+    uint64_t pictures;
 };
 
-static VkShaderStageFlags pushes(void) { return VK_SHADER_STAGE_FRAGMENT_BIT | (g_gpu->meshes ? VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_TASK_BIT_EXT : 0); }
+static VkShaderStageFlags pushes(void) { return VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | (g_gpu->meshes ? VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_TASK_BIT_EXT : 0); }
 
 static bool new_layout(struct scene* s) {
     VkDescriptorSetLayoutBinding some[MOST_ARRAYS + 1] = {0};
@@ -606,8 +611,12 @@ static bool new_layout(struct scene* s) {
         if (!good(vkCreateSampler(g_device, &way, NULL, &s->samplers[i]), "vkCreateSampler")) return false;
     }
     const VkDescriptorSetLayoutBinding lists[2] = {
-        {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, MOST_PICTURES, VK_SHADER_STAGE_ALL, NULL},
+        {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, (uint32_t)s->most_pictures + 1, VK_SHADER_STAGE_ALL, NULL},
         {1, VK_DESCRIPTOR_TYPE_SAMPLER, 4, VK_SHADER_STAGE_ALL, s->samplers}};
+    /* What lies past the last picture is never read, and never written either. */
+    const VkDescriptorBindingFlags some_bound[2] = {VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT, 0};
+    const VkDescriptorSetLayoutBindingFlagsCreateInfo flags = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO, NULL, 2, some_bound};
+    set.pNext = &flags;
     set.bindingCount = 2;
     set.pBindings = lists;
     if (!good(vkCreateDescriptorSetLayout(g_device, &set, NULL, &s->layout_of_list), "vkCreateDescriptorSetLayout")) return false;
@@ -627,6 +636,16 @@ static bool sized(const VkPhysicalDeviceProperties* of, int64_t wide, int64_t hi
     return (wide >= 1 && high >= 1 && wide <= most && high <= most) || because("a picture on this GPU has sides of 1 to %d pixels", (int)most);
 }
 
+/* How many pictures a list holds on this device, beside the blank one and the other bindings. */
+static int32_t most_pictures(const VkPhysicalDeviceLimits* of) {
+    const uint32_t others = MOST_ARRAYS + 1 + 4 + MOST_LAYERS;
+    uint32_t most = MOST_PICTURES + 1;
+    if (most > of->maxPerStageDescriptorSampledImages) most = of->maxPerStageDescriptorSampledImages;
+    if (most > of->maxDescriptorSetSampledImages) most = of->maxDescriptorSetSampledImages;
+    if (most > of->maxPerStageResources - others) most = of->maxPerStageResources - others;
+    return (int32_t)most - 1;
+}
+
 int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t window, int64_t wide, int64_t high, int32_t samples, int32_t sync, bool bright) {
     static int64_t last;
     if (!shared) return because("the GPU could not be opened");
@@ -639,11 +658,7 @@ int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t
     vkGetPhysicalDeviceMemoryProperties(g_physical, &s->memory);
     /* The device's own most, where the program asks for more. */
     const VkSampleCountFlags can = of.limits.framebufferColorSampleCounts & of.limits.framebufferDepthSampleCounts;
-    if (of.limits.maxPerStageDescriptorSampledImages < MOST_PICTURES) {
-        because("a shader of the GPU reads fewer than %d pictures", MOST_PICTURES);
-        free(s);
-        return 0;
-    }
+    s->most_pictures = most_pictures(&of.limits);
     for (s->samples = (uint32_t)samples; s->samples > 1 && !(can & s->samples);) s->samples >>= 1;
     s->sync = sync;
     s->bright = bright;
@@ -794,7 +809,7 @@ static struct picture* next_picture(struct scene* s, int64_t wide, int64_t high)
     if (!s) return NULL;
     VkPhysicalDeviceProperties of;
     vkGetPhysicalDeviceProperties(g_physical, &of);
-    if (s->picture_count == MOST_PICTURES) return because("a renderer has at most %d pictures", MOST_PICTURES), NULL;
+    if (s->picture_count == s->most_pictures) return because("a renderer on this GPU has at most %d pictures", s->most_pictures), NULL;
     if (!sized(&of, wide, high)) return NULL;
     s->list = VK_NULL_HANDLE;
     return &s->pictures[s->picture_count];
@@ -1029,14 +1044,13 @@ static bool draws_into(const struct scene* s, int32_t picture) {
 /* The pictures a shader reads while others are drawn. */
 static VkDescriptorSet list_of(struct scene* s, struct frame* f) {
     if (s->list) return s->list;
-    const VkDescriptorSet set = new_set(&f->lists, s->layout_of_list, LISTS, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, MOST_PICTURES);
+    const VkDescriptorSet set = new_set(&f->lists, s->layout_of_list, LISTS, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, (uint32_t)s->most_pictures + 1);
     if (!set) return set;
-    VkDescriptorImageInfo pictures[MOST_PICTURES];
-    for (int32_t i = 0; i < MOST_PICTURES; i++) {
+    for (int32_t i = 0; i <= s->picture_count; i++) {
         const bool reads = i < s->picture_count && s->pictures[i].drawn && !draws_into(s, i);
-        pictures[i] = (VkDescriptorImageInfo){VK_NULL_HANDLE, reads ? s->pictures[i].color.view : s->blank.color.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        s->listed[i] = (VkDescriptorImageInfo){VK_NULL_HANDLE, reads ? s->pictures[i].color.view : s->blank.color.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     }
-    const VkWriteDescriptorSet all = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, 0, 0, MOST_PICTURES, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, pictures, NULL, NULL};
+    const VkWriteDescriptorSet all = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, 0, 0, (uint32_t)s->picture_count + 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, s->listed, NULL, NULL};
     vkUpdateDescriptorSets(g_device, 1, &all, 0, NULL);
     return s->list = set;
 }
@@ -1084,7 +1098,7 @@ int32_t vyrn_scene_work(const int64_t* work, int64_t words) {
     vkUpdateDescriptorSets(g_device, MOST_ARRAYS + 1, writes, 0, NULL);
     vkCmdBindPipeline(f->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, s->pipelines[s->pipeline]);
     vkCmdBindDescriptorSets(f->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, s->layout, 0, 2, sets, 0, NULL);
-    struct pushed some = {0, (uint64_t)s->count, s->into[0] < 0 ? s->white : 1, 0};
+    struct pushed some = {0, (uint64_t)s->count, s->into[0] < 0 ? s->white : 1, 0, (uint64_t)s->picture_count};
     if (s->styles[s->pipeline] & VYRN_STYLE_MESH) {
         /* The patches of one group. */
         const uint32_t each = s->styles[s->pipeline] & VYRN_STYLE_SPARSE ? 64 : 1;

@@ -487,8 +487,12 @@ trait Item: Sized {
     fn grow(&mut self, text: &str, end: usize, stop: (usize, usize));
 }
 
-fn is_word(t: &Tok) -> bool {
-    matches!(t, Tok::Ident(_)) || t.keyword_text().is_some()
+impl Tok {
+    /// Whether it is an identifier or a reserved word, each of which names a field.
+    #[inline]
+    pub(crate) fn is_word(&self) -> bool {
+        matches!(self, Tok::Ident(_)) || self.keyword_text().is_some()
+    }
 }
 
 impl Item for Triv {
@@ -512,7 +516,7 @@ impl Item for Triv {
 
     fn word(&self) -> Option<(&Tok, usize)> {
         match &self.kind {
-            TrivKind::Tok(t) if is_word(t) => Some((t, self.start_line)),
+            TrivKind::Tok(t) if t.is_word() => Some((t, self.start_line)),
             _ => None,
         }
     }
@@ -546,7 +550,7 @@ impl Item for Token {
     }
 
     fn word(&self) -> Option<(&Tok, usize)> {
-        is_word(&self.tok).then_some((&self.tok, self.line))
+        self.tok.is_word().then_some((&self.tok, self.line))
     }
 
     fn grow(&mut self, text: &str, _: usize, stop: (usize, usize)) {

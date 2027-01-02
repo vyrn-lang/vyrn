@@ -2,8 +2,8 @@
 //! second crate (`vyrn-frontend`'s tests, as a dev-dependency) run compiled
 //! programs through one host.
 
-pub mod clib;
 pub mod debugger;
+pub mod foreign;
 pub mod lanes;
 pub mod ops;
 mod poll;

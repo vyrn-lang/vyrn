@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(left(&test, &[tee, Operator::Drop]), 4);
         let ops = vec![get.clone(), test, Operator::Drop, Operator::End];
         let mut locals = vec![wasmparser::ValType::I64; 2];
-        assert_eq!(crate::once::once(ops, &mut locals, 1).len(), 4);
+        assert_eq!(crate::once::once(ops, &mut locals, 1, |_| None).len(), 4);
         // Any other load whose value nothing reads goes.
         assert_eq!(left(&Operator::I64Load { memarg }, &[set]), 1);
     }

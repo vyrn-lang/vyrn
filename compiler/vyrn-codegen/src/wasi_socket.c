@@ -454,6 +454,7 @@ static int op_read(struct op* q, size_t most) {
         q->undo = NULL;
         return failed(q);
     }
+    if ((size_t)n == most) vyrn_sock_more(h->s);
     ok(q);
     field(&q->reply, b, (size_t)n);
     return OP_DONE;
@@ -468,7 +469,7 @@ static void leave_writes(intptr_t op) {
             *at = q->then;
             break;
         }
-    if (h && h->writes) h->writes->until = 1;
+    if (h && h->writes) vyrn_op_due(h->writes);
     q->end = NULL;
 }
 
@@ -499,7 +500,7 @@ static int op_write(struct op* q, struct span b) {
         q->end = leave_writes;
     }
     /* Only the first watches the socket: another would be woken for room it may
-       not use, and the poll of macOS tells one of two that watch for the same. */
+       not use. */
     return first ? wait_for(q, h->s, POLLOUT) : OP_WAITS;
 }
 
@@ -515,6 +516,11 @@ static int op_exchange(struct op* q, size_t ms, struct span b) {
         }
         q->wrote = 1;
         q->deadline = vyrn_ms() + ms;
+        /* What was sent would lie in the caches' way until the next request comes. */
+        free(q->bytes);
+        free(q->f);
+        q->bytes = NULL;
+        q->f = NULL;
         struct held* h = find(q->of, STREAM);
         if (b.n && h && !h->last && !h->back.n) {
             /* The other side answers these bytes, so nothing came yet. */
@@ -687,6 +693,7 @@ static int step_on(struct op* q, struct span* f, size_t nf) {
 
 /* The operation of `vyrn_wait.socket`, as far as it can go without waiting. */
 int vyrn_socket_now(struct op* q) {
+    if (q->wrote) return op_exchange(q, 0, (struct span){0});
     if (!q->f) q->nf = fields(q->bytes, q->len, &q->f);
     return step_on(q, q->f, q->nf);
 }

@@ -58,6 +58,8 @@ macro_rules! operations {
             GlobalGet,
             /// Whether a value is other than 0.
             Holds,
+            /// What a function gives that only reads.
+            Call,
         }
 
         fn value(op: &Operator) -> Option<(Kind, u8, ValType, u32)> {
@@ -270,6 +272,8 @@ struct Value {
     /// Where the operations that make it start, if nothing else stands among them.
     from: Option<u32>,
     work: u32,
+    /// Whether a local or a constant gives it.
+    kept: bool,
     says: Option<Says>,
 }
 
@@ -286,6 +290,8 @@ struct Block {
     entries: usize,
     /// How many there were at its start.
     first: (usize, usize),
+    /// The most changes that a jump to its end had behind it, or had in this arm.
+    most: usize,
     /// The locals that differ between the ways to its end.
     differ: Vec<u32>,
     /// Whether a jump goes to its end.
@@ -430,6 +436,7 @@ impl<'a> Scan<'a> {
                 from: None,
                 work: 0,
                 says: None,
+                kept: false,
             },
         }
     }
@@ -521,6 +528,23 @@ impl<'a> Scan<'a> {
         all
     }
 
+    /// Takes back what changed after the last jump to the end of a block, where `most` changes
+    /// stood, since the code after that jump does not get there. A block around it keeps those
+    /// that a jump to its own end had behind it.
+    fn unsaid(&mut self, most: usize) {
+        if self.changes.len() <= most {
+            return;
+        }
+        for b in self.blocks.iter_mut().filter(|b| b.left && b.most > most) {
+            let seen = b.most.min(self.changes.len());
+            b.differ
+                .extend(self.changes[most..seen].iter().map(|c| c.0));
+            b.changes = b.changes.min(most);
+            b.most = most;
+        }
+        self.undo(most);
+    }
+
     /// The operations from `from` to `to` give way to `e`, and what was first made among
     /// them is made no more.
     fn edit(&mut self, from: u32, to: u32, e: Edit<'a>) {
@@ -541,6 +565,7 @@ impl<'a> Scan<'a> {
     /// operations start and their work.
     fn make(&mut self, key: Key, ty: ValType, v: Value, at: u32) {
         let from = self.pure(&v);
+        let mut kept = false;
         let n = match self.known.get(&key) {
             Some(&(n, made)) => {
                 let l = self.holder[n as usize];
@@ -552,6 +577,7 @@ impl<'a> Scan<'a> {
                         Edit::Made(made, ty)
                     };
                     self.edit(from, at, e);
+                    kept = true;
                 }
                 n
             }
@@ -565,6 +591,7 @@ impl<'a> Scan<'a> {
             n,
             from,
             work: v.work,
+            kept,
             says: says(key).or(Some(((Kind::Holds, n, 0, 0), false))),
         });
     }
@@ -575,6 +602,7 @@ impl<'a> Scan<'a> {
         let v = Value { from, ..NOTHING };
         self.make((kind, 0, 0, c.1 as u64), ValType::I64, v, at);
         let top = self.stack.last_mut().expect("a value");
+        top.kept = true;
         self.fixed[top.n as usize] = Some(c);
     }
 
@@ -598,6 +626,7 @@ impl<'a> Scan<'a> {
         let b = &mut self.blocks[k];
         b.differ.extend(changed);
         b.changes = b.changes.min(c);
+        b.most = b.most.max(c);
         b.entries = b.entries.min(e);
         b.left = true;
     }
@@ -629,10 +658,14 @@ fn ends(ops: &[Operator]) -> Vec<u32> {
 
 /// `ops` without the work done twice. `locals` takes the locals that keep a value longer.
 /// The first `params` hold a value at the start, the others 0.
+///
+/// `reads` gives for a function that only reads how many arguments it takes, at most two, and
+/// its type: it gives the same for the same arguments until the memory changes.
 pub fn once<'a>(
     ops: Vec<Operator<'a>>,
     locals: &mut Vec<ValType>,
     params: usize,
+    reads: impl Fn(u32) -> Option<(usize, ValType)>,
 ) -> Vec<Operator<'a>> {
     let ends = ends(&ops);
     let memory = locals.len() as u32;
@@ -643,6 +676,7 @@ pub fn once<'a>(
             Operator::LocalSet { local_index } | Operator::LocalTee { local_index } => {
                 writes.push((at as u32, *local_index));
             }
+            Operator::Call { function_index } if reads(*function_index).is_some() => {}
             _ if touches(op) => writes.push((at as u32, memory)),
             _ => {}
         }
@@ -704,12 +738,17 @@ pub fn once<'a>(
                     continue;
                 }
             }
-            let work = if scaled { 1 } else { work } + a.work + b.work;
+            let mut work = if scaled { 1 } else { work } + a.work + b.work;
             let (x, y) = if commutes(kind) && a.n > b.n {
                 (b.n, a.n)
             } else {
                 (a.n, b.n)
             };
+            if a.kept && (takes == 1 || b.kept) && says((kind, x, y, 0)).is_some() {
+                // The jump after a comparison reads the flags. To keep it takes more steps than
+                // to compare again what is kept anyway.
+                work = 1;
+            }
             let v = Value {
                 from,
                 work,
@@ -789,6 +828,38 @@ pub fn once<'a>(
             s.clean = here + 1;
             continue;
         }
+        if let Operator::Call { function_index } = op {
+            if let Some((takes, ty)) = reads(*function_index) {
+                let b = if takes > 1 { s.pop() } else { NOTHING };
+                let a = if takes > 0 { s.pop() } else { NOTHING };
+                let from = match takes {
+                    0 => Some(here),
+                    1 => a.from,
+                    _ => b.from.and(a.from),
+                };
+                let state = s.now[memory as usize];
+                let (a, b) = ([0, a.n][takes.min(1)], [0, b.n][takes / 2]);
+                let key = (
+                    Kind::Call,
+                    a,
+                    b,
+                    u64::from(*function_index) << 32 | u64::from(state),
+                );
+                let new = !s.known.contains_key(&key);
+                let v = Value {
+                    from,
+                    work: WORTH,
+                    ..NOTHING
+                };
+                s.make(key, ty, v, here);
+                if new {
+                    // It may end the program, or never end, so it is not left out.
+                    s.stack.last_mut().expect("a value").from = None;
+                    s.leave = here;
+                }
+                continue;
+            }
+        }
         let whole = match op {
             Operator::I32Const { value } => Some((false, i64::from(*value as u32))),
             Operator::I64Const { value } => Some((true, *value)),
@@ -832,6 +903,7 @@ pub fn once<'a>(
                     n,
                     from: Some(here),
                     work: 0,
+                    kept: true,
                     says: Some(((Kind::Holds, n, 0, 0), false)),
                 });
                 continue;
@@ -952,6 +1024,7 @@ const NOTHING: Value = Value {
     n: 0,
     from: None,
     work: 0,
+    kept: false,
     says: None,
 };
 
@@ -1014,6 +1087,11 @@ fn folded(k: Kind, a: i64, b: i64) -> Option<i64> {
     })
 }
 
+/// Whether `op` may change the memory or a global.
+pub fn writes(op: &Operator) -> bool {
+    store(op).is_some() || touches(op)
+}
+
 /// Whether `op`, which is no store, may change the memory or a global.
 fn touches(op: &Operator) -> bool {
     !(value(op).is_some()
@@ -1056,6 +1134,7 @@ impl<'a> Scan<'a> {
             changes: usize::MAX,
             entries: usize::MAX,
             first,
+            most: first.0,
             differ: Vec::new(),
             left: false,
             alone: false,
@@ -1065,11 +1144,16 @@ impl<'a> Scan<'a> {
 
     /// Goes on in the second arm of the last block. The first gets to the end if it `lives`.
     fn turn(&mut self, lives: bool) {
-        let first = self.blocks.last().expect("an `if`").first;
+        let b = self.blocks.last().expect("an `if`");
+        let (first, most) = (b.first, b.most);
+        if !lives {
+            self.unsaid(most);
+        }
         let changed = self.undo(first.0);
         self.forget(first.1);
         let b = self.blocks.last_mut().expect("an `if`");
         b.second = true;
+        b.most = first.0;
         b.alone = !lives && !b.left;
         if lives || b.left {
             b.differ.extend(changed);
@@ -1098,6 +1182,10 @@ impl<'a> Scan<'a> {
     fn close(&mut self, lives: bool) {
         let b = self.blocks.pop().expect("an open block");
         self.stack.clear();
+        if !lives && (b.left || b.arm && !b.alone) {
+            // What changed after the last jump to the end never got there.
+            self.unsaid(b.most);
+        }
         let mut differ = b.differ;
         if b.arm && !b.alone {
             let changed = self.undo(b.first.0);
@@ -1287,4 +1375,36 @@ fn write<'a>(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A call that only reads is made again after a write alone, and is made though nothing
+    /// reads what it gives, since it may end the program.
+    #[test]
+    fn a_call_that_only_reads_is_made_once() {
+        let call = Operator::Call { function_index: 7 };
+        let write = Operator::GlobalSet { global_index: 0 };
+        let calls = |between: &[Operator<'static>], reads: bool| {
+            let twice = [Operator::I64Add, Operator::Drop, Operator::End];
+            let ops = [
+                std::slice::from_ref(&call),
+                between,
+                std::slice::from_ref(&call),
+                &twice,
+            ]
+            .concat();
+            let reads = |_| reads.then_some((0, ValType::I64));
+            let left = once(ops, &mut vec![ValType::I64], 0, reads);
+            left.iter()
+                .filter(|op| matches!(op, Operator::Call { .. }))
+                .count()
+        };
+        let writes = [Operator::I32Const { value: 1 }, write];
+        assert_eq!(calls(&[], true), 1);
+        assert_eq!(calls(&writes, true), 2);
+        assert_eq!(calls(&[], false), 2);
+    }
 }

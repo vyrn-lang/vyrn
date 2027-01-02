@@ -5415,7 +5415,7 @@ std/database/sqlite.vyrn	parts	no, it calls `Sqlite.transaction`, which is not t
 std/database/sqlite.vyrn	countedHere	no, it calls `made`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
 std/database/sqlite.vyrn	refusedLate	no, it calls `sql`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
 std/database/sqlite.vyrn	strays	no, it calls `sql`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
-std/database/sqlite.vyrn	vyrn_sqlite_open	no, it calls the extern `vyrn_sqlite_open$c`	no, its effect set is alloc, foreign, trap
+std/database/sqlite.vyrn	vyrn_sqlite_open	no, it calls the extern `vyrn_sqlite_open$c`	no, its effect set is alloc, foreign
 std/database/sqlite.vyrn	vyrn_sqlite_close	no, it calls the extern `vyrn_sqlite_close$c`	no, its effect set is foreign
 std/database/sqlite.vyrn	vyrn_sqlite_prepare	no, it calls the extern `vyrn_sqlite_prepare$c`	no, its effect set is alloc, foreign
 std/database/sqlite.vyrn	vyrn_sqlite_done	no, it calls the extern `vyrn_sqlite_done$c`	no, its effect set is foreign
@@ -5434,7 +5434,7 @@ std/database/sqlite.vyrn	sqlite3_bind_parameter_count	no, it calls the extern `s
 std/database/sqlite.vyrn	sqlite3_get_autocommit	no, it calls the extern `sqlite3_get_autocommit$c`	no, its effect set is foreign
 std/database/sqlite.vyrn	sqlite3_step	no, it calls the extern `sqlite3_step$c`	no, its effect set is foreign
 std/database/sqlite.vyrn	sqlite3_column_count	no, it calls the extern `sqlite3_column_count$c`	no, its effect set is foreign
-std/database/sqlite.vyrn	sqlite3_column_name	no, it calls the extern `sqlite3_column_name$c`	no, its effect set is alloc, foreign
+std/database/sqlite.vyrn	sqlite3_column_name	no, it calls the extern `sqlite3_column_name$c`	no, its effect set is alloc, foreign, trap
 std/database/sqlite.vyrn	sqlite3_column_type	no, it calls the extern `sqlite3_column_type$c`	no, its effect set is foreign
 std/database/sqlite.vyrn	sqlite3_column_int64	no, it calls the extern `sqlite3_column_int64$c`	no, its effect set is foreign
 std/database/sqlite.vyrn	sqlite3_column_double	no, it calls the extern `sqlite3_column_double$c`	no, its effect set is foreign
@@ -5776,6 +5776,77 @@ std/files/safe-writes.vyrn	writeAtomicTemp	yes	no, its effect set is alloc, fs-w
 std/files/safe-writes.vyrn	tempName	yes	no, its effect set is alloc
 std/files/safe-writes.vyrn	wordOf	no, it calls `loadFile`, which is not trap-free	no, its effect set is alloc, fs-read
 std/files/safe-writes.vyrn	loadFile	no, it calls a function value	no, its effect set is alloc, fs-read
+std/foreign.vyrn	outputFile	yes	no, the result is String, no integer, Float32, Bool, record of them or read array of either
+std/foreign.vyrn	inputFolder	yes	no, the result is String, no integer, Float32, Bool, record of them or read array of either
+std/foreign.vyrn	usedFiles	yes	no, the result is String, no integer, Float32, Bool, record of them or read array of either
+std/foreign.vyrn	sharedFolder	yes	no, the result is String, no integer, Float32, Bool, record of them or read array of either
+std/foreign.vyrn	slots	yes	no, `a` is Argument, no integer, Float32, Bool, record of them or read array of either
+std/foreign.vyrn	passed	yes	no, its effect set is alloc
+std/foreign.vyrn	answered	yes	no, `c` is ForeignCall, no integer, Float32, Bool, record of them or read array of either
+std/foreign.vyrn	returnsIt	yes	no, `r` is Returned, no integer, Float32, Bool, record of them or read array of either
+std/foreign.vyrn	place	yes	no, `r` is Returned, no integer, Float32, Bool, record of them or read array of either
+std/foreign.vyrn	floatBits	yes	no, `kind` is ScalarKind, no integer, Float32, Bool, record of them or read array of either
+std/foreign.vyrn	under	no, it keeps an index check	no, its effect set is alloc
+std/foreign.vyrn	named	yes	no, its effect set is alloc
+std/foreign.vyrn	built	no, it calls `list`, which is not trap-free	no, its effect set is alloc
+std/foreign.vyrn	refusedLibrary	yes	no, its effect set is alloc
+std/foreign.vyrn	refusedAt	yes	no, its effect set is alloc
+std/foreign.vyrn	part	yes	no, its effect set is alloc
+std/foreign.vyrn	list	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+std/foreign/c.vyrn	library	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, fs-read, trap
+std/foreign/c.vyrn	steps	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, trap
+std/foreign/c.vyrn	foreign	yes	no, its effect set is alloc
+std/foreign/c.vyrn	returned	yes	no, its effect set is alloc
+std/foreign/c.vyrn	isByte	yes	no, `kind` is PlaceKind, no integer, Float32, Bool, record of them or read array of either
+std/foreign/c.vyrn	paths	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, trap
+std/foreign/c.vyrn	compiled	yes	no, its effect set is alloc
+std/foreign/c.vyrn	joined	yes	no, its effect set is alloc
+std/foreign/c.vyrn	strict	yes	no, its effect set is alloc
+std/foreign/c.vyrn	checked	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, trap
+std/foreign/c.vyrn	checkedMember	yes	no, its effect set is alloc
+std/foreign/c.vyrn	written	no, it calls `quoted`, which is not trap-free	no, its effect set is alloc, trap
+std/foreign/c.vyrn	calledBack	yes	no, its effect set is alloc
+std/foreign/c.vyrn	present	yes	no, its effect set is alloc
+std/foreign/c.vyrn	numbersOf	yes	no, its effect set is alloc
+std/foreign/c.vyrn	carried	yes	no, its effect set is alloc
+std/foreign/c.vyrn	entry	yes	no, its effect set is alloc
+std/foreign/c.vyrn	made	yes	no, its effect set is alloc
+std/foreign/c.vyrn	text	yes	no, its effect set is alloc
+std/foreign/c.vyrn	Body.holdsNul	yes	no, its effect set is alloc
+std/foreign/c.vyrn	Body.arg	yes	no, its effect set is alloc
+std/foreign/c.vyrn	spelled	yes	no, its effect set is alloc
+std/foreign/c.vyrn	lent	yes	no, its effect set is alloc
+std/foreign/c.vyrn	array	yes	no, its effect set is alloc
+std/foreign/c.vyrn	quoted	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+std/foreign/rust.vyrn	library	no, it keeps an index check	no, its effect set is alloc, fs-read, trap
+std/foreign/rust.vyrn	steps	no, it calls `Array.any`, which is not trap-free	no, its effect set is alloc, trap
+std/foreign/rust.vyrn	names	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+std/foreign/rust.vyrn	system	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	last	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	moduleOf	no, it keeps an index check	no, its effect set is alloc, trap
+std/foreign/rust.vyrn	refused	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	unowned	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	declared	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, trap
+std/foreign/rust.vyrn	typed	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	checked	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	written	no, it calls `quoted`, which is not trap-free	no, its effect set is alloc, trap
+std/foreign/rust.vyrn	crossings	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	entry	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	made	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	isNothing	yes	no, `r` is Returned, no integer, Float32, Bool, record of them or read array of either
+std/foreign/rust.vyrn	put	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	Body.arg	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	calledBack	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	numbersOf	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	carried	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	pointer	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	scalar	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	bits	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	spelled	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	placed	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	snake	yes	no, its effect set is alloc
+std/foreign/rust.vyrn	quoted	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+std/foreign/rust.vyrn	Option.eq	yes	no, `self` is Option<String>, no integer, Float32, Bool, record of them or read array of either
 std/generator/checked-code.vyrn	digit	yes	yes, packed UInt8
 std/generator/checked-code.vyrn	translation	yes	no, its effect set is alloc
 std/generator/checked-code.vyrn	refused	yes	no, its effect set is alloc
@@ -6174,6 +6245,7 @@ std/gpu/spirv.vyrn	UNIFORM_CONSTANT	yes	yes, emulated Int64
 std/gpu/spirv.vyrn	NON_UNIFORM	yes	yes, emulated Int64
 std/gpu/spirv.vyrn	ANY_INDEX	yes	yes, emulated Int64
 std/gpu/spirv.vyrn	ANY_PICTURE	yes	yes, emulated Int64
+std/gpu/spirv.vyrn	ANY_LENGTH	yes	yes, emulated Int64
 std/gpu/spirv.vyrn	SLOPE_Y	yes	yes, emulated Int64
 std/gpu/spirv.vyrn	KILL	yes	yes, emulated Int64
 std/gpu/spirv.vyrn	SQRT	yes	yes, emulated Int64
@@ -6206,8 +6278,8 @@ std/gpu/spirv.vyrn	noStage	yes	no, its effect set is alloc
 std/gpu/spirv.vyrn	put	yes	no, its effect set is alloc
 std/gpu/spirv.vyrn	text	yes	no, its effect set is alloc
 std/gpu/spirv.vyrn	joined	yes	no, its effect set is alloc
-std/gpu/spirv.vyrn	unsigned	yes	no, the value of line 353 is Kind, no integer, Float32, Bool, record of them or read array of either
-std/gpu/spirv.vyrn	int64	yes	no, the value of line 357 is Kind, no integer, Float32, Bool, record of them or read array of either
+std/gpu/spirv.vyrn	unsigned	yes	no, the value of line 354 is Kind, no integer, Float32, Bool, record of them or read array of either
+std/gpu/spirv.vyrn	int64	yes	no, the value of line 358 is Kind, no integer, Float32, Bool, record of them or read array of either
 std/gpu/spirv.vyrn	bitsOf	yes	no, `kind` is Kind, no integer, Float32, Bool, record of them or read array of either
 std/gpu/spirv.vyrn	heldBits	yes	no, `kind` is Kind, no integer, Float32, Bool, record of them or read array of either
 std/gpu/spirv.vyrn	signed	yes	no, `kind` is Kind, no integer, Float32, Bool, record of them or read array of either
@@ -6336,7 +6408,6 @@ std/gpu/spirv.vyrn	bytesOf	yes	no, its effect set is alloc
 std/gpu/spirv.vyrn	MOST_READ	yes	yes, emulated Int64
 std/gpu/spirv.vyrn	REPORTS	yes	yes, emulated Int64
 std/gpu/spirv.vyrn	PATCH	yes	yes, emulated Int64
-std/gpu/spirv.vyrn	MOST_PICTURES	yes	yes, emulated Int64
 std/gpu/spirv.vyrn	isScene	no, it keeps an index check	no, its effect set is alloc
 std/gpu/spirv.vyrn	give	no, it keeps an index check	no, its effect set is alloc
 std/gpu/spirv.vyrn	between	yes	no, `kind` is Kind, no integer, Float32, Bool, record of them or read array of either
@@ -6670,14 +6741,14 @@ std/graphics/window.vyrn	Window.id	yes	yes, emulated Int64
 std/graphics/window.vyrn	Window.size	no, it calls `vyrn_window_tell`, which is not trap-free	no, its effect set is foreign
 std/graphics/window.vyrn	Window.scale	no, it calls `vyrn_window_tell`, which is not trap-free	no, its effect set is foreign
 std/graphics/window.vyrn	Window.show	no, it calls `vyrn_window_show`, which is not trap-free	no, its effect set is foreign
-std/graphics/window.vyrn	Window.setTitle	no, it calls `vyrn_window_title`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/graphics/window.vyrn	Window.setTitle	no, it calls `vyrn_window_title`, which is not trap-free	no, its effect set is foreign
 std/graphics/window.vyrn	Window.setFullScreen	no, it calls `vyrn_window_full`, which is not trap-free	no, its effect set is foreign
 std/graphics/window.vyrn	Window.setIcon	no, it calls `vyrn_window_icon`, which is not trap-free	no, its effect set is foreign
 std/graphics/window.vyrn	Window.setTyping	no, it calls `vyrn_window_typing`, which is not trap-free	no, its effect set is foreign
 std/graphics/window.vyrn	Window.setCaret	no, it calls `vyrn_window_caret`, which is not trap-free	no, its effect set is foreign
 std/graphics/window.vyrn	Window.askFiles	no, it calls `vyrn_window_ask`, which is not trap-free	no, its effect set is alloc, foreign, trap
 std/graphics/window.vyrn	Window.askSave	no, it calls `vyrn_window_ask`, which is not trap-free	no, its effect set is alloc, foreign, trap
-std/graphics/window.vyrn	Window.askFolder	no, it calls `vyrn_window_ask`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/graphics/window.vyrn	Window.askFolder	no, it calls `vyrn_window_ask`, which is not trap-free	no, its effect set is foreign
 std/graphics/window.vyrn	flat	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 std/graphics/window.vyrn	listed	no, it calls `flat`, which is not trap-free	no, its effect set is alloc, trap
 std/graphics/window.vyrn	marked	no, it calls `flat`, which is not trap-free	no, its effect set is alloc, trap
@@ -6695,17 +6766,17 @@ std/graphics/window.vyrn	codeOf	yes	no, its effect set is alloc, module-state
 std/graphics/window.vyrn	keyOf	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/graphics/window.vyrn	setPointerShape	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is foreign, module-state
 std/graphics/window.vyrn	isDark	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is foreign
-std/graphics/window.vyrn	copyText	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/graphics/window.vyrn	copyText	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is foreign
 std/graphics/window.vyrn	pastedText	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is alloc, foreign, trap
 std/graphics/window.vyrn	vyrn_window_start	no, it calls the extern `vyrn_window_start$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_error	no, it calls the extern `vyrn_window_error$c`	no, its effect set is alloc, foreign, trap
-std/graphics/window.vyrn	vyrn_window_open	no, it calls the extern `vyrn_window_open$c`	no, its effect set is alloc, foreign, trap
+std/graphics/window.vyrn	vyrn_window_open	no, it calls the extern `vyrn_window_open$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_close	no, it calls the extern `vyrn_window_close$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_show	no, it calls the extern `vyrn_window_show$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_native	no, it calls the extern `vyrn_window_native$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_keep	no, it calls the extern `vyrn_window_keep$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_tell	no, it calls the extern `vyrn_window_tell$c`	no, its effect set is foreign
-std/graphics/window.vyrn	vyrn_window_title	no, it calls the extern `vyrn_window_title$c`	no, its effect set is alloc, foreign, trap
+std/graphics/window.vyrn	vyrn_window_title	no, it calls the extern `vyrn_window_title$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_full	no, it calls the extern `vyrn_window_full$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_typing	no, it calls the extern `vyrn_window_typing$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_caret	no, it calls the extern `vyrn_window_caret$c`	no, its effect set is foreign
@@ -6716,13 +6787,13 @@ std/graphics/window.vyrn	vyrn_window_path	no, it calls the extern `vyrn_window_p
 std/graphics/window.vyrn	vyrn_window_pads	no, it calls the extern `vyrn_window_pads$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_rumble	no, it calls the extern `vyrn_window_rumble$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_tilts	no, it calls the extern `vyrn_window_tilts$c`	no, its effect set is foreign
-std/graphics/window.vyrn	vyrn_window_ask	no, it calls the extern `vyrn_window_ask$c`	no, its effect set is alloc, foreign, trap
-std/graphics/window.vyrn	vyrn_window_tray	no, it calls the extern `vyrn_window_tray$c`	no, its effect set is alloc, foreign, trap
-std/graphics/window.vyrn	vyrn_window_tray_menu	no, it calls the extern `vyrn_window_tray_menu$c`	no, its effect set is alloc, foreign, trap
+std/graphics/window.vyrn	vyrn_window_ask	no, it calls the extern `vyrn_window_ask$c`	no, its effect set is foreign
+std/graphics/window.vyrn	vyrn_window_tray	no, it calls the extern `vyrn_window_tray$c`	no, its effect set is foreign
+std/graphics/window.vyrn	vyrn_window_tray_menu	no, it calls the extern `vyrn_window_tray_menu$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_tray_end	no, it calls the extern `vyrn_window_tray_end$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_cursor	no, it calls the extern `vyrn_window_cursor$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_dark	no, it calls the extern `vyrn_window_dark$c`	no, its effect set is foreign
-std/graphics/window.vyrn	vyrn_window_copy	no, it calls the extern `vyrn_window_copy$c`	no, its effect set is alloc, foreign, trap
+std/graphics/window.vyrn	vyrn_window_copy	no, it calls the extern `vyrn_window_copy$c`	no, its effect set is foreign
 std/graphics/window.vyrn	vyrn_window_paste	no, it calls the extern `vyrn_window_paste$c`	no, its effect set is alloc, foreign, trap
 std/graphics/window.vyrn	WindowError.toString	yes	no, its effect set is alloc
 std/graphics/window.vyrn	Window.release	no, it calls `vyrn_window_close`, which is not trap-free	no, its effect set is foreign
@@ -7944,15 +8015,17 @@ std/runtime.vyrn	boolStr	yes	yes, native
 std/runtime.vyrn	trapV	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	stop	no, it calls `panic`	no, `says` is String, no integer, Float32, Bool, record of them or read array of either
 std/runtime.vyrn	trapAt	no, it calls `loadAddr`	no, it calls `loadAddr`
-std/runtime/c.vyrn	textForC	no, it calls `panic`	no, its effect set is alloc, trap
-std/runtime/c.vyrn	bytesForC	no, it calls `textForC`, which is not trap-free	no, its effect set is alloc, trap
-std/runtime/c.vyrn	bytesFromC	no, it keeps a where clause check	no, its effect set is alloc, foreign
-std/runtime/c.vyrn	textFromC	no, it calls `panic`	no, its effect set is alloc, foreign, trap
-std/runtime/c.vyrn	needPointer	no, it calls `panic`	no, its effect set is alloc, trap
-std/runtime/c.vyrn	needBytesFromC	no, it calls `needPointer`, which is not trap-free	no, its effect set is alloc, foreign, trap
-std/runtime/c.vyrn	needTextFromC	no, it calls `needPointer`, which is not trap-free	no, its effect set is alloc, foreign, trap
-std/runtime/c.vyrn	vyrn_text_length	no, it calls the extern `vyrn_text_length$c`	no, its effect set is foreign
-std/runtime/c.vyrn	vyrn_text_copy	no, it calls the extern `vyrn_text_copy$c`	no, its effect set is foreign
+std/runtime/foreign-work.vyrn	calledAside	no, it keeps an index check	no, its effect set is alloc, waits
+std/runtime/foreign-work.vyrn	begin	no, it calls `holdOn`, which is not trap-free	no, its effect set is alloc, module-state, waits
+std/runtime/foreign-work.vyrn	ended	no, it calls `letGo`, which is not trap-free	no, its effect set is alloc, module-state, waits
+std/runtime/foreign-work.vyrn	vyrn_fail	no, it calls the extern `vyrn_fail$c`	no, its effect set is foreign
+std/runtime/foreign.vyrn	takenText	no, it calls `panic`	no, its effect set is alloc, foreign, trap
+std/runtime/foreign.vyrn	lentText	no, it calls `panic`	no, its effect set is alloc, foreign, trap
+std/runtime/foreign.vyrn	givenText	no, it calls `vyrn_give`, which is not trap-free	no, its effect set is alloc, foreign
+std/runtime/foreign.vyrn	vyrn_take	no, it calls the extern `vyrn_take$c`	no, its effect set is foreign
+std/runtime/foreign.vyrn	vyrn_give	no, it calls the extern `vyrn_give$c`	no, its effect set is foreign
+std/runtime/foreign.vyrn	lent	no, it calls `taken`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/runtime/foreign.vyrn	taken	no, it calls `store64`	no, its effect set is alloc, foreign, trap
 std/runtime/host-fields.vyrn	field	yes	no, its effect set is alloc
 std/runtime/host-fields.vyrn	packed	yes	no, its effect set is alloc
 std/runtime/host-fields.vyrn	spanAt	no, it keeps an index check	no, the value of line 34 is Option<Span>, no integer, Float32, Bool, record of them or read array of either
@@ -8141,6 +8214,9 @@ std/task.vyrn	stateOf	no, it keeps an index check	no, its effect set is module-s
 std/task.vyrn	watch	no, it keeps an index check	no, its effect set is module-state
 std/task.vyrn	forget	no, it calls `leave`, which is not trap-free	no, its effect set is alloc, module-state
 std/task.vyrn	stop	no, it keeps an index check	no, its effect set is alloc, module-state, trap
+std/task.vyrn	held	no, it keeps an index check	no, its effect set is module-state
+std/task.vyrn	holdOn	no, it keeps an index check	no, its effect set is alloc, module-state, waits
+std/task.vyrn	letGo	no, it keeps an index check	no, its effect set is alloc, module-state, waits
 std/task.vyrn	stopNow	no, it keeps an index check	no, its effect set is alloc, module-state, trap
 std/task.vyrn	ownStep	no, it calls `hang`, which is not trap-free	no, its effect set is alloc, module-state, waits
 std/task.vyrn	waitFor	no, it keeps an index check	no, its effect set is alloc, module-state

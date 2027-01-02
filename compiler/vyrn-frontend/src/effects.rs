@@ -36,7 +36,7 @@ pub enum Effect {
     /// A host function imported by name is called. No atom: the
     /// caller resolves an `extern fn` declaration to it.
     Extern,
-    /// A C function is called. No atom, as [`Effect::Extern`].
+    /// A foreign function is called. No atom, as [`Effect::Extern`].
     Foreign,
     /// A stream is handed to the serving host.
     Socket,
@@ -138,7 +138,7 @@ impl Effect {
             Effect::Clock => "reads the clock",
             Effect::Random => "reads entropy",
             Effect::Extern => "calls a host function",
-            Effect::Foreign => "calls a C function",
+            Effect::Foreign => "calls a function of another language",
             Effect::Socket => "opens a network socket",
             Effect::ModuleState => "uses module state",
             Effect::Trap => "may trap",
@@ -365,7 +365,10 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
         Some(Effect::Net) => "makes an outbound request".to_string(),
         Some(Effect::Socket) => "opens a network socket".to_string(),
         Some(Effect::Foreign) => {
-            format!("calls the C function `{}`", crate::foreign::spoken(name))
+            format!(
+                "calls the foreign function `{}`",
+                crate::foreign::spoken(name)
+            )
         }
         Some(Effect::Process) => "runs programs or takes signals".to_string(),
         Some(e @ (Effect::Device | Effect::Lane)) => e.does().to_string(),

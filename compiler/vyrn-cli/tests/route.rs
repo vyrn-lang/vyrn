@@ -323,7 +323,7 @@ fn a_damaged_native_cache_entry_is_rebuilt() {
     let fresh = Fresh::new("route-native-cache");
     let want = fresh.prints(&path);
     let part = fresh.parts().pop_first().unwrap();
-    for name in ["wasm-rt-mem-impl.o", part.as_str()] {
+    for name in ["wasm-rt-impl.o", part.as_str()] {
         let entry = fresh.cache().join(name);
         // A COFF object carries its build time, so a rebuild matches in length only.
         let whole = std::fs::read(&entry).unwrap();
@@ -513,6 +513,37 @@ fn main() -> Int64 {
             .arg(&exe);
         assert_eq!(prints(few.env("VYRN_WORKERS", "64")), want);
     }
+}
+
+/// The division ends the program on each way, so the arm of the `parallel` loop that starts
+/// threads stands at the end of the function. It goes on to the `print`, as the other arm does.
+#[test]
+fn a_quick_build_comes_back_from_an_arm_it_set_aside() {
+    if vyrn_x64::target::Arch::HERE.is_none() {
+        eprintln!("SKIP: vyrn-x64 writes no program for this machine");
+        return;
+    }
+    let dir = scratch("quick-aside");
+    let path = dir.join("aside.vyrn");
+    std::fs::write(
+        &path,
+        "import { print } from \"std/io\"
+import { Cpu, Kernels } from \"std/gpu/kernels\"
+
+fn main() -> Int64 {
+    let mut a: Array<Int64> = [1]
+    let none = a.length - 1
+    parallel i in Cpu.threads().lanes(a.length) {
+        a[i] = 3
+    }
+    print(a)
+    print(3 % none)
+    return 0
+}
+",
+    )
+    .unwrap();
+    quick_build_is_whole(&path);
 }
 
 /// Builds the program at `path` with `--quick` and holds it against `vyrn run`. Returns the

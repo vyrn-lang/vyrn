@@ -9,7 +9,7 @@
 /// number of a stated width converts: `p + Addr(n)`. `std/runtime/address` decides
 /// the width of each.
 
-export module to "std/runtime", "std/task", "std/parallel", "std/allocators", "std/parallel/turns"
+export module to "std/runtime", "std/runtime/foreign", "std/task", "std/parallel", "std/allocators", "std/parallel/turns"
 
 import { Addr, UAddr } from "std/runtime/address"
 

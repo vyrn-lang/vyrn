@@ -387,8 +387,9 @@ Clang compiles the program in these cases:
 - The program uses something that `vyrn-x64` does not know yet, or the machine is another
   one. The build then says why.
 
-If a project has C libraries of its own, clang compiles and links those. On Linux the
-program's own code comes from `vyrn-x64` even then.
+If a project has libraries of its own in another language, clang links them with the host,
+or `cc` if the machine has no clang. The program's own code comes from `vyrn-x64` even then,
+and that link is kept for the next build.
 
 With `--quick`, every runtime check stays, so no time goes into proving that one can go.
 The build takes less time, and the program runs a little slower. Theorems and contracts
@@ -881,42 +882,76 @@ policy.
 | `inputs` | globs naming the generator inputs the editor sends the language server, beside the `.vyx` files the VS Code extension sends |
 | `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/generator/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, the path of an svg relative to the manifest, which the playground shows on the files it reads (see The playground). A relative module or an icon that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
 | `proved` | globs naming the modules where every check must be proved (language.md, Proofs); `vyrn check`, `build`, `run`, `why` and the editor read it, and no flag replaces it |
-| `c` | the C libraries an `extern "name"` declaration may name (below) |
+| `libraries` | the libraries of other languages that an `extern "name"` declaration may name (below) |
 
-A C library is an object of string arrays under its name:
+A library is an object under its name. `by` names the module that builds it, and every other
+key is a string or an array of strings that this module reads:
 
 ```json
-"c": {
-  "sqlite3": { "headers": ["sqlite3.h", "bind.h"], "include": ["c"], "sources": ["c/bind.c"], "link": ["sqlite3"] }
+"libraries": {
+  "sqlite3": { "by": "std/foreign/c", "headers": ["sqlite3.h", "bind.h"], "include": ["c"], "sources": ["c/bind.c"], "link": ["sqlite3"] }
 }
 ```
 
-`headers` are included in order and declare what the program calls. `sources`
+These are the keys of `std/foreign/c`, which builds C. `headers` are included in order and declare what the program calls. `sources`
 are C files compiled into the program. `include` and `search` are directories
 for headers and libraries, `link` holds names as `-l` takes them, and `define`
 holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
-Only the root project's `c` counts.
+Only the root project's `libraries` counts.
 
-A dependency that has its own C describes it in the `vyrn.json` of its
-directory. The root project allows it by name with `from`, the path of that
-directory:
+A Rust library names its crates:
 
 ```json
-"c": { "sqlite3": { "from": "libs/sqlite" } }
+"libraries": {
+  "regex": { "by": "std/foreign/rust", "crate": "regex@1.13", "sources": ["rust/spans.rs"] }
+}
 ```
 
-An array beside `from` replaces the dependency's own. `from` cannot name a
-remote import, and the entry it names has no `from` itself.
+`crate` holds each crate with its version as Cargo takes it, or with a folder, as in
+`mine@./rust`. `sources` are Rust files of the project, each a module whose public functions the
+program can call too. `use` brings in more paths, such as `regex::bytes::Regex`: the public items
+at the top of a crate are there without one. `features` turns on features of the first crate, or
+of another one as in `tokio/net`, and `link` is as for C. It needs Cargo and clang on `PATH`.
+
+The first build writes `<library>.cargo.lock` beside `vyrn.json`, which pins every crate by version
+and hash. Commit it. To take newer versions, delete it.
+
+`by` may name a module of the project, such as `"./zig"`, so a project can add a language.
+Such a module exports `gen fn library(lib: ForeignLibrary) -> Translation`, and `std/foreign`
+says what it gets and what it answers: the commands that build the library. They run on your
+machine, so name only a module you trust.
+
+A dependency that has such a library describes it in the `vyrn.json` of its
+directory. The root project allows it by name with `from`, the path of that
+directory or its place in a GitHub repository:
+
+```json
+"libraries": {
+    "sqlite3": { "from": "libs/sqlite" },
+    "box3d": { "from": "github:someone/vyrn-box3d@v1.2/lib" }
+}
+```
+
+A key beside `from` replaces the dependency's own. The entry `from` names has no
+`from` itself.
+
+`github:owner/repo@ref/directory` names a directory, and without one the whole repository.
+The first command that reads the manifest fetches its files with `git` and pins their commit and
+hash in `vyrn.lock`, so a tag that moves changes nothing until `vyrn update <library>`. The
+sources, the headers and what they include must all be in that directory. Files of a git
+submodule are not fetched. The pin covers the library's files only: a module of the package is an
+import of its own.
+Building a library runs the commands its module answers, so name only a package you trust.
 
 `page` is `true` if a web page gives the library's functions in JavaScript. A module for
 a page may then call them, and `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or
-takes the functions from its option `c`.
+takes the functions from its option `libraries`. None of them may have `effects waits`.
 
-`on` holds what differs by host: an object of these arrays under `linux`,
-`macos` or `windows`. An array there replaces the library's own on that host.
+`on` holds what differs by host: an object of these keys under `linux`,
+`macos` or `windows`. A key there replaces the library's own on that host.
 
 ```json
-"sqlite3": { "headers": ["bind.h"], "link": ["sqlite3"], "on": { "windows": { "link": ["winsqlite3"] } } }
+"sqlite3": { "by": "std/foreign/c", "headers": ["bind.h"], "link": ["sqlite3"], "on": { "windows": { "link": ["winsqlite3"] } } }
 ```
 
 An unknown tool name under `toolchain` is refused and the error lists the known
@@ -939,7 +974,8 @@ the `std/` directory near the executable. A remote import is one of:
 ### `vyrn.lock`, the cache and `vendor`
 
 The first load of a remote fetches it with `curl` and writes a pin to
-`vyrn.lock`: one tab-separated line of specifier, immutable URL and sha256. Every later load verifies the sha256. Only `vyrn update` changes a
+`vyrn.lock`: one tab-separated line of specifier, immutable URL and sha256. A library's `from` is
+pinned the same way, with the hash of the archive that `git archive` writes. Every later load verifies the sha256. Only `vyrn update` changes a
 pin.
 
 - `~/.vyrn/cache/sha256/<hex>`: the per-user module cache, content-addressed.
@@ -958,18 +994,18 @@ pin.
   header, and the objects of the client and of its roots. The programs' objects
   keep to 256 MB, least recently used first, and a directory no build uses for
   seven days is removed. Safe to delete; the next `vyrn build` refills it.
-- `~/.vyrn/cache/c/<key>/`: the objects of a program's C libraries and the
-  shared library `vyrn run` loads, for one clang. A changed header or source
-  compiles its object again. A directory no build uses for seven days is
+- `~/.vyrn/cache/foreign/<key>/`: the objects of a program's libraries of other
+  languages and the shared library `vyrn run` loads, for one tool such as clang. A
+  changed header or source builds its object again. A directory no build uses for seven days is
   removed.
-- `~/.vyrn/tools/<sha>/`: downloaded toolchain archives.
+- `~/.vyrn/tools/<sha>/`: unpacked toolchain archives and packages of libraries.
 
 Commands:
 
 - `vyrn add <specifier> [--name alias]`: fetches the module (so a typo fails
   at once), pins it, and adds it to `dependencies`. The alias defaults to the
   file stem.
-- `vyrn update [alias]`: re-resolves one dependency or tool, or all of them.
+- `vyrn update [alias]`: re-resolves one dependency, library or tool, or all of them.
   `--locked` reads through the existing pins and never writes the lock; CI
   acquires its tools this way.
 - `vyrn vendor`: copies every locked blob into `vyrn_vendor/`. `--check`

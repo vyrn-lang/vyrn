@@ -765,7 +765,7 @@ pub struct LoadOptions {
     pub runs: Runs,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
     pub proved: crate::manifest::Proved,
-    /// The C libraries the manifest names.
+    /// The foreign libraries the manifest names.
     pub libraries: Vec<String>,
     /// Whether the program keeps its projection expansions: a compile passes
     /// [`crate::project::Expansions::shared`]. Each load gives its program a table of its
@@ -7395,12 +7395,19 @@ fn resolve_aliases(
         (renames.entry(target.to_string()).or_default()).insert(name.to_string(), fresh);
     };
 
-    // The passes after the link know a builtin and an intrinsic by its name alone, so
-    // every other declaration of such a name is renamed apart from it. An extern keeps
-    // its spelling, the host's, and the checker refuses it (`checker::reserved`).
+    // The passes after the link know a builtin, an intrinsic and a projection by its name
+    // alone, so every other declaration of such a name is renamed apart from it. An extern
+    // keeps its spelling, the host's, and the checker refuses it (`checker::reserved`).
+    let projections: QuickSet<&str> = (modules.iter().flat_map(|m| m.program.impls.iter()))
+        .flat_map(|i| i.places.iter().map(|f| f.name.as_str()))
+        .collect();
     for m in modules.iter().filter(|m| m.injected.is_none()) {
         for d in decls(&m.program).filter(|d| !d.injected && !d.is_extern) {
-            if crate::prelude::builtin(d.name).is_some() || intrinsic_names.contains(d.name) {
+            let projection = || d.kind == DeclKind::Fn && projections.contains(d.name);
+            if crate::prelude::builtin(d.name).is_some()
+                || intrinsic_names.contains(d.name)
+                || projection()
+            {
                 rename_apart(&mut foreign_renames, &m.key, d.name);
             }
         }
@@ -8278,6 +8285,104 @@ crate::body_scope_descent!(
     mut
 );
 
+/// Writes each generic function used as a value as a lambda that calls it, `xs.map(sin)` as
+/// `xs.map(x -> sin(x))`: a value has one signature, and a lambda takes its own from the context.
+/// A function that reads not all its parameters stays, and the checker refuses it as a value.
+fn call_generic_values(p: &mut Program) {
+    let fits = |f: &&Function| {
+        !(f.type_params.is_empty() || f.is_gen || f.is_extern || f.caller_line)
+            && (f.params.iter()).all(|q| {
+                q.capability == Capability::Read
+                    && q.clause.is_none()
+                    && !matches!(q.ty, Type::Fn(..))
+            })
+    };
+    let generic: QuickMap<&str, &Function> = (p.functions.iter().filter(fits))
+        .map(|f| (f.name.as_str(), f))
+        .collect();
+    if generic.is_empty() {
+        return;
+    }
+    // Most programs name none, and then no body is walked with its scopes.
+    let mut named: QuickMap<String, (usize, bool)> = QuickMap::default();
+    let mut look = |e: &Expr| {
+        if let Expr::Var { name, .. } = e {
+            if let Some(f) = generic.get(name.as_str()) {
+                named.insert(name.to_string(), (f.params.len(), f.writes_await()));
+            }
+        }
+        true
+    };
+    // The clause of a function about itself runs nothing and names it ([`crate::ast::claim_name`]).
+    let runs = |f: &Function| crate::ast::claimed(&f.name).is_none();
+    let written = (p.functions.iter().filter(|f| runs(f))).filter_map(|f| f.body.written());
+    let tests = (p.tests.iter().map(|t| &t.body)).chain(p.benches.iter().map(|b| &b.body));
+    written.chain(tests).for_each(|b| each_expr(b, &mut look));
+    (p.globals.iter()).for_each(|g| each_expr_in(&g.init, &mut look));
+    if named.is_empty() {
+        return;
+    }
+    let mut v = GenericValues(named);
+    for f in p.functions.iter_mut().filter(|f| runs(f)) {
+        let params = f.params.iter().filter(|q| v.shadows(&q.name));
+        let mut locals = params.map(|q| q.name.to_string()).collect();
+        if let Some(b) = f.body.written_mut() {
+            body_block_mut(b, &mut locals, &mut v);
+        }
+    }
+    let tests =
+        (p.tests.iter_mut().map(|t| &mut t.body)).chain(p.benches.iter_mut().map(|b| &mut b.body));
+    tests.for_each(|b| body_block_mut(b, &mut QuickSet::default(), &mut v));
+    (p.globals.iter_mut()).for_each(|g| body_expr_mut(&mut g.init, &QuickSet::default(), &mut v));
+}
+
+/// The generic functions some body uses as a value, each with its number of parameters and whether
+/// it waits.
+struct GenericValues(QuickMap<String, (usize, bool)>);
+
+impl BodyVisitMut for GenericValues {
+    fn shadows(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
+    fn expr(&mut self, e: &mut Expr, locals: &QuickSet<String>) -> bool {
+        let (line, col) = (e.line(), e.col());
+        let Expr::Var { name, .. } = e else {
+            return true;
+        };
+        let Some((n, waits)) = self
+            .0
+            .get(name.as_str())
+            .filter(|_| !locals.contains(&**name))
+        else {
+            return true;
+        };
+        let names = (0..*n).map(|i| format!("{GENERIC_VALUE}{i}"));
+        let args = names.clone().map(|x| Expr::var(x, line)).collect();
+        let mut call = Expr::call(name.as_str(), args, line);
+        if let (Expr::Call { mark, .. }, true) = (&mut call, *waits) {
+            *mark = Mark::Await;
+        }
+        let params = names.map(|name| LambdaParam {
+            binder: Binder {
+                name,
+                line,
+                col: 0,
+                id: Id::NEW,
+            },
+            ty: None,
+        });
+        *e = Expr::Lambda {
+            params: params.collect(),
+            body: LambdaBody::Expr(Box::new(call)),
+            line,
+            col,
+            id: Id::NEW,
+        };
+        false
+    }
+}
+
 /// Resolves namespace-qualified references (`ns.member`) in one
 /// importing module to program-wide decl symbols. A namespace is a compile-time
 /// name, not a value: a bare use of it is an error.
@@ -8841,7 +8946,7 @@ fn link(
             d.speak(&spellings);
             errors.push(d);
         }
-        for imp in &m.program.impls {
+        for imp in m.program.impls.iter().filter(|i| !i.is_own()) {
             let (protocol, ty) = (&imp.protocol, &imp.ty);
             // A module that declares the protocol or the type is in its package.
             let own_type = |k: std::borrow::Cow<str>| {
@@ -8924,8 +9029,7 @@ fn link(
         for f in &m.program.functions {
             let Some(c) = &f.foreign else { continue };
             // std's own are in its manifest, which the build reads.
-            let named = !outside_std()
-                || (c.library != crate::foreign::HOST && opts.libraries.contains(&c.library));
+            let named = !outside_std() || opts.libraries.contains(&c.library);
             if crate::guard!(ForeignLibrary, !named) {
                 let rule = rule!(ForeignLibrary, library = c.library);
                 errors.push(load_error(&m.key, root_key, f.line, rule));
@@ -9402,7 +9506,9 @@ fn link(
             }
         }
         for imp in &m.program.impls {
-            check_name(&imp.protocol, imp.line, "protocol", &mut errors);
+            if !imp.is_own() {
+                check_name(&imp.protocol, imp.line, "protocol", &mut errors);
+            }
             type_heads(&imp.ty, &mut |n| {
                 check_name(n, imp.line, "type", &mut errors)
             });
@@ -9552,6 +9658,8 @@ fn link(
     program.module_hashes = module_hashes;
     program.unclosed = unclosed;
     crate::mock::weave(&mut program, &mut spellings)?;
+    // After the mocks, which name a function and take no value.
+    call_generic_values(&mut program);
     program.spellings = std::sync::Arc::new(spellings);
     program.homes = (homes.into_iter())
         .map(|(t, k)| (t.to_string(), k))

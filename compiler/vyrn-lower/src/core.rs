@@ -3053,6 +3053,17 @@ impl<'a> Builder<'a> {
         (self.program.impls.place(&rty, name)).map(|(_, f)| f)
     }
 
+    /// Whether `e` reads a place its owner keeps: one named in full, or one that a
+    /// projection yields, as `m.parts().a`.
+    fn yields_a_place(&self, e: &Expr) -> bool {
+        is_place_read(e)
+            || match e {
+                Expr::Field { expr, .. } => self.yields_a_place(expr),
+                Expr::Call { name, args, .. } => self.placed(name, args.first()).is_some(),
+                _ => false,
+            }
+    }
+
     fn projection(&self, name: &str) -> Option<&'a Function> {
         self.program
             .impls
@@ -5595,7 +5606,7 @@ impl<'a> Builder<'a> {
                             t
                         }
                     }
-                    _ if !*consuming && is_place_read(iter) && !self.forces(iter) => {
+                    _ if !*consuming && self.yields_a_place(iter) && !self.forces(iter) => {
                         // `for p in e.path`: the loop walks a container
                         // somebody else owns.
                         let place = self.place(iter, out)?;
@@ -14884,6 +14895,18 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 foreign: &foreign,
                 decls: own.proto.types(),
             };
+            // Per frame, whether no `await` of the root's can stand in it: the function around a
+            // call of another language is the compiler's.
+            let mut closed = foreign.clone();
+            for (i, frame) in judged.frames.iter().enumerate() {
+                let crosses = |c: &vyrn_frontend::effects::Call| {
+                    vyrn_frontend::foreign::is_crossing(&c.callee)
+                };
+                if frame.calls.iter().any(crosses) {
+                    closed[i] = true;
+                    frame.lambdas.iter().for_each(|k| closed[i + k] = true);
+                }
+            }
             // The waiting rules and the bounds of `effects` clauses over every frame, built,
             // served or alone. The memo keeps none of their refusals, because they read the
             // judgment.
@@ -14908,7 +14931,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 };
             let mut rules =
                 |i: usize, at: Waiting, f: &Option<vyrn_frontend::ast::Name>, body: &str| {
-                    for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                    for (line, rule) in judged.wait_rules(i, at, &closed) {
                         inside |= !foreign[i] && matches!(rule, Rule::AwaitInside { .. });
                         say(&mut waiting, file(f, body), (line, 0), rule);
                     }

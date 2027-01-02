@@ -1661,6 +1661,38 @@ pub enum Cand {
 }
 
 impl Body {
+    /// The function value that the body only passes its own parameters on to, in their order, as
+    /// `(x) -> f(x)` does. Such a lambda runs as `f` itself.
+    pub fn forwards(&self) -> Option<Name> {
+        let mut stmts = self.stmts.as_slice();
+        while let [St::Block { body, .. }] = stmts {
+            stmts = body;
+        }
+        let call = match stmts {
+            [St::Let(r, call), St::Return { value, .. }] if matches!(value, Some(Val::Name(v)) if v == r) => {
+                call
+            }
+            [St::Do { rhs, .. }] | [St::Do { rhs, .. }, St::Return { value: None, .. }] => rhs,
+            _ => return None,
+        };
+        let Rhs::Call {
+            kind: Callee::Value(f),
+            args,
+            awaits: None,
+            ..
+        } = call
+        else {
+            return None;
+        };
+        let captured = |n: &Name| self.names[n.index()].borrow_kind == Some(BorrowKind::Capture);
+        let own = self.params.iter().filter(|n| !captured(n));
+        let passed = args.iter().map(|(a, _)| match a {
+            Arg::Val(Val::Name(n)) => Some(n),
+            _ => None,
+        });
+        (self.params.contains(f) && captured(f) && passed.eq(own.map(Some))).then_some(*f)
+    }
+
     /// The check rows of this body and of its lambdas that a pass removed.
     pub fn checks_removed(&self) -> usize {
         let own = rows(&self.stmts)
