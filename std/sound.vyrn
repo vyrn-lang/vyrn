@@ -263,13 +263,13 @@ export protocol Effect {
 }
 
 /// A sound that a mixer took in.
-export type Clip = { n: Int64 }
+export type Clip = { mixer: Int64, n: Int64 }
 
 /// Sounds that share a volume, effects and a pause.
-export type Group = { n: Int64 }
+export type Group = { mixer: Int64, n: Int64 }
 
 /// A sound that plays, or has played.
-export type Playing = { id: Int64 }
+export type Playing = { mixer: Int64, id: Int64 }
 
 // What a program asks for, in order. Clips, groups and sounds have the numbers the mixer gave them.
 /// The samples of a clip at the mixer's rate, each a number.
@@ -326,12 +326,48 @@ export to "std/sound/speakers" type Change =
         | Stopped
 
 /// What the mixer knows of a sound that plays.
-type Known = { clip: Int64, group: Int64, repeat: Bool }
+type Known = { clip: Int64, group: Int64, repeat: Bool, speed: Float64 }
+
+/// Where in `changes` the last one is that sets the place, volume or speed of a sound, by its number,
+/// the place of a solid, by its, or the listener, by 0.
+type Latest = {
+    places: Map<Int64, Int64>,
+    volumes: Map<Int64, Int64>,
+    speeds: Map<Int64, Int64>,
+    solids: Map<Int64, Int64>,
+    listener: Map<Int64, Int64>,
+}
+
+fn noLatest() -> Latest {
+    return Latest { places: [:], volumes: [:], speeds: [:], solids: [:], listener: [:] }
+}
+
+/// Asks for `change`, in place of what was asked for the same thing since the engine last listened: a
+/// program that plays nothing may ask for years.
+fn replace(
+    changes: modify Array<Change>,
+    latest: modify Map<Int64, Int64>,
+    of: Int64,
+    change: consume Change,
+) {
+    if let Some(at) = latest[of] {
+        changes[at] = change
+    } else {
+        latest[of] = changes.length
+        changes.push(change)
+    }
+}
+
+/// The mixers made so far. Each has its number, and so has what belongs to it.
+let mut mixers = 0
 
 /// Plays sounds together. The speakers, or `take`, move it on.
 export type Mixer = {
     changes: Array<Change>,
+    latest: Latest,
     playing: Map<Int64, Known>,
+    /// Which of the program's mixers it is, from 1.
+    id: Int64,
     clips: Int64,
     /// Whether each group is paused.
     groups: Array<Bool>,
@@ -347,8 +383,8 @@ export type Mixer = {
     number: Int64,
 }
 
-/// The group of each sound that names no other.
-fn everything() -> Group { return Group { n: 0 } }
+/// The group of each sound that names no other, in every mixer.
+fn everything() -> Group { return Group { mixer: 0, n: 0 } }
 
 /// A volume the mixer can use.
 fn usable(volume: Float32) -> Float32 {
@@ -365,10 +401,13 @@ fn usableSpeed(speed: Float64) -> Float64 {
 
 impl Mixer {
     /// At most `most` sounds are mixed at once.
-    fn of(most: Int64 = 64) -> Mixer {
+    fn of(most: Int64 where value >= 1 = 64) -> Mixer {
+        mixers += 1
         return Mixer {
             changes: [],
+            latest: noLatest(),
             playing: [:],
+            id: mixers,
             clips: 0,
             groups: [false],
             voices: 0,
@@ -381,14 +420,14 @@ impl Mixer {
     }
 
     /// Takes a sound in, to play it any number of times. One of another rate than 48,000 is converted
-    /// here, which takes about 0.6 ms for a second of stereo.
+    /// here, so add long ones before the program needs them.
     fn add(modify self, sound: consume Sound) -> Clip {
         if sound.rate < 1 {
             panic("a sound has at least one sample a second")
         }
         self.changes.push(Added { rows: rowsOf(sound) })
         self.clips += 1
-        return Clip { n: self.clips - 1 }
+        return Clip { mixer: self.id, n: self.clips - 1 }
     }
 
     /// Gives the memory of a clip back. What still plays of it ends, and nothing plays it again.
@@ -397,7 +436,7 @@ impl Mixer {
         for id in self.playing.keys() {
             if let Some(known) = self.playing[id] {
                 if known.clip == n {
-                    self.stop(Playing { id: id })
+                    self.stop(Playing { mixer: self.id, id: id })
                 }
             }
         }
@@ -408,7 +447,7 @@ impl Mixer {
     fn group(modify self, volume: Float32 = 1.0) -> Group {
         self.changes.push(Grouped { volume: usable(volume) })
         self.groups.push(false)
-        return Group { n: self.groups.length - 1 }
+        return Group { mixer: self.id, n: self.groups.length - 1 }
     }
 
     fn setGroup(modify self, group: Group, volume: Float32) {
@@ -469,7 +508,13 @@ impl Mixer {
     /// Moves a sound. Call it once a frame for what moves. A sound without a place, such as a stream,
     /// gets one.
     fn move(modify self, playing: Playing, at: Vec3, going: Vec3 = [0.0, 0.0, 0.0]) {
-        self.changes.push(Moved { id: playing.id, at: usablePlace(at), going: usablePlace(going) })
+        let id = self.heard(playing)
+        replace(
+            self.changes,
+            self.latest.places,
+            id,
+            Moved { id: id, at: usablePlace(at), going: usablePlace(going) },
+        )
     }
 
     /// Says where the listener's head is and where it looks, and how fast it moves. With `headphones`
@@ -485,11 +530,12 @@ impl Mixer {
             self.eared = true
             self.changes.push(EarsSet { ears: recorded() })
         }
-        self.changes.push(Listened { hearer: Hearer {
+        let hearer = Hearer {
             head: pose(usablePlace(head.at), head.turn),
             going: usablePlace(going),
             headphones: headphones,
-        } })
+        }
+        replace(self.changes, self.latest.listener, 0, Listened { hearer: hearer })
     }
 
     /// Sends the sounds that have a place through `space` from now on: around its corners, through its
@@ -497,6 +543,8 @@ impl Mixer {
     /// passes the volume of a group and not its effects.
     fn goThrough(modify self, space: consume Space) {
         self.solids = space.walls.length
+        // A solid that moved is one of the space before.
+        self.latest = noLatest()
         self.changes.push(Entered { scout: Rays.of(space.walls), echoes: Echoes.of() })
     }
 
@@ -505,9 +553,8 @@ impl Mixer {
         if solid.n >= self.solids {
             panic("the solid is of another space")
         }
-        self.changes.push(Shifted {
-            shift: Shift { n: solid.n, at: pose(usablePlace(at.at), at.turn) },
-        })
+        let shift = Shift { n: solid.n, at: pose(usablePlace(at.at), at.turn) }
+        replace(self.changes, self.latest.solids, solid.n, Shifted { shift: shift })
     }
 
     fn start(
@@ -522,7 +569,12 @@ impl Mixer {
     ) -> Playing {
         let n = self.taken(clip)
         self.voices += 1
-        let known = Known { clip: n, group: self.known(group), repeat: repeat }
+        let known = Known {
+            clip: n,
+            group: self.known(group),
+            repeat: repeat,
+            speed: usableSpeed(speed),
+        }
         self.playing[self.voices] = known
         self.changes.push(Started { voice: Voice {
             id: self.voices,
@@ -543,7 +595,7 @@ impl Mixer {
             spot: spot,
             path: [],
         } })
-        return Playing { id: self.voices }
+        return Playing { mixer: self.id, id: self.voices }
     }
 
     /// Plays what `source` makes, such as the music of a file. It is made a little ahead of what is
@@ -561,7 +613,7 @@ impl Mixer {
         self.changes.push(Streamed { source: source })
         self.clips += 1
         return self.play(
-            Clip { n: self.clips - 1 },
+            Clip { mixer: self.id, n: self.clips - 1 },
             volume: volume,
             priority: priority,
             group: group,
@@ -569,24 +621,34 @@ impl Mixer {
     }
 
     fn setVolume(modify self, playing: Playing, volume: Float32) {
-        self.changes.push(Louder { id: playing.id, volume: usable(volume) })
+        let id = self.heard(playing)
+        replace(self.changes, self.latest.volumes, id, Louder { id: id, volume: usable(volume) })
     }
 
     /// Changes how fast and how high a sound plays.
     fn setSpeed(modify self, playing: Playing, speed: Float64) {
-        self.changes.push(Faster { id: playing.id, speed: usableSpeed(speed) })
+        let id = self.heard(playing)
+        if let Some(known) = self.playing[id] {
+            self.playing[id] = Known {
+                clip: known.clip,
+                group: known.group,
+                repeat: known.repeat,
+                speed: usableSpeed(speed),
+            }
+        }
+        replace(self.changes, self.latest.speeds, id, Faster { id: id, speed: usableSpeed(speed) })
     }
 
     /// Ends a sound, over `fade` so that it does not click.
     fn stop(modify self, playing: Playing, fade: Duration = Duration.millis(10)) {
         self.changes.push(Stopped {
-            id: playing.id,
+            id: self.heard(playing),
             blocks: Float32(fade.toMillis() * 48 / blockFrames()),
         })
     }
 
     /// Whether a sound has not ended yet. A sound that is paused, or that nobody hears, has not.
-    fn isPlaying(self, playing: Playing) -> Bool { return self.playing.has(playing.id) }
+    fn isPlaying(self, playing: Playing) -> Bool { return self.playing.has(self.heard(playing)) }
 
     /// How many sounds have not ended yet.
     fn count(self) -> Int64 { return self.playing.length }
@@ -618,14 +680,21 @@ impl Mixer {
     }
 
     fn taken(self, clip: Clip) -> Int64 {
-        if clip.n >= self.clips {
+        if clip.mixer != self.id {
             panic("the clip is of another mixer")
         }
         return clip.n
     }
 
+    fn heard(self, playing: Playing) -> Int64 {
+        if playing.mixer != self.id {
+            panic("the sound is of another mixer")
+        }
+        return playing.id
+    }
+
     fn known(self, group: Group) -> Int64 {
-        if group.n >= self.groups.length {
+        if group.mixer != self.id && group.mixer != 0 {
             panic("the group is of another mixer")
         }
         return group.n
@@ -654,6 +723,7 @@ export to "std/sound/speakers" fn rewritten(
 export to "std/sound/speakers" fn asked(mixer: modify Mixer) -> Array<Change> {
     let out = consume mixer.changes
     mixer.changes = []
+    mixer.latest = noLatest()
     return out
 }
 
@@ -672,10 +742,10 @@ export to "std/sound/speakers" fn forget(mixer: modify Mixer, ids: Array<Int64>)
     }
 }
 
-/// Whether a sound plays that ends by itself.
+/// Whether a sound plays that ends by itself. One at speed 0 stands still.
 export to "std/sound/speakers" fn unfinished(mixer: Mixer) -> Bool {
     for known in mixer.playing.values() {
-        if !known.repeat && !mixer.groups[known.group] {
+        if !known.repeat && known.speed > 0.0 && !mixer.groups[known.group] {
             return true
         }
     }
@@ -1696,4 +1766,29 @@ test "a value that is no number is silence, at any rate" {
         mixer.playAt(mixer.add(Sound.mono(rate, Array.filled(480, bad))), [0.0, 0.0, 1.0])
         assert(mixer.take(4800).all(x -> x == 0.0))
     }
+}
+
+test "a mixer that nobody plays remembers the last place of a sound and not each" {
+    let mut mixer = Mixer.of()
+    let clip = mixer.add(flat(0.5, 48000))
+    let one = mixer.playAt(clip, [0.0, 0.0, 1.0])
+    for n in 0..1000 {
+        mixer.listen(pose([0.0, 0.0, 0.0]))
+        mixer.move(one, [Float32(1000 - n), 0.0, 0.0])
+        mixer.setVolume(one, Float32(n))
+        mixer.setSpeed(one, 1.0)
+    }
+    mixer.setVolume(one, 1.0)
+    assertEq(mixer.changes.length, 6)
+    let heard = mixer.take(4800)
+    assert(heard[9000] > 0.4)
+    assert(heard[9000] > heard[9001])
+}
+
+test "a sound that stands still is not waited for" {
+    let mut mixer = Mixer.of()
+    let one = mixer.play(mixer.add(flat(0.5, 480)))
+    assert(unfinished(mixer))
+    mixer.setSpeed(one, 0.0)
+    assert(!unfinished(mixer))
 }
