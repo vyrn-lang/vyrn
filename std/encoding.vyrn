@@ -3,6 +3,7 @@
 /// `urlDecode` builtins on every engine; `tests/all/codecs.rs` pins their output.
 
 import { assert, assertEq } from "std/assert"
+import { isNone } from "std/option"
 
 fn hexDigit(n: UInt8) -> UInt8 {
     if n < 10 {
@@ -38,7 +39,7 @@ fn decoded(b: Array<UInt8>) -> Option<String> {
 }
 
 /// ASCII bytes as a `String`. Every encoder's output is ASCII, so the `Err` arm
-/// is unreachable; it is inlined rather than imported so this module imports nothing.
+/// is unreachable.
 fn ascii(b: Array<UInt8>) -> String {
     return match stringFromBytes(b) {
         Ok(s) => s,
@@ -156,7 +157,8 @@ fn base64Of(b: Array<UInt8>) -> String {
 
 /// Base64 text back to a `String`; `None` unless the length is a multiple of four,
 /// every digit is in the alphabet, padding is `=` or `==` in the final group only,
-/// and the bytes are valid UTF-8.
+/// the bits that the padding cuts off are zero (so `QR==` is no second way to write
+/// `QQ==`), and the bytes are valid UTF-8.
 export fn base64Decode(s: String) -> Option<String> {
     return match base64DecodeBytes(s) {
         Some(b) => decoded(b),
@@ -191,6 +193,11 @@ export fn base64DecodeBytes(s: String) -> Option<Array<UInt8>> {
             return None
         }
         let n = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3
+        // An encoder writes zeros past the last byte. Another digit there would be a
+        // second text for the same bytes (RFC 4648 section 3.5).
+        if p3 && n & (if p2 { 65535 } else { 255 }) != 0 {
+            return None
+        }
         out.push(UInt8((n >> 16) & 255))
         if !p2 {
             out.push(UInt8((n >> 8) & 255))
@@ -219,8 +226,8 @@ export fn base64UrlEncode(b: Array<UInt8>) -> String {
     return ascii(out)
 }
 
-/// The bytes `base64UrlEncode` wrote as `s`; `None` on any other digit, padding
-/// included, or an impossible length.
+/// The bytes `base64UrlEncode` wrote as `s`; `None` for any text it does not write:
+/// another digit, padding, an impossible length, or bits after the last byte.
 export fn base64UrlDecode(s: String) -> Option<Array<UInt8>> {
     let mut out: Array<UInt8> = []
     for c in bytes(s) {
@@ -438,6 +445,22 @@ test "URL base64 has no digit a URL reads" {
             None => true,
         })
     }
+}
+
+test "each value has one base64 text" {
+    let digits = bytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+    let mut read = 0
+    for d in digits {
+        for text in [ascii([digits[7], d]) + "==", ascii([digits[7], digits[9], d]) + "="] {
+            if let Some(b) = base64DecodeBytes(text) {
+                assertEq(base64Encode(b), text)
+                read += 1
+            }
+        }
+    }
+    // Two digits hold 4 spare bits and three hold 2: 64 / 16 and 64 / 4 texts are left.
+    assertEq(read, 20)
+    assert(isNone(base64UrlDecode("_x")) && isNone(base64UrlDecode("_w9")))
 }
 
 test "percent-encoding keeps the unreserved set and nothing else" {
