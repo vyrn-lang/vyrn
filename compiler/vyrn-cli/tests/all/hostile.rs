@@ -417,3 +417,31 @@ fn grouped(pattern: String) -> Int64 {
         "grouped(text)",
     );
 }
+
+#[test]
+fn a_pattern_to_compile() {
+    grows_with_its_text(
+        "hostile-regex-pattern",
+        r#"import { Regex } from "std/regex"
+
+/// `n` characters from U+10000 on, every second one.
+fn apart(n: Int64) -> String {
+    let mut out: Array<UInt8> = []
+    for i in 0..n {
+        let c = 65536 + 2 * i
+        out.push(UInt8(240 | (c >> 18)))
+        out.push(UInt8(128 | ((c >> 12) & 63)))
+        out.push(UInt8(128 | ((c >> 6) & 63)))
+        out.push(UInt8(128 | (c & 63)))
+    }
+    return String.fromBytesOr(out, "")
+}
+"#,
+        &[
+            ("empty branches", r#""a" + "|".repeat(n / 4)"#),
+            ("a class of many ranges", r#""[" + apart(n / 16) + "]""#),
+            ("groups", r#""(a)".repeat(n / 12)"#),
+        ],
+        "(match Regex.compile(text) { Ok(re) => re.count(\"a\"), Err(w) => 0 })",
+    );
+}

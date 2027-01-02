@@ -223,6 +223,12 @@ type Builder = {
     // The backreferences, atomic groups and possessive repeats walked, which only
     // the backtracking search matches.
     irregular: Int64,
+    // The set of each class walked, by twice the offset of its `[` and one more under
+    // `i`, and the offset after the `{` of the last count of 0 walked. A count walks its
+    // term once per copy, and the terms it may copy bound neither the text of a class
+    // nor a term that a count of 0 drops.
+    classes: Map<Int64, Array<Int64>>,
+    skipped: Int64,
 }
 
 /// The terms counted repetition may copy in one pattern. Nested counts multiply,
@@ -327,6 +333,16 @@ fn joinHoles(x: Array<Int64>, y: Array<Int64>) -> Array<Int64> {
     return out
 }
 
+/// The holes `x`, and then those of `y`. It keeps the memory of `x`, so a fragment that
+/// grows by one branch at a time costs its branches and not their square.
+fn moreHoles(x: consume Array<Int64>, y: Array<Int64>) -> Array<Int64> {
+    let mut out = x
+    for hole in y {
+        out.push(hole)
+    }
+    return out
+}
+
 /// Adds the bytes from `lo` to `hi`.
 fn addRange(k: modify ByteSet, lo: Int64, hi: Int64) {
     let mut x = lo
@@ -345,23 +361,17 @@ let maxChar = 1114111
 
 /// The set of the code points the pairs `ranges` hold, less the surrogates.
 fn charsOf(ranges: Array<Int64>) -> Array<Int64> {
-    // An insertion sort by `lo`: a class holds few ranges.
-    let mut v: Array<Int64> = []
+    // Each range as one number, in the order of `lo` and then of `hi`.
+    let mut keys: Array<Int64> = []
     let mut i = 0
     while i + 1 < ranges.length {
-        let lo = ranges[i]
-        let hi = ranges[i + 1]
-        v.push(lo)
-        v.push(hi)
-        let mut j = v.length - 2
-        while j >= 2 && v[j - 2] > lo {
-            v[j] = v[j - 2]
-            v[j + 1] = v[j - 1]
-            j = j - 2
-        }
-        v[j] = lo
-        v[j + 1] = hi
+        keys.push((ranges[i] << 21) | ranges[i + 1])
         i = i + 2
+    }
+    let mut v: Array<Int64> = []
+    for key in keys.sortBy(x -> x) {
+        v.push(key >> 21)
+        v.push(key & 2097151)
     }
     let mut merged: Array<Int64> = []
     let mut k = 0
@@ -529,7 +539,7 @@ fn fragChars(bd: modify Builder, set: Array<Int64>) -> Frag {
             f = g
         } else {
             let sp = emit(bd, opSplit, f.start, g.start, noBytes())
-            f = Frag { start: sp, holes: joinHoles(f.holes, g.holes) }
+            f = Frag { start: sp, holes: moreHoles(consume f.holes, g.holes) }
         }
         s = s + 1
     }
@@ -764,6 +774,17 @@ fn memberChars(bd: modify Builder, pattern: String, m: rx.RegexMember) -> Array<
     return [lo, lo]
 }
 
+/// The set of the class `c`, read on the first walk of it.
+fn classOnce(bd: modify Builder, pattern: String, c: rx.RegexClass) -> Array<Int64> {
+    let key = c.start * 2 + (if bd.fold { 1 } else { 0 })
+    if let Some(set) = bd.classes[key] {
+        return set.copy()
+    }
+    let set = classChars(bd, pattern, c)
+    bd.classes[key] = set.copy()
+    return set
+}
+
 /// The set a class states: each union of items, combined left to right by the
 /// operators between them, and negated after.
 fn classChars(bd: modify Builder, pattern: String, c: rx.RegexClass) -> Array<Int64> {
@@ -773,9 +794,10 @@ fn classChars(bd: modify Builder, pattern: String, c: rx.RegexClass) -> Array<In
         let mut u: Array<Int64> = []
         let mut j = 0
         while j < c.sets[i].items.length {
-            u = charsOr(u, itemChars(bd, pattern, c.sets[i].items[j]))
+            u = moreHoles(u, itemChars(bd, pattern, c.sets[i].items[j]))
             j = j + 1
         }
+        u = charsOf(u)
         if i == 0 {
             acc = u
         } else {
@@ -976,7 +998,7 @@ fn fragThen(bd: modify Builder, f: consume Frag, g: consume Frag) -> Frag {
 /// `f` or `g`.
 fn fragEither(bd: modify Builder, f: consume Frag, g: consume Frag) -> Frag {
     let sp = emit(bd, opSplit, f.start, g.start, noBytes())
-    return Frag { start: sp, holes: joinHoles(f.holes, g.holes) }
+    return Frag { start: sp, holes: moreHoles(consume f.holes, g.holes) }
 }
 
 /// Whether the text before is a word character, unless `notBefore`, and the text
@@ -1070,17 +1092,15 @@ fn anchorSize(a: String) -> Int64 {
 }
 
 /// The number of the capturing group whose `(` is at `at`, from 1, numbered on its
-/// first walk. A name names one group.
+/// first walk. A name names one group. Groups are first walked in the order of their
+/// `(`, so `groupAt` is sorted.
 fn groupNumber(bd: modify Builder, at: Int64, name: String) -> Int64 {
-    let mut i = 0
-    while i < bd.groupAt.length {
-        if bd.groupAt[i] == at {
-            return i + 1
-        }
-        if name != "" && bd.names[i] == name {
-            refuse(bd, rx.NameTwice)
-        }
-        i = i + 1
+    let k = groupsBefore(bd, at)
+    if k < bd.groupAt.length {
+        return k + 1
+    }
+    if name != "" && bd.names.includes(name) {
+        refuse(bd, rx.NameTwice)
     }
     bd.groupAt.push(at)
     bd.names.push(name.copy())
@@ -1089,15 +1109,17 @@ fn groupNumber(bd: modify Builder, at: Int64, name: String) -> Int64 {
 
 /// The groups whose `(` comes before offset `at`.
 fn groupsBefore(bd: Builder, at: Int64) -> Int64 {
-    let mut n = 0
-    let mut i = 0
-    while i < bd.groupAt.length {
-        if bd.groupAt[i] < at {
-            n = n + 1
+    let mut low = 0
+    let mut high = bd.groupAt.length
+    while low < high {
+        let mid = (low + high) / 2
+        if bd.groupAt[mid] < at {
+            low = mid + 1
+        } else {
+            high = mid
         }
-        i = i + 1
     }
-    return n
+    return low
 }
 
 /// The number the digits of `pattern` from `from` state, held at 100000 above it.
@@ -1216,7 +1238,7 @@ fn fragEscape(bd: modify Builder, pattern: String, start: Int64, end: Int64) -> 
         let crlf = fragBytes(bd, [13, 10])
         let one = fragChars(bd, [10, 13])
         let sp = emit(bd, opSplit, crlf.start, one.start, noBytes())
-        return Frag { start: sp, holes: joinHoles(crlf.holes, one.holes) }
+        return Frag { start: sp, holes: moreHoles(consume crlf.holes, one.holes) }
     }
     if isShorthand(c) {
         return fragChars(bd, shorthandChars(c))
@@ -1253,7 +1275,7 @@ fn fragEmpty(bd: modify Builder) -> Frag {
 fn fragOp(bd: modify Builder, f: consume Frag, op: String, lazy: Bool) -> Frag {
     let skip = fragSkip(bd, f.start, lazy)
     if op == "?" {
-        return Frag { start: skip.start, holes: joinHoles(f.holes, skip.holes) }
+        return Frag { start: skip.start, holes: moreHoles(consume f.holes, skip.holes) }
     }
     // The body loops back to the split.
     patch(bd, f.holes, skip.start)
@@ -1286,7 +1308,7 @@ fn fragTerm(bd: modify Builder, pattern: String, atom: rx.RegexAtom) -> Frag {
             return fragGroup(bd, pattern, g)
         }
         rx.RegexAtomRegexClass(c) => {
-            return fragChars(bd, classChars(bd, pattern, c))
+            return fragChars(bd, classOnce(bd, pattern, c))
         }
         rx.RegexAtomRegexEscape(e) => {
             return fragEscape(bd, pattern, e.start, e.end)
@@ -1334,8 +1356,8 @@ fn countValue(pattern: String, from: Int64, to: Int64) -> Int64 {
 }
 
 /// The bounds of a count: `{min}`, `{min,}` or `{min,max}`. An open count has
-/// `max` equal to `min`.
-type Bounds = { min: Int64, max: Int64, open: Bool }
+/// `max` equal to `min`. Its `{` is at `at`.
+type Bounds = { at: Int64, min: Int64, max: Int64, open: Bool }
 
 /// The bounds of `c`, whose text the grammar states: `{`, digits, then `}`, `,}` or
 /// `,`, digits and `}`.
@@ -1343,12 +1365,17 @@ fn boundsOf(pattern: String, c: rx.RegexQuantifierCount) -> Bounds {
     let comma = digitsEnd(pattern, c.start + 1)
     let min = countValue(pattern, c.start + 1, comma)
     if pattern[comma] != ',' {
-        return Bounds { min: min, max: min, open: false }
+        return Bounds { at: c.start, min: min, max: min, open: false }
     }
     if comma + 2 == c.end {
-        return Bounds { min: min, max: min, open: true }
+        return Bounds { at: c.start, min: min, max: min, open: true }
     }
-    return Bounds { min: min, max: countValue(pattern, comma + 1, c.end - 1), open: false }
+    return Bounds {
+        at: c.start,
+        min: min,
+        max: countValue(pattern, comma + 1, c.end - 1),
+        open: false,
+    }
 }
 
 /// The copies of its term a count of bounds `n` makes.
@@ -1359,7 +1386,6 @@ fn copiesOf(n: Bounds) -> Int64 {
 /// The terms of `piece` once its counts are expanded, as the compiler's builder
 /// counts them: a byte range and the empty string are one term each.
 fn pieceSize(bd: modify Builder, pattern: String, piece: rx.RegexPiece) -> Int64 {
-    let term = termSize(bd, pattern, piece.atom)
     let mut prefix = 0
     match piece.atom {
         rx.RegexAtomRegexFlags(f) => {}
@@ -1380,9 +1406,9 @@ fn pieceSize(bd: modify Builder, pattern: String, piece: rx.RegexPiece) -> Int64
     }
     if let Some(c) = piece.count {
         let copies = copiesOf(boundsOf(pattern, c))
-        return prefix + if copies == 0 { 1 } else { copies * term }
+        return prefix + if copies == 0 { 1 } else { copies * termSize(bd, pattern, piece.atom) }
     }
-    return prefix + term
+    return prefix + termSize(bd, pattern, piece.atom)
 }
 
 /// The terms of `alt` once its counts are expanded.
@@ -1410,7 +1436,7 @@ fn termSize(bd: modify Builder, pattern: String, atom: rx.RegexAtom) -> Int64 {
         rx.RegexAtomRegexFlags(f) => 1,
         rx.RegexAtomRegexComment(c) => 1,
         rx.RegexAtomRegexSubpattern(g) => altSize(bd, pattern, g.alt),
-        rx.RegexAtomRegexClass(c) => charsSize(classChars(bd, pattern, c)),
+        rx.RegexAtomRegexClass(c) => charsSize(classOnce(bd, pattern, c)),
         rx.RegexAtomRegexEscape(e) => escapeSize(pattern, e.start, e.end),
         rx.RegexAtomRegexClassDot(d) => charsSize(dotChars(bd)),
         rx.RegexAtomRegexLiteral(l) => l.end - l.start,
@@ -1456,7 +1482,7 @@ fn fragCount(
     lazy: Bool,
 ) -> Frag {
     let copies = copiesOf(n)
-    let cost = copies * termSize(bd, pattern, atom)
+    let cost = if copies == 0 { 0 } else { copies * termSize(bd, pattern, atom) }
     if n.min > 255 || n.max > 255 {
         refuse(bd, rx.CountLarge)
     } else if n.max < n.min {
@@ -1464,10 +1490,11 @@ fn fragCount(
     } else if bd.expanded + cost > countBudget {
         refuse(bd, rx.CountBudget)
     }
-    if copies == 0 && !refused(bd) {
+    if copies == 0 && !refused(bd) && n.at >= bd.skipped {
         // The term is walked once all the same, so its groups have their numbers
         // and its refusals are raised; nothing reaches its pcs.
         let _ = fragTerm(bd, pattern, atom)
+        bd.skipped = n.at + 1
     }
     if copies == 0 || refused(bd) {
         return fragEmpty(bd)
@@ -1490,7 +1517,7 @@ fn fragCount(
         start = if i == 0 { g.start } else { start }
         holes = consume g.holes
     }
-    return Frag { start: start, holes: joinHoles(holes, out) }
+    return Frag { start: start, holes: moreHoles(holes, out) }
 }
 
 fn fragPiece(bd: modify Builder, pattern: String, piece: rx.RegexPiece) -> Frag {
@@ -1550,7 +1577,7 @@ fn fragAlt(bd: modify Builder, pattern: String, alt: rx.RegexAlt) -> Frag {
     while i < alt.branches.length {
         let g = fragBranch(bd, pattern, alt.branches[i])
         let sp = emit(bd, opSplit, f.start, g.start, noBytes())
-        f = Frag { start: sp, holes: joinHoles(f.holes, g.holes) }
+        f = Frag { start: sp, holes: moreHoles(consume f.holes, g.holes) }
         i = i + 1
     }
     return f
@@ -1604,6 +1631,8 @@ fn newBuilder() -> Builder {
         refPc: [],
         refName: [],
         irregular: 0,
+        classes: [:],
+        skipped: 0,
     }
 }
 
@@ -1740,6 +1769,13 @@ fn reverse(
         }
         q = q + 1
     }
+    let mut starts: Array<Bool> = []
+    for pc in 0..n {
+        starts.push(pc == first)
+    }
+    for pc in bodies {
+        starts[pc] = true
+    }
     // pc 0 never matches and pc 1 matches; each state's chain then its tests.
     let mut entry: Array<Int64> = []
     let mut size = 2
@@ -1747,7 +1783,7 @@ fn reverse(
     while r < n {
         entry.push(size)
         let mut e = firstFrom[r]
-        let mut links = if r == first || bodies.length > 0 && holdsPc(bodies, r) { 1 } else { 0 }
+        let mut links = if starts[r] { 1 } else { 0 }
         let mut tests = 0
         while e >= 0 {
             links = links + 1
@@ -1764,7 +1800,7 @@ fn reverse(
     emit(out, opMatch, 0, 0, noBytes())
     let mut s = 0
     while s < n {
-        let start = s == first || bodies.length > 0 && holdsPc(bodies, s)
+        let start = starts[s]
         let mut links = if start { 1 } else { 0 }
         let mut f = firstFrom[s]
         while f >= 0 {
@@ -2416,11 +2452,11 @@ fn passFrom(
     let near = if look.behind { from } else { to - 1 }
     let mut i = first
     let mut low = if look.behind && i >= lk.win[k].lo && i < lk.win[k].hi {
-        joinHoles(lk.win[k].tail, [])
+        lk.win[k].tail.copy()
     } else {
         passStep(p, [], 0 - 1, start, lk.seen, lk.win, i)
     }
-    let mut high = if known { joinHoles(low, []) } else { joinHoles(look.pcs, []) }
+    let mut high = if known { low.copy() } else { look.pcs.copy() }
     while low.length < high.length {
         if i == near {
             return false
@@ -3502,6 +3538,24 @@ test "a count repeats its term" {
         panic("no match")
     }
     assertEq(pair.count("abyy"), 0)
+}
+
+test "a count reads a class once and drops a term it takes zero times" {
+    let re = rxOf("(?:(?:(?:(x)a{50}){0}[a-cb-d]?){20}){20}(y)")
+    // 400 copies of the optional class, and the term of the zero count once.
+    assert(re.fwd.op.length < 400 * 4 + 200)
+    if let Some(c) = re.captures("abcdy") {
+        assertEq(spanText(c.group(0)), "0..5")
+        assertEq(spanText(c.group(1)), "none")
+        assertEq(spanText(c.group(2)), "4..5")
+    } else {
+        panic("no match")
+    }
+    // A flag around a copy is part of what the class means.
+    assertEq(firstMatch("(?:[ab](?i)){2}", "aB"), "none")
+    assertEq(firstMatch("(?:(?i)[ab]|[ab]){2}", "aB"), "0..2")
+    assertEq(firstMatch("(?:(?i:[a])[a]){2}", "AaAa"), "0..4")
+    assertEq(firstMatch("(?<n>a){0}(?<n>b)", "b"), "refused: a group name that names two groups")
 }
 
 test "a lazy count takes the other ways of one copy last" {
