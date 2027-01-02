@@ -497,8 +497,14 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// Takes the entries from `n` on out again.
+    /// Takes the entries from `n` on out again. New ones then take their places, which no
+    /// jump before had.
     fn forget(&mut self, n: usize) {
+        if n < self.entries.len() {
+            for b in self.blocks.iter_mut().filter(|b| b.left) {
+                b.entries = b.entries.min(n);
+            }
+        }
         for key in self.entries.drain(n.min(self.entries.len())..) {
             self.known.remove(&key);
         }
