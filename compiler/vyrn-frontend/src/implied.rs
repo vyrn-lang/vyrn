@@ -344,6 +344,7 @@ pub fn add(program: &mut Program, asks: &[Ask]) -> bool {
             assoc: Vec::new(),
             consts: Vec::new(),
             methods: Vec::new(),
+            flattened: Vec::new(),
             places: Vec::new(),
             proofs: Vec::new(),
             derived: true,

@@ -1669,6 +1669,9 @@ pub struct ImplBlock {
     /// declaration order.
     pub consts: Vec<(String, Type, Expr)>,
     pub methods: Vec<Function>,
+    /// Each member whose operand was written as an alias of another type, with the name it was
+    /// flattened to by that alias ([`ImplBlock::member`]).
+    pub flattened: Vec<(String, String)>,
     /// Place projections: members whose result carries a capability, such as
     /// `fn at(read self, i: Int64) -> read T`. A projection is never called,
     /// flattened into [`Program::functions`] or emitted: every access site
@@ -1763,6 +1766,9 @@ impl ImplBlock {
     /// type key, which the checker refuses. Whoever holds the impl asks this
     /// and never builds the name from the target's type.
     pub fn member(&self, method: &str) -> Option<String> {
+        if let Some((_, name)) = self.flattened.iter().find(|(m, _)| m == method) {
+            return Some(name.clone());
+        }
         let key = crate::types::type_key(&self.ty)?;
         let by = self.selector(method);
         Some(crate::types::member_name(

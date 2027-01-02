@@ -639,11 +639,27 @@ fn write_aliases_out(program: &mut Program) {
             .filter(|d| fits_kinds(d, t, &whole))?;
         based(t, &whole, |b| *b == d.base)
     };
+    let members = |p: &Program| -> Vec<Option<String>> {
+        (p.impls.iter())
+            .flat_map(|i| i.methods.iter().map(|m| i.member(&m.name)))
+            .collect()
+    };
+    let before = members(program);
     each_written_type(program, &mut |t, _| {
         while let Some(base) = written(t) {
             *t = base;
         }
     });
+    // Std's stored rows and every call know a member by the name the parser gave it.
+    let mut before = before.into_iter();
+    for i in &mut program.impls {
+        let names: Vec<String> = i.methods.iter().map(|m| m.name.to_string()).collect();
+        for (method, old) in names.into_iter().zip(before.by_ref()) {
+            if let Some(old) = old.filter(|old| i.member(&method).as_ref() != Some(old)) {
+                i.flattened.push((method, old));
+            }
+        }
+    }
     let records: HashMap<String, TypeDecl> = (program.type_decls.iter())
         .filter(|d| whole.contains_key(&d.name) && matches!(d.base, Type::App(Head::Decl(_), _)))
         .map(|d| (d.name.clone(), d.clone()))
