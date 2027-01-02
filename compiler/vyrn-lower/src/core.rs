@@ -10975,6 +10975,9 @@ impl<'a> Builder<'a> {
                 // A member through a bound has its own name here, which may also be a function's
                 // of some module.
                 let at = at.filter(|_| member.is_some() || !self.by_receiver(name, args, e));
+                // A binding's own function is called, whatever function has its name.
+                let value = member.is_none() && matches!(form, CallForm::Plain) && bound(name);
+                let at = at.filter(|_| !value);
                 self.body.mistyped.extend(at);
                 let mut r = self.call(name, args, *line, self.produced(e), Some(e), out)?;
                 // A builtin that takes a function reads its instance, as a

@@ -1,0 +1,9 @@
+// The library exports a generic `run`, which this module does not import. So `run` is the parameter.
+import { other } from "./a_parameter_hides_a_function_not_imported_lib"
+type Key = { k: Int64 }
+fn on(run: consume fn(Key) -> Int64) -> fn(Int64) -> Int64 { return n -> run(Key { k: n }) }
+
+fn main() -> Int64 {
+    let f = on(k -> k.k + other())
+    return f(4)
+}
