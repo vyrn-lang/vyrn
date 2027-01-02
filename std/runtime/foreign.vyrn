@@ -3,7 +3,7 @@
 /// The compiler writes the calls of this module around a declaration that returns one, so no
 /// module but this one may import it.
 
-export module to "./foreign"
+export module to "./foreign", "std/runtime/foreign-work"
 
 import { panic } from "std/assert"
 import { malloc } from "std/runtime"
@@ -14,7 +14,7 @@ import { stringFromBytes } from "std/text"
 /// A text or an array of `T` that stands in the library's own memory, in the five numbers that
 /// `KeptElements` of `std/foreign` lists: the address, the count of elements, their bytes, the
 /// function that gives them back or 0, and a number for it.
-export type Handed<T> = { words: Array<Int64, 5> }
+export type Handed<T> = { export words: Array<Int64, 5> }
 
 /// Moves `x` into the block at `at`.
 intrinsic fn blockPut<T>(at: Addr, x: consume T)

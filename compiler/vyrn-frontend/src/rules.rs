@@ -1685,6 +1685,13 @@ rules! {
         integers, Float64, Float32, Bool, String, an Array of integers or floats, a foreign type of \
         this module, a foreign record of this module, an Array of one, an Option or a Result of \
         these, and nothing)";
+    ForeignEffects { func }
+        "foreign function `{func}` has an `effects` clause other than `effects waits`, which makes \
+        the call on another thread: what else a library does, nothing can check";
+    ForeignWaitsFunction { func, param }
+        "foreign function `{func}` has `effects waits`, so another thread makes its call, and no \
+        other thread may run the function that `{param}` lends. Leave out the clause, or the \
+        parameter";
     ForeignModify { func, param, ty }
         "foreign function `{func}` parameter `{param}` may not be `modify` of {ty}: the \
         library has no way to replace a String. Take `modify Array<UInt8>`, a buffer it fills";

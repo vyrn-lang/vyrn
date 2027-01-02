@@ -290,10 +290,27 @@ What a call reaches.
 ## ForeignCall
 
 ```vyrn
-type ForeignCall = { callee: Callee, entry: String, file: String, line: Int64, args: Array<Argument>, result: Answer }
+type ForeignCall = { callee: Callee, entry: String, file: String, line: Int64, args: Array<Argument>, result: Answer, waits: Bool }
 ```
 
 A function the program calls, declared at `line` of `file`.
+
+With `waits` the call is made on another thread, and `entry` only prepares it. It puts the
+address of this in slot 0, in the memory of the library:
+
+```c
+struct {
+    void (*run)(void* job, uint64_t zero);
+    void (*give)(void* slot, uint64_t one, uint64_t job);
+    const char* why;
+    uint64_t slot;
+};
+```
+
+The program has `run` called on a thread, which makes the call. It writes why the call cannot be
+made, a text that stays, or NULL, and what the result puts in slot 0. What the arguments
+point at stays until then. Then the program calls `give`, which frees it. `run` may not
+call `vyrn_stop`, and no argument is a `Callback`.
 
 ## Member
 

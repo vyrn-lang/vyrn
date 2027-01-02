@@ -45,6 +45,8 @@ pub struct Row {
     callee: Vec<String>,
     /// How each argument crosses, and then the result ([`word`]).
     forms: Vec<String>,
+    /// Whether another thread makes the call.
+    waits: bool,
 }
 
 /// The name of the function at `k` of the rows.
@@ -339,7 +341,11 @@ pub fn row(f: &Function, c: &Foreign, callbacks: &[Type]) -> Vec<u8> {
         })
         .collect();
     let places = &f.params[c.args.len()..];
-    words.push(answer_words(&c.ret, &f.ret, places));
+    words.push(answer_words(
+        &c.ret,
+        c.waits.as_ref().unwrap_or(&f.ret),
+        places,
+    ));
     let callee: Vec<String> = match &c.callee {
         Callee::Function(name) => vec!["FreeFunction".into(), name.clone()],
         Callee::Member { of, name } => vec!["MemberFunction".into(), name.clone(), of.clone()],
@@ -356,6 +362,7 @@ pub fn row(f: &Function, c: &Foreign, callbacks: &[Type]) -> Vec<u8> {
     }
     parts(&mut out, &callee);
     parts(&mut out, &words);
+    part(&mut out, if c.waits.is_some() { "waits" } else { "" });
     out.into_bytes()
 }
 
@@ -404,6 +411,7 @@ pub fn rows(payload: &str) -> Option<Vec<Row>> {
             line: p.one()?.parse().ok()?,
             callee: p.many()?,
             forms: p.many()?,
+            waits: !p.one()?.is_empty(),
         })
     })
 }
@@ -440,6 +448,7 @@ pub fn library_expr(
                 ("line", Expr::int(r.line as i64)),
                 ("args", list(args.iter().map(|a| form_expr(a)))),
                 ("result", form_expr(result)),
+                ("waits", Expr::Bool(r.waits, Id::NEW)),
             ],
         )
     });

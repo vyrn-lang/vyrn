@@ -1389,14 +1389,8 @@ impl Project {
         self.report(root, graph)
     }
 
-    /// The native target: the global flag, then the manifest's
-    /// `processor`, then the default.
-    ///
-    /// # Errors
-    ///
-    /// A misspelled `nativeTarget`: printed, exit 2. It must not fall back to
-    /// the default, or the binary is built for something the user did not
-    /// write.
+    /// The processor to build for: the global flag, then `build.processor` of the project file,
+    /// whose type refuses a word that [`NativeTarget::parse`] does not know, then the default.
     fn native_target(&self) -> NativeTarget {
         let written = (self.manifest.as_ref()).and_then(|m| NativeTarget::parse(&m.processor));
         (self.flags.native_target.or(written)).unwrap_or(DEFAULT_NATIVE_TARGET)
@@ -5839,8 +5833,7 @@ fn stem(path: &str) -> &str {
 /// Builds `path` to `out`, by default its stem in the working directory: the
 /// module itself under `wasm`, else a native executable.
 fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
-    // Before the compile, so a misspelled `nativeTarget` fails first. A wasm
-    // build ignores it.
+    // Before the compile, so a missing tool fails first. A wasm build takes none.
     let tools = match wasm {
         true => None,
         false => Some(p.tools(path)?),

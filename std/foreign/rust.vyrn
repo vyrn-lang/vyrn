@@ -346,6 +346,7 @@ fn written(c: ForeignCall, loaded: Bool) -> String {
         b.arg(a, slot, loaded)
         slot = slot + slots(a)
     }
+    if c.waits { b.before = crossings(c) + b.before }
     let args = String.join(b.args, ", ")
     let call = match c.callee {
         FreeFunction(name) => "\{snake(name)}(\{args})",
@@ -362,8 +363,30 @@ fn written(c: ForeignCall, loaded: Bool) -> String {
         """
 }
 
+/// What compiles only if every value of the crate that `c` takes or returns may be on two threads.
+fn crossings(c: ForeignCall) -> String {
+    let mut out = ""
+    for a in c.args {
+        if let ForeignPointer(of, _, writes, given) = a {
+            out = "\{out}crate::vyrn::\{if writes || given { "sent" } else { "shared" }}::<\{of}>();\n"
+        }
+    }
+    let back = match c.result {
+        Always(of) => [of.copy(), Nothing],
+        Maybe(of) => [of.copy(), Nothing],
+        Either(ok, err) => [ok.copy(), err.copy()],
+    }
+    for r in back {
+        if let ReturnedPointer(of, _) = r { out = "\{out}crate::vyrn::sent::<\{of}>();\n" }
+    }
+    return out
+}
+
 /// The function of `c` that the program calls, which has the shape `std/foreign` says.
 fn entry(c: ForeignCall, loaded: Bool) -> String {
+    if loaded && c.waits {
+        return "#[unsafe(no_mangle)] pub unsafe extern \"C\" fn \{c.entry}(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { *s = crate::vyrn::later(\{c.entry}_call, m, ::core::slice::from_raw_parts(s, \{passed(c).length})); ::core::ptr::null() }"
+    }
     if loaded {
         return "#[unsafe(no_mangle)] pub unsafe extern \"C\" fn \{c.entry}(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { \{c.entry}_call(m, s) }"
     }
@@ -379,6 +402,9 @@ fn entry(c: ForeignCall, loaded: Bool) -> String {
     let of = answered(c)
     let (ty, back) = if of == 0 { ("u64", "s[0]") } else {
         ("f\{of}", "f\{of}::from_bits(s[0] as u\{of})")
+    }
+    if c.waits {
+        return "#[unsafe(no_mangle)] pub unsafe extern \"C\" fn \{c.entry}(m: *mut u8\{params}) -> u64 { crate::vyrn::later(\{c.entry}_call, m, &[\{String.join(slots, ", ")}]) }"
     }
     return "#[unsafe(no_mangle)] pub unsafe extern \"C\" fn \{c.entry}(m: *mut u8\{params}) -> \{ty} { let mut s = [\{String.join(slots, ", ")}]; crate::vyrn::made(\{c.entry}_call(m, s.as_mut_ptr())); \{back} }"
 }

@@ -956,7 +956,7 @@ The words are the ones a `fn` parameter's bound uses ([Function types](#function
 - A call of a `fn` parameter with no bound of its own counts what every function of that type in the program does. So `fn f(g: fn(Int64) -> Int64, n: Int64) -> Int64 effects trap { return g(n) }` is accepted in one program and refused in another. A bound on `g`, `g: fn(Int64) -> Int64 effects trap`, makes the clause hold in every program, and each call of `f` is then checked against it. A library should state the bound.
 - A generic function is checked at each type the program uses it with, and the first type that does more is reported.
 - A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion. `device` is the effect of work that a GPU does if the program has one, otherwise the CPU. `lane` is the effect of reading what a device holds, as `a[i]` of a `DeviceArray` does. Only a function given to a parameter whose bound has `lane`, as `fill`'s has, and a turn of an `await parallel` loop may have it: `main`, a `test`, an `export extern fn` and the first value of module state may not.
-- A method, an `export extern fn` and a protocol's member take the clause too. An `extern fn` does not.
+- A method, an `export extern fn` and a protocol's member take the clause too. An `extern fn` of the host does not, and one of a library takes `effects waits` alone (C libraries, below).
 - A protocol's member with the clause, `fn score(self) -> Int64 effects pure`, limits the member of every impl. An impl needs no clause of its own, and one it writes may allow less, never more. An impl that does more is refused at its own function: `` `Places.place` has effects of at most `alloc`, `trap`, `unbounded` in every impl, and `Loud.place` also has `write-output` ``.
 - A default argument runs at the call, so its effects are the caller's.
 - The clause is a limit on the body, not a promise a caller reads: a call, and a function value made from the function, have the effects the body has, also where the clause allows more.
@@ -1493,7 +1493,7 @@ export contract Page {
 
 ## Host interop
 
-`extern fn name(..) -> R` declares a function the WebAssembly host supplies from the `vyrn` import namespace. Only a call crosses the boundary; on a target with no such host, the call traps with ``extern `name` is not available on this target``. An extern has no `effects` clause: its effect is `extern`. The clock and entropy are `intrinsic fn` declarations in `std/time` and `std/random`, so only std reads them.
+`extern fn name(..) -> R` declares a function the WebAssembly host supplies from the `vyrn` import namespace. Only a call crosses the boundary; on a target with no such host, the call traps with ``extern `name` is not available on this target``. Such a function has no `effects` clause: its effect is `extern`. The clock and entropy are `intrinsic fn` declarations in `std/time` and `std/random`, so only std reads them.
 
 `export extern fn name(..) { .. }` is an ordinary function that is also exported to the host, so a browser timer or button can call it. The host may call it while it answers a call of an `extern fn`. So a call of an `extern fn` counts as a write of every module state that an export of the program writes before it first waits: what the caller still reads there needs a `.copy()`.
 
@@ -1552,7 +1552,10 @@ C has no form for an `Option` of a number, a `Result`, another array as a result
 - C may keep a function pointer or call it from another thread, and no declaration shows it. Such a call ends the program with a message. So does a `NULL` for a parameter that is no `Option`.
 - `extern "shapes" type color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }` declares a record that C has too, the struct `color`. Its fields are integers, `Float32`, `Float64`, `Bool`, a fixed array of these, and a C record declared above it. They keep the order they are written in, as in C, so an array of them is C's array and crosses without a copy. clang refuses, at the record's line, a field of another name, type or place and a struct with more fields. In Vyrn it is a record as any other: a literal builds it, its fields are read and written, and `==`, `print`, `toJson` and a map's key take it. Only a module that says `export extern "shapes" type` gives it to others.
 - A C record fits no other record, and no other record fits it, even one with the same fields: a record of Vyrn has its fields in the order that takes the least memory (`compiler/vyrn-cli/tests/check/a_record_of_c_fits_no_other_record.vyrn`). Build the one from the fields of the other.
-- A C call holds its thread, so other tasks wait. Its effect is `foreign`: `std/parallel` and a generator refuse it.
+- A call holds its thread, so other tasks wait. Its effect is `foreign`: `std/parallel` and a generator refuse it.
+- `extern "work" fn compress(data: Array<UInt8>) -> Int64 effects waits` makes each call on another thread. The call waits, so it is written `await compress(data)`, other tasks run meanwhile, and `both` runs two such calls at once. It costs about 25 microseconds more than a direct call, so it is for a function that takes longer than that.
+- The function that waits keeps what it lends until the call ends: a `modify` argument is written nowhere else, and module state is passed as a `.copy()`. Nothing can stop a library, so a task cancelled during the call ends when the call does, and a program that ends waits for it in `vyrn run`.
+- Such a function takes no function parameter. Calls of one library may then run at the same time, and from different threads. C cannot say whether it allows that, so read its documentation before you write the clause.
 - `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it. Both need clang for C. The library of `std/gpu` needs nothing, because `vyrn` holds it. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
 
 ### Rust crates
@@ -1589,6 +1592,7 @@ extern "regex" impl Regex {
 - A result `String` or `Array<T>` is copied once into the program's memory, and Rust frees its own.
 - A record is the crate's struct if one has its name, and otherwise a struct that `std/foreign/rust` writes, which the project's own Rust files call `crate::Name`. Where Rust orders the fields in another way, the record is refused and the message says what to change: `#[repr(C)]`, or the fields in Rust's order.
 - A function parameter is a closure, which fits `impl Fn`, `impl FnMut` and `impl FnOnce`. It may return a `String`. rustc refuses a crate that keeps it or gives it to another thread. A `&dyn Fn` or a `Box<dyn Fn>` needs a line of the project's own Rust, under `sources`.
+- With `effects waits`, rustc refuses, at the declaration's line, a type of the crate that may not cross to another thread, such as one that holds an `Rc`.
 - A panic ends the program with `the Rust function f panicked at`, the place in the crate, its message and the place of the declaration.
 - A crate needs Cargo and a linker: clang, or on Linux and macOS the `cc` that Rust itself needs.
 - What stays trusted is what the crate's own `unsafe` code does.

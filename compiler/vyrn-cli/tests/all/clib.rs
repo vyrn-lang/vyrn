@@ -42,6 +42,13 @@ two 3
 -1 with something
 ";
 
+/// What `tests/clib/waits.vyrn` prints.
+const WAITS: &str = "\
+another task runs
+4.0
+[2, 4] world none
+";
+
 fn library() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clib")
 }
@@ -76,7 +83,11 @@ fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String) {
 #[test]
 fn a_run_calls_the_library() {
     let Some(()) = clang() else { return };
-    for (program, prints) in [("main.vyrn", PRINTS), ("lent.vyrn", LENT)] {
+    for (program, prints) in [
+        ("main.vyrn", PRINTS),
+        ("lent.vyrn", LENT),
+        ("waits.vyrn", WAITS),
+    ] {
         let out = (vyrn().args(["run", program]))
             .env("VYRN_LEAK_CHECK", "1")
             .current_dir(library())

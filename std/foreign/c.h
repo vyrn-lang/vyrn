@@ -78,6 +78,43 @@ VYRN_UNUSED static int vyrn_keep(const char* p, int copied, uint64_t* to) {
     return 1;
 }
 
+/* A call that another thread makes, as `ForeignCall` of `std/foreign` says. */
+struct vyrn_job {
+    void (*run)(void*, uint64_t);
+    void (*give)(void*, uint64_t, uint64_t);
+    const char* why;
+    uint64_t slot;
+    const char* (*call)(unsigned char*, uint64_t*);
+    unsigned char* memory;
+    uint64_t slots[];
+};
+
+VYRN_UNUSED static void vyrn_run(void* p, uint64_t zero) {
+    struct vyrn_job* job = p;
+    (void)zero;
+    job->why = job->call(job->memory, job->slots);
+    job->slot = job->slots[0];
+}
+
+VYRN_UNUSED static void vyrn_ran(void* slot, uint64_t one, uint64_t job) {
+    (void)slot;
+    (void)one;
+    free((void*)(uintptr_t)job);
+}
+
+/* The address of a job that makes `call` with the `n` `slots`, or 0 if there is no memory. */
+VYRN_UNUSED static uint64_t vyrn_later(const char* (*call)(unsigned char*, uint64_t*),
+                                       unsigned char* memory, const uint64_t* slots, size_t n) {
+    struct vyrn_job* job = calloc(1, sizeof *job + 8 * (n ? n : 1));
+    if (!job) return 0;
+    job->run = vyrn_run;
+    job->give = vyrn_ran;
+    job->call = call;
+    job->memory = memory;
+    memcpy(job->slots, slots, 8 * n);
+    return (uint64_t)(uintptr_t)job;
+}
+
 VYRN_UNUSED static double vyrn_float64(uint64_t s) {
     double d;
     memcpy(&d, &s, 8);

@@ -1382,6 +1382,16 @@ stores the program's function itself (`Body::forwards`). A trap jumps over the l
 counts the calls that lend (`vyrn_lent`), and one inside them ends the process. The memory never moves (`vyrn-x64/src/memory.c`),
 so what a library borrows stays where it is when such a function allocates.
 
+A function with `effects waits` crosses as two calls. The first, made at once, gives the
+address of a *job* in the library's memory (`std/foreign.vyrn`, `ForeignCall`): the arguments, and
+two functions. `hostForeign` has the host run the first one on a thread, as it does for a kernel
+of a GPU, and the wake ends the wait. Then `worked` of `std/runtime/foreign-work` reads the result
+from the job and calls the second, which frees it. `Around::finish` names each argument again after the
+wait, so the borrow rules keep what is lent until then, and refuse module state. `holdOn` of
+`std/task` makes a cancellation wait for the call, because the library still reads the frame.
+`vyrn run` joins those threads before the memory goes (`wasmrun::Opened`). A native program leaves
+its memory in place, and the system ends the threads with it.
+
 `extern "x" impl T` is an impl whose methods are bodiless, and `foreign::release` adds an `impl
 Owned` beside it, whose `release` is one more call to the library. An argument given away with
 `consume` leaves address 0 behind, for which `release` does nothing.
@@ -1407,7 +1417,7 @@ and calls it through `dlopen`, one call at a time.
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
 `Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/web/http-client.page`),
-`hostSocket` (`std/sockets`), `hostTls` (`std/tls`), `hostProcess` (`std/process`) and `hostForeign` (`std/gpu/kernels`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+`hostSocket` (`std/sockets`), `hostTls` (`std/tls`), `hostProcess` (`std/process`) and `hostForeign` (`std/runtime/foreign-work`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
 so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostSocket`
 is the `socket` one and `hostProcess` the `process` one. `print`'s buffer is

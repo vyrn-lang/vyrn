@@ -167,6 +167,23 @@ export type Release = { export of: String }
 export type Callee = FreeFunction | MemberFunction | Release
 
 /// A function the program calls, declared at `line` of `file`.
+///
+/// With `waits` the call is made on another thread, and `entry` only prepares it. It puts the
+/// address of this in slot 0, in the memory of the library:
+///
+/// ```c
+/// struct {
+///     void (*run)(void* job, uint64_t zero);
+///     void (*give)(void* slot, uint64_t one, uint64_t job);
+///     const char* why;
+///     uint64_t slot;
+/// };
+/// ```
+///
+/// The program has `run` called on a thread, which makes the call. It writes why the call cannot be
+/// made, a text that stays, or NULL, and what the result puts in slot 0. What the arguments
+/// point at stays until then. Then the program calls `give`, which frees it. `run` may not
+/// call `vyrn_stop`, and no argument is a `Callback`.
 export type ForeignCall = {
     export callee: Callee,
     export entry: String,
@@ -174,6 +191,7 @@ export type ForeignCall = {
     export line: Int64,
     export args: Array<Argument>,
     export result: Answer,
+    export waits: Bool,
 }
 
 /// The field `name` of a record, `at` bytes after its start: a fixed array of `count`, or no array
@@ -301,6 +319,7 @@ export fn passed(c: ForeignCall) -> Array<Int64> {
 /// The bits of the float that the function `entry` of `c` returns, or 0 if it returns a
 /// `uint64_t`, which is also what it does for a function with no result.
 export fn answered(c: ForeignCall) -> Int64 {
+    if c.waits { return 0 }
     if let Always(of) = c.result {
         if let Scalar(kind) = of { return floatBits(kind) }
     }

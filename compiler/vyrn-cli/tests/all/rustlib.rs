@@ -48,6 +48,20 @@ one3 é2 three5
 0
 ";
 
+/// What `tests/rustlib/waits.vyrn` prints.
+const WAITS: &str = "\
+another task runs
+6
+9
+1.5 QUIET 8
+42
+2 pairs
+1 bytes are odd
+1 2 7
+0
+cancelled
+";
+
 fn project() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rustlib")
 }
@@ -82,13 +96,47 @@ fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String, String) {
 #[test]
 fn a_run_calls_the_crate() {
     let Some(()) = clang() else { return };
-    let out = (vyrn().args(["run", "main.vyrn"]))
-        .env("VYRN_LEAK_CHECK", "1")
-        .current_dir(project())
-        .output()
-        .expect("run vyrn");
-    assert_eq!(norm(&out.stderr), "");
-    assert_eq!(norm(&out.stdout), PRINTS);
+    for (program, prints) in [("main.vyrn", PRINTS), ("waits.vyrn", WAITS)] {
+        let out = (vyrn().args(["run", program]))
+            .env("VYRN_LEAK_CHECK", "1")
+            .current_dir(project())
+            .output()
+            .expect("run vyrn");
+        assert_eq!(norm(&out.stderr), "");
+        assert_eq!(norm(&out.stdout), prints);
+    }
+}
+
+/// The program that ends while a call runs keeps the memory the call reads.
+#[test]
+fn a_program_may_end_during_a_call() {
+    let Some(()) = clang() else { return };
+    let program = "import { print } from \"std/io\"\n\
+                   import { sleep } from \"std/task\"\n\
+                   import { Duration } from \"std/time/duration\"\n\
+                   extern \"waits\" fn outlive(items: modify Array<UInt8>) effects waits\n\
+                   fn fills() {\n    let mut items: Array<UInt8> = [1]\n    await outlive(items)\n}\n\
+                   fn main() -> Int64 {\n    let t = fork fills()\n\
+                   \x20   await sleep(Duration.millis(5))\n    print(\"before\")\n\
+                   \x20   let xs = [1]\n    print(xs[xs.length + 1])\n    return 0\n}\n";
+    let says = "error: array index 2 out of bounds\n";
+    for said in ends(&placed("rustlib-during", program), says) {
+        assert_eq!(said, says);
+    }
+}
+
+/// A panic on another thread says what one on this thread says.
+#[test]
+fn a_panic_on_another_thread_ends_the_program() {
+    let Some(()) = clang() else { return };
+    let program = "import { print } from \"std/io\"\n\
+                   extern \"waits\" fn boom(text: String) effects waits\n\
+                   fn main() -> Int64 {\n    print(\"before\")\n    await boom(\"way\")\n    return 0\n}\n";
+    let says = "error: the Rust function boom panicked at ";
+    for said in ends(&placed("rustlib-aside", program), says) {
+        assert!(said.ends_with(": no way (main.vyrn:2)\n"), "{said}");
+        assert_eq!(said.lines().count(), 1, "{said}");
+    }
 }
 
 /// Rust says nothing of its own, and what the program printed before is there.
@@ -221,6 +269,22 @@ fn rustc_holds_a_record_to_the_crate() {
 }
 
 /// What Rust returns has an owner, which ends it.
+/// Another thread makes the call, so a value of one thread is refused at the line.
+#[test]
+fn rustc_keeps_a_value_of_one_thread_on_it() {
+    let Some(()) = clang() else { return };
+    let program = "extern \"waits\" type Local\n\
+                   extern \"waits\" impl Local {\n    fn new(n: Int64) -> Local\n\
+                   \x20   fn read(self) -> Int64 effects waits\n}\n\
+                   fn main() -> Int64 {\n    let l = Local.new(1)\n    return await l.read()\n}\n";
+    let (ok, _, err) = said("rustlib-local", program, &["run"]);
+    assert!(!ok && err.contains("main.vyrn:4:"), "{err}");
+    assert!(
+        err.contains("cannot be shared between threads safely"),
+        "{err}"
+    );
+}
+
 #[test]
 fn a_returned_value_without_an_owner_is_refused() {
     let Some(()) = clang() else { return };
@@ -252,6 +316,8 @@ fn a_native_binary_holds_the_crate_and_tls() {
     for (program, prints, by) in [
         ("main.vyrn", PRINTS, None),
         ("main.vyrn", PRINTS, Some("--clang")),
+        ("waits.vyrn", WAITS, None),
+        ("waits.vyrn", WAITS, Some("--clang")),
         ("tls.vyrn", "0\nno connection\n", None),
     ] {
         let exe = dir.join(program).with_extension("exe");

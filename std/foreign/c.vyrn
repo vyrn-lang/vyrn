@@ -435,6 +435,9 @@ fn entry(c: ForeignCall, loaded: Bool, lent: String) -> String {
     if loaded && lent != "" {
         return "VYRN_EXPORT const char* \{c.entry}(unsigned char* m, uint64_t* s) { jmp_buf out; jmp_buf* outer = vyrn_out; vyrn_out = &out; const char* why = \"\"; if (setjmp(out)) { \{lent}} else { why = \{c.entry}_call(m, s); } vyrn_out = outer; return why; }"
     }
+    if loaded && c.waits {
+        return "VYRN_EXPORT const char* \{c.entry}(unsigned char* m, uint64_t* s) { s[0] = vyrn_later(\{c.entry}_call, m, s, \{passed(c).length}); return s[0] ? 0 : VYRN_MEMORY; }"
+    }
     if loaded {
         return "VYRN_EXPORT const char* \{c.entry}(unsigned char* m, uint64_t* s) { return \{c.entry}_call(m, s); }"
     }
@@ -453,6 +456,9 @@ fn entry(c: ForeignCall, loaded: Bool, lent: String) -> String {
     let bits = answered(c)
     let (ty, back) = if bits == 0 { ("uint64_t", "s[0]") } else {
         (spelled(FloatKind { bits: bits }), "vyrn_float\{bits}(s[0])")
+    }
+    if c.waits {
+        return "uint64_t \{c.entry}(unsigned char* m\{params}) { uint64_t s[] = { \{String.join(slots, ", ")} }; uint64_t job = vyrn_later(\{c.entry}_call, m, s, \{all.length}); if (!job) vyrn_stop(VYRN_MEMORY); return job; }"
     }
     return "\{ty} \{c.entry}(unsigned char* m\{params}) { uint64_t s[] = { \{String.join(slots, ", ")} }; vyrn_made(\{c.entry}_call(m, s)); return \{back}; }"
 }

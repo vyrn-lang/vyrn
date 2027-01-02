@@ -9,5 +9,9 @@ Project {
             uses: ["kinds::shapes::{Point, area_of, corner}"],
             sources: ["rust/extra.rs"],
         },
+        "waits": RustLibrary {
+            crates: ["kinds@./kinds"],
+            uses: ["kinds::waits::{Local, gate_fill, gate_sum, meet, open_gate, outlive}"],
+        },
     ],
 }

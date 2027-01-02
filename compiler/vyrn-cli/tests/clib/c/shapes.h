@@ -45,3 +45,7 @@ void counter_visit(counter* c, void* data, void (*see)(counter*, void*));
 void keep(int64_t (*by)(int64_t));
 int64_t kept(int64_t n);
 int64_t apart(int64_t (*by)(int64_t));
+
+/* `gate_total` waits for `open_gate`, which another thread calls. */
+void open_gate(void);
+double gate_total(const double* xs, size_t n);

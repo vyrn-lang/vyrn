@@ -5,10 +5,11 @@
 
 #![allow(dead_code, unused_imports)]
 
+use std::cell::{Cell, RefCell};
 use std::ffi::{CString, c_char, c_void};
 use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind, set_hook, take_hook};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Once, OnceLock};
 use std::thread::{self, ThreadId};
 
 /// A number of Vyrn as the crate takes it, and the other way. `usize` and `isize` are 64-bit
@@ -54,9 +55,16 @@ impl Fits<bool> for () {
     }
 }
 
-/// The thread that calls the crate, and where its last panic started.
+/// The thread of the program that calls the crate.
 static CALLER: OnceLock<ThreadId> = OnceLock::new();
-static PLACE: Mutex<String> = Mutex::new(String::new());
+static LISTENS: Once = Once::new();
+
+thread_local! {
+    /// Whether this thread makes a call for the program ([`later`]).
+    static ASIDE: Cell<bool> = const { Cell::new(false) };
+    /// Where its last panic started.
+    static PLACE: RefCell<String> = const { RefCell::new(String::new()) };
+}
 
 /// Runs `call` of the function `name`, declared at `line` of the program. A panic of it ends the
 /// program with this message, and not the process.
@@ -83,25 +91,66 @@ pub unsafe fn made(why: *const c_char) {
     }
 }
 
-/// Keeps quiet about a panic of this thread, which [`ended`] tells. One of a thread that the crate
-/// started is told as before.
+/// Keeps quiet about a panic of a thread that calls the crate for the program, which [`ended`]
+/// tells. One of a thread that the crate started is told as before.
 #[cold]
 fn listen() {
-    let caller = thread::current().id();
-    if CALLER.set(caller).is_err() {
-        return;
+    if !ASIDE.get() {
+        let _ = CALLER.set(thread::current().id());
     }
-    let before = take_hook();
-    set_hook(Box::new(move |why| {
-        if thread::current().id() != caller {
-            return before(why);
-        }
-        let at = why.location().map(|l| format!(" at {}:{}", short(l.file()), l.line()));
-        if let Ok(mut place) = PLACE.lock() {
-            *place = at.unwrap_or_default();
-        }
-    }));
+    LISTENS.call_once(|| {
+        let before = take_hook();
+        set_hook(Box::new(move |why| {
+            if !ASIDE.get() && CALLER.get() != Some(&thread::current().id()) {
+                return before(why);
+            }
+            let at = why.location().map(|l| format!(" at {}:{}", short(l.file()), l.line()));
+            PLACE.set(at.unwrap_or_default());
+        }));
+    });
 }
+
+/// A call that another thread makes, as `ForeignCall` of `std/foreign` says.
+#[repr(C)]
+struct Job {
+    run: unsafe extern "C" fn(*mut Job, u64),
+    give: unsafe extern "C" fn(*mut c_void, u64, u64),
+    why: *const c_char,
+    slot: u64,
+    call: unsafe fn(*mut u8, *mut u64) -> *const c_char,
+    memory: *mut u8,
+    slots: Vec<u64>,
+}
+
+/// The address of a job that makes `call` with `slots`.
+pub fn later(
+    call: unsafe fn(*mut u8, *mut u64) -> *const c_char,
+    memory: *mut u8,
+    slots: &[u64],
+) -> u64 {
+    unsafe extern "C" fn run(job: *mut Job, _: u64) {
+        let job = unsafe { &mut *job };
+        ASIDE.set(true);
+        job.why = unsafe { (job.call)(job.memory, job.slots.as_mut_ptr()) };
+        ASIDE.set(false);
+        job.slot = job.slots[0];
+    }
+    unsafe extern "C" fn give(_: *mut c_void, _: u64, job: u64) {
+        drop(unsafe { Box::from_raw(job as usize as *mut Job) })
+    }
+    // Slot 0 takes the result, also of a call with no argument.
+    let mut slots = slots.to_vec();
+    slots.resize(slots.len().max(1), 0);
+    let why = std::ptr::null();
+    let job = Job { run, give, why, slot: 0, call, memory, slots };
+    Box::into_raw(Box::new(job)) as usize as u64
+}
+
+/// Compiles only if two threads may read a `T` at once.
+pub fn shared<T: Sync>() {}
+
+/// Compiles only if a `T` may go to another thread.
+pub fn sent<T: Send>() {}
 
 /// The path of a crate's file from the crate's own folder on, which names its version.
 fn short(file: &str) -> &str {
@@ -122,7 +171,7 @@ fn ended(name: &str, line: &str, why: Box<dyn std::any::Any + Send>) -> *const c
         (_, Some(s)) => s.as_str(),
         _ => "it gives no reason",
     };
-    let place = PLACE.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default();
+    let place = PLACE.take();
     let text = format!("the Rust function {name} panicked{place}: {why} ({line})").replace('\0', " ");
     // The program ends with it.
     CString::new(text).unwrap_or_default().into_raw()

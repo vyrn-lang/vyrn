@@ -837,6 +837,57 @@ pub fn run(bytes: &[u8], run: Run) -> Result<Outcome, String> {
     })
 }
 
+/// The store of an instance. Before its memory goes, every library is done with it.
+struct Opened(Option<Store<Host>>);
+
+impl Opened {
+    fn new(store: Store<Host>) -> Self {
+        Opened(Some(store))
+    }
+
+    fn close(&mut self) -> Option<Host> {
+        let mut store = self.0.take()?;
+        store.data_mut().x.waits.net.join_libraries();
+        Some(store.into_data())
+    }
+
+    fn into_data(mut self) -> Host {
+        self.close().expect("an open store")
+    }
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+impl std::ops::Deref for Opened {
+    type Target = Store<Host>;
+    fn deref(&self) -> &Store<Host> {
+        self.0.as_ref().expect("an open store")
+    }
+}
+
+impl std::ops::DerefMut for Opened {
+    fn deref_mut(&mut self) -> &mut Store<Host> {
+        self.0.as_mut().expect("an open store")
+    }
+}
+
+impl wasmtime::AsContext for Opened {
+    type Data = Host;
+    fn as_context(&self) -> wasmtime::StoreContext<'_, Host> {
+        (**self).as_context()
+    }
+}
+
+impl wasmtime::AsContextMut for Opened {
+    fn as_context_mut(&mut self) -> wasmtime::StoreContextMut<'_, Host> {
+        (**self).as_context_mut()
+    }
+}
+
 /// Instantiates `module` under this process's environment and working
 /// directory: everything before `_start`. Separate from [`run`] because a
 /// [`Resident`] instance outlives `_start`.
@@ -845,7 +896,7 @@ fn open(
     run: &Run,
     gen: Option<vyrn_genwasm::GenState>,
     crew: Option<Crew>,
-) -> Result<(Store<Host>, wasmtime::Instance), String> {
+) -> Result<(Opened, wasmtime::Instance), String> {
     let foreign = module.foreign()?;
     let policy = policy(run, module.gauge)?;
     let extra = Extra {
@@ -908,7 +959,7 @@ fn open(
         interrupt();
     }
     store.data_mut().x.sampler = ticker.map(|t| (Sampler::new(), t));
-    Ok((store, inst))
+    Ok((Opened::new(store), inst))
 }
 
 /// What a program sees of this process: its environment and working directory.
@@ -1338,7 +1389,7 @@ fn lane_hand<A: Address>(module: &Compiled) -> Option<lanes::Hand> {
 
 /// One worker's instance of `module`, made when its first job comes and again after a trap.
 fn hand(module: Arc<Compiled>) -> Hand {
-    let mut held: Option<(Store<Host>, wasmtime::Instance)> = None;
+    let mut held: Option<(Opened, wasmtime::Instance)> = None;
     // A trap's message is the program's to print, when it runs the job itself.
     let quiet = Run {
         capture_stdout: true,
@@ -1512,7 +1563,7 @@ pub fn compile(bytes: &[u8], gauge: Gauge) -> Result<Compiled, String> {
 /// and the UTF-8 bytes, and a returned String is the caller's to `__vyrn_free`. `web/wasi-min.js` does
 /// the same marshalling.
 pub struct Resident {
-    store: Store<Host>,
+    store: Opened,
     inst: wasmtime::Instance,
     entry: Entry,
     info: Arc<Info>,
