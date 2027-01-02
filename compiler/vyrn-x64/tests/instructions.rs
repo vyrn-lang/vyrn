@@ -1,8 +1,9 @@
 //! Each instruction of a module on the values where one goes wrong, in each place an
 //! operand can be, against wasmtime.
 //!
-//! One module exports a function per case, and one that calls the case of a number. A program of C calls every one on every
-//! pair of values and prints what it gives; wasmtime does the same here.
+//! One module exports a function per case, and one that calls the case of a number. A
+//! program of C calls every one on every pair of values and prints what it gives; wasmtime
+//! does the same here.
 #![cfg(target_os = "linux")]
 
 use std::fmt::Write as _;
@@ -1144,6 +1145,8 @@ fn choices() -> Vec<(String, Function)> {
 }
 
 fn module() -> Cases {
+    /// The index of the first case, behind the functions no case names.
+    const CASES: u32 = 3;
     let mut types = TypeSection::new();
     types.ty().function([I64, I64], [I64]);
     let mut nine = vec![I64; 9];
@@ -1185,7 +1188,7 @@ fn module() -> Cases {
         exports.export(
             &format!("f{}", names.len()),
             ExportKind::Func,
-            3 + names.len() as u32,
+            CASES + names.len() as u32,
         );
         names.push(name);
         funcs.function(0);
@@ -1238,7 +1241,6 @@ fn module() -> Cases {
         i64::MAX as u64,
     ]
     .map(|v| Shape::Constant(1, v));
-    // The first case has the index 3.
     add("a long function".into(), long());
     add("a function that only reads".into(), reading());
     add("calls that only read".into(), asked());
@@ -1271,19 +1273,23 @@ fn module() -> Cases {
     let count = names.len() as u32;
     let some = count.div_ceil(SOME);
     for k in 0..some {
-        let of = 2 + k * SOME..2 + ((k + 1) * SOME).min(count);
+        let of = CASES + k * SOME..CASES + ((k + 1) * SOME).min(count);
         funcs.function(3);
         code.function(&picks(of, &[0, 2], |f| {
             f.instruction(&I::I32Const(SOME as i32))
                 .instruction(&I::I32RemU)
         }));
     }
-    exports.export("__vyrn_wake", ExportKind::Func, 2 + count + some);
+    exports.export("__vyrn_wake", ExportKind::Func, CASES + count + some);
     funcs.function(3);
-    code.function(&picks(2 + count..2 + count + some, &[0, 1, 2], |f| {
-        f.instruction(&I::I32Const(SOME as i32))
-            .instruction(&I::I32DivU)
-    }));
+    code.function(&picks(
+        CASES + count..CASES + count + some,
+        &[0, 1, 2],
+        |f| {
+            f.instruction(&I::I32Const(SOME as i32))
+                .instruction(&I::I32DivU)
+        },
+    ));
     let mut memories = MemorySection::new();
     memories.memory(MemoryType {
         minimum: 2,
