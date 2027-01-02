@@ -1,0 +1,47 @@
+/// The names in a 3D model as types, so that a program which misspells one is not built.
+///
+/// ```vyrn
+/// import { modelNames } from "std/graphics/model-names"
+/// import { motion, limb } from modelNames("./fox.glb")
+/// ```
+
+import { readFileBytes } from "std/files"
+import { join } from "std/generator/code"
+import { reportHere, Error } from "std/generator/diagnostics"
+import { gltfNames } from "std/graphics/gltf"
+
+/// One function from a name of the type `kind` to its number, and the type.
+gen fn numbered(kind: String, call: String, names: Array<String>) -> Code {
+    if names.length == 0 {
+        return vyrn""
+    }
+    let mut all: Array<Code> = []
+    let mut arms: Array<Code> = []
+    for i in 0..names.length {
+        all.push(vyrn"\{names[i]}")
+        arms.push(vyrn"if text == \{names[i]} { return \{i} }")
+    }
+    return vyrn"""
+        export type \{name(kind)} = \{join(all, vyrn" | ")}
+        export fn \{name(call)}(text: \{name(kind)}) -> Int64 {
+            \{join(arms, vyrn"\n")}
+            return -1
+        }
+    """
+}
+
+/// Writes `motion(name)` and `limb(name)`, each the number of what the file at `path` calls so.
+export gen fn modelNames(path: String) -> Code {
+    let Ok(bytes) = readFileBytes(path) else {
+        return reportHere(Error, "modelNames: cannot read `\{path}`")
+    }
+    let read = gltfNames(bytes)
+    if let Err(why) = read {
+        return reportHere(Error, "modelNames: `\{path}`: \{why}")
+    }
+    let Ok((motions, limbs)) = read else { return vyrn"" }
+    return vyrn"""
+        \{numbered("MotionName", "motion", motions)}
+        \{numbered("LimbName", "limb", limbs)}
+    """
+}

@@ -1,0 +1,307 @@
+/// A 3D model on the GPU, for the shaders of a program to read: a field of the record that a draw hands
+/// over.
+///
+/// `shown` puts a model there once. In the shader of a corner, `model.corner(..)` moves the corner as the
+/// bones say. In the shader of a pixel, `model.matter(s, pixel)` is what the surface is made of, and
+/// `matter.lit(..)` is the light that comes from it, or the program works with the color itself.
+///
+/// Parts that are see-through, such as glass, need a draw of their own after everything solid:
+/// `model.glass` corners that `model.glassCorner(..)` places, with a pipeline of the style
+/// `solid().seeThrough()`. They are not sorted, so one part behind another may look wrong.
+
+import { assertEq } from "std/assert"
+import { Gpu } from "std/gpu"
+import { DeviceArray, Shares } from "std/gpu/kernels"
+import {
+    Change, Look, Model, ModelCorner, ModelParts, corner, look, solidModel,
+} from "std/graphics/model"
+import {
+    Ink, Picture, Pixel, Placed, Renderer, SceneRefused, View, ink, nothing,
+} from "std/graphics/scene"
+import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
+
+/// A look with its pictures on the GPU. One that a look lacks is white.
+type Coat = {
+    color: Vec3,
+    alpha: Float32,
+    metal: Float32,
+    rough: Float32,
+    glow: Vec3,
+    cut: Float32,
+    bumpy: Bool,
+    colors: Picture,
+    surface: Picture,
+    bumps: Picture,
+    glows: Picture,
+    shade: Picture,
+}
+
+/// A model that stays in the GPU's memory. A draw of it needs `corners`, and one of its see-through
+/// parts `glass` more. `bones` is how many changes of `bones` one model in the world reads.
+export type ShownModel = {
+    all: DeviceArray<ModelCorner>,
+    order: DeviceArray<Int32>,
+    coats: Array<Coat>,
+    export corners: Int64,
+    export glass: Int64,
+    export bones: Int64,
+}
+
+/// A corner of a model in the world, which the pixels between the corners get.
+export type ModelSurface = {
+    export at: Vec4,
+    export world: Vec3,
+    export normal: Vec3,
+    export u: Float32,
+    export v: Float32,
+    coat: Int32,
+}
+
+impl Placed for ModelSurface {
+    fn place(self) -> Vec4 { return self.at }
+}
+
+/// What a surface is made of at one pixel. Where it is not `there`, a picture cuts a hole into it, and
+/// the shader answers `nothing()`.
+export type Matter = {
+    export there: Bool,
+    export color: Vec3,
+    export alpha: Float32,
+    export metal: Float32,
+    export rough: Float32,
+    export glow: Vec3,
+    export shade: Float32,
+    export normal: Vec3,
+}
+
+/// Light from one side, such as the sun's, and from all around.
+export type Light = {
+    export toward: Vec3,
+    export sun: Vec3,
+    export sky: Vec3,
+    export ground: Vec3,
+}
+
+/// The triangles of a model in the order of the draws: `solid` corners, then the see-through ones.
+type Arranged = { corners: Array<ModelCorner>, order: Array<Int32>, solid: Int64 }
+
+/// A part that shows both sides has each triangle twice, the second time turned around and with its
+/// normals the other way. So every pipeline may leave out the backs, which halves its work.
+fn arranged(parts: ModelParts) -> Arranged {
+    let mut corners = parts.corners.copy()
+    // Where each corner has its turned copy, or -1.
+    let mut turned: Array<Int32> = Array.filled(corners.length, Int32(-1))
+    let mut solid: Array<Int32> = []
+    let mut glass: Array<Int32> = []
+    for i in 0..parts.order.length / 3 {
+        let three = (parts.order[i * 3], parts.order[i * 3 + 1], parts.order[i * 3 + 2])
+        let look = parts.corners[Int64(three.0)].look
+        let (seeThrough, both) = (
+            parts.looks[Int64(look)].seeThrough,
+            parts.looks[Int64(look)].bothSides
+        )
+        for k in [three.0, three.1, three.2] {
+            if seeThrough {
+                glass.push(k)
+            } else {
+                solid.push(k)
+            }
+        }
+        if both {
+            for k in [three.2, three.1, three.0] {
+                let at = Int64(k)
+                if turned[at] < 0 {
+                    turned[at] = Int32(corners.length)
+                    let mut c = corners[at]
+                    c.normal = c.normal * -1.0
+                    corners.push(c)
+                }
+                if seeThrough {
+                    glass.push(turned[at])
+                } else {
+                    solid.push(turned[at])
+                }
+            }
+        }
+    }
+    let many = solid.length
+    solid.append(glass)
+    return Arranged { corners: corners, order: solid, solid: many }
+}
+
+/// Puts a model into the GPU's memory.
+export fn shown<F>(
+    gpu: Gpu<F>,
+    renderer: Renderer,
+    model: Model,
+) -> Result<ShownModel, SceneRefused> {
+    let white = renderer.picture([0xffff_ffff], 1, "numbers")?
+    let mut coats: Array<Coat> = []
+    // A picture of colors and one of numbers are read in two ways, so each use makes its own.
+    for i in 0..model.parts().looks.length {
+        let l = model.parts().looks[i]
+        coats.push(Coat {
+            color: l.color,
+            alpha: l.alpha,
+            metal: l.metal,
+            rough: l.rough,
+            glow: l.glow,
+            cut: l.cut,
+            bumpy: l.bumps >= 0,
+            colors: pictured(renderer, model, l.colors, white, true, l.tiled)?,
+            surface: pictured(renderer, model, l.surface, white, false, l.tiled)?,
+            bumps: pictured(renderer, model, l.bumps, white, false, l.tiled)?,
+            glows: pictured(renderer, model, l.glows, white, true, l.tiled)?,
+            shade: pictured(renderer, model, l.shade, white, false, l.tiled)?,
+        })
+    }
+    let parts = arranged(model.parts())
+    return Ok(ShownModel {
+        corners: parts.solid,
+        glass: parts.order.length - parts.solid,
+        bones: model.parts().bones.length,
+        all: gpu.send(consume parts.corners),
+        order: gpu.send(consume parts.order),
+        coats: coats,
+    })
+}
+
+fn pictured(
+    renderer: Renderer,
+    model: Model,
+    i: Int64,
+    white: Picture,
+    colors: Bool,
+    tiled: Bool,
+) -> Result<Picture, SceneRefused> {
+    if i < 0 {
+        return Ok(white)
+    }
+    let p = model.parts().pictures[i]
+    let put = renderer.picture(p.pixels, p.wide, if colors { "colors" } else { "numbers" })?
+    return Ok(if tiled { put.tiled() } else { put })
+}
+
+impl ShownModel {
+    /// The corner `i` of a model whose bones start at `first` in `bones`.
+    fn corner(self, i: Int64, bones: Array<Change>, first: Int64, view: View) -> ModelSurface {
+        let c = self.all[Int64(self.order[i])]
+        let mut b = bones[first + Int64(c.bones.a)].times(c.pull.x)
+        b = b.plus(bones[first + Int64(c.bones.b)].times(c.pull.y))
+        b = b.plus(bones[first + Int64(c.bones.c)].times(c.pull.z))
+        b = b.plus(bones[first + Int64(c.bones.d)].times(c.pull.w))
+        let world = b.point(c.at)
+        return ModelSurface {
+            at: view.place(world),
+            world: world,
+            normal: b.normal(c.normal),
+            u: c.u,
+            v: c.v,
+            coat: c.look,
+        }
+    }
+
+    /// The corner `i` of the see-through parts, as `corner` gives those of the others.
+    fn glassCorner(self, i: Int64, bones: Array<Change>, first: Int64, view: View) -> ModelSurface {
+        return self.corner(self.corners + i, bones, first, view)
+    }
+
+    /// What the model is made of at `pixel`.
+    fn matter(self, s: ModelSurface, pixel: Pixel) -> Matter {
+        let c = self.coats[Int64(s.coat)]
+        let color = c.colors.at(s.u, s.v, pixel)
+        let surface = c.surface.at(s.u, s.v, pixel)
+        let bump = c.bumps.at(s.u, s.v, pixel)
+        let glow = c.glows.at(s.u, s.v, pixel)
+        let shade = c.shade.at(s.u, s.v, pixel)
+        // The slopes of the surface say which way its picture lies, so a file needs no tangents.
+        let right = vec3(pixel.dx(s.world.x), pixel.dx(s.world.y), pixel.dx(s.world.z))
+        let down = vec3(pixel.dy(s.world.x), pixel.dy(s.world.y), pixel.dy(s.world.z))
+        let (ux, uy, vx, vy) = (pixel.dx(s.u), pixel.dy(s.u), pixel.dx(s.v), pixel.dy(s.v))
+        let n = s.normal.unit()
+        let (a, b) = (down.cross(n), n.cross(right))
+        let (t, w) = (a * ux + b * uy, a * vx + b * vy)
+        let (tt, ww) = (t.dot(t), w.dot(w))
+        let most = if tt > ww { tt } else { ww }
+        let mut normal = n
+        if c.bumpy && most > 0.0 {
+            let k = 1.0 / most.sqrt()
+            normal = (w * ((bump.y * 2.0 - 1.0) * k)
+                - t * ((bump.x * 2.0 - 1.0) * k)
+                + n * (bump.z * 2.0 - 1.0)).unit()
+        }
+        let alpha = c.alpha * color.w
+        return Matter {
+            there: alpha >= c.cut,
+            color: c.color.times(vec3(color.x, color.y, color.z)),
+            alpha: alpha,
+            metal: c.metal * surface.z,
+            rough: c.rough * surface.y,
+            glow: c.glow.times(vec3(glow.x, glow.y, glow.z)),
+            shade: shade.x,
+            normal: if pixel.front { normal } else { normal * -1.0 },
+        }
+    }
+}
+
+fn above(x: Float32, low: Float32) -> Float32 { return if x > low { x } else { low } }
+
+fn five(x: Float32) -> Float32 {
+    let k = above(1.0 - x, 0.0)
+    return k * k * k * k * k
+}
+
+fn around(light: Light, way: Vec3) -> Vec3 {
+    return light.ground.mix(light.sky, way.y * 0.5 + 0.5)
+}
+
+impl Matter {
+    /// The light that reaches an eye at `eye` from the surface at `world`. `sunlit` is the part of the sun
+    /// that no shadow takes.
+    fn lit(self, world: Vec3, eye: Vec3, light: Light, sunlit: Float32 = 1.0) -> Vec3 {
+        let n = self.normal
+        let v = (eye - world).unit()
+        let l = light.toward
+        let h = (v + l).unit()
+        let nl = above(n.dot(l), 0.0)
+        let nv = above(n.dot(v), 0.001)
+        let nh = above(n.dot(h), 0.0)
+        let rough = above(self.rough, 0.05)
+        let a = rough * rough
+        let d = nh * nh * (a * a - 1.0) + 1.0
+        let spread = a * a / (3.14159265 * d * d)
+        let k = a * 0.5
+        let hidden = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k))
+        let base = vec3(0.04, 0.04, 0.04).mix(self.color, self.metal)
+        let edge = base + (vec3(1.0, 1.0, 1.0) - base) * five(above(h.dot(v), 0.0))
+        let body = self.color * ((1.0 - self.metal) / 3.14159265)
+        let sun = light.sun.times(body + edge * (spread * hidden)) * (nl * sunlit)
+        // What a rough mirror sees of the sky is close to what the whole side sees.
+        let back = n * (2.0 * n.dot(v)) - v
+        let seen = around(light, back.mix(n, a).unit())
+        let sides = self.color.times(around(light, n)) * (1.0 - self.metal)
+        let mirror = (base + (vec3(1.0, 1.0, 1.0) - base) * (five(nv) * (1.0 - rough))).times(seen)
+        return sun + (sides + mirror) * self.shade + self.glow
+    }
+}
+
+test "see-through triangles come last, and a part with two sides has both" {
+    let n = vec3(0.0, 0.0, 1.0)
+    let mut glass = look(n)
+    glass.seeThrough = true
+    let mut leaf = look(n)
+    leaf.bothSides = true
+    let mut corners: Array<ModelCorner> = []
+    for l in 0..3 {
+        for k in 0..3 {
+            corners.push(corner(vec3(Float32(k), 0.0, 0.0), n, look: Int32(l)))
+        }
+    }
+    let Ok(m) = solidModel(corners, [0, 1, 2, 3, 4, 5, 6, 7, 8], [glass, leaf, look(n)]) else {
+        return
+    }
+    let all = arranged(m.parts())
+    assertEq(all.solid, 9)
+    assertEq(all.order, [3, 4, 5, 9, 10, 11, 6, 7, 8, 0, 1, 2])
+    assertEq([all.corners[9].at.x, all.corners[9].normal.z], [2.0, -1.0])
+}
