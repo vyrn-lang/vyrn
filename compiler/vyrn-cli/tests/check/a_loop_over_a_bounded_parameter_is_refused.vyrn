@@ -1,0 +1,15 @@
+// The same message whatever the function is called with.
+import { print } from "std/io"
+import { Set } from "std/collections/set"
+
+fn sum<C: Iterate>(c: C) -> Int64 {
+    let mut n = 0
+    for x in c { n = n + 1 }
+    return n
+}
+
+fn main() -> Int64 {
+    print(sum([1, 2]))
+    print(sum(Set.of([1, 2, 3])))
+    return 0
+}

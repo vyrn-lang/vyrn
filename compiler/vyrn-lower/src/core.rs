@@ -15616,6 +15616,14 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             .unwrap_or_default();
     }
     w.facts = folds.then_some(facts);
+    // A refused program may hold a body the core cannot build, and the refusal says why.
+    let gap = |d: &Diagnostic| {
+        use vyrn_frontend::rules::Rule;
+        matches!(d.rule, Some(Rule::CoreGap { .. } | Rule::CoreGapAt { .. }))
+    };
+    if !r.kernel.is_empty() || r.typed.iter().any(|d| !gap(d)) {
+        r.typed.retain(|d| !gap(d));
+    }
     (w.refusals, w.typed) = (r.kernel, r.typed);
 }
 

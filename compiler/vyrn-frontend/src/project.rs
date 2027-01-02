@@ -141,7 +141,7 @@ impl Expansions {
 
     /// Forbids making a tree until the guard drops, for a section that builds
     /// bodies on many threads: there a tree's ids would depend on the thread
-    /// order, so a site typing did not expand panics instead. An unshared
+    /// order, so a site typing did not expand is an error instead. An unshared
     /// table stays open: each ask builds a tree of its own, and no pass
     /// lowers through one, so its ids reach no output.
     pub fn seal(&self) -> Sealed<'_> {
@@ -216,10 +216,11 @@ impl Tables {
     /// the unit's earlier trees. `build` gets the tag that names the tree's
     /// temporaries, unique in the unit because it names the tree's first node.
     ///
-    /// # Panics
+    /// # Errors
     ///
     /// While the table is sealed ([`Expansions::seal`]): two threads that
-    /// expand sites of one unit then number them in the order they run.
+    /// expand sites of one unit would number them in the order they run. Typing
+    /// expands every site of a body it accepts, so the site is in a refused one.
     fn expand<T>(
         &mut self,
         anchor: NodeId,
@@ -227,11 +228,11 @@ impl Tables {
         build: impl FnOnce(&str) -> Result<T, String>,
         number: impl FnOnce(&mut T, &mut Numbering),
     ) -> Result<&'static T, String> {
-        assert!(
-            !self.sealed,
-            "line {line}: the projection site at node {anchor:?} was first expanded while \
-             bodies build on many threads; typing must expand every site the lowering reads"
-        );
+        if self.sealed {
+            return Err(format!(
+                "line {line}: typing did not expand the projection site at node {anchor:?}"
+            ));
+        }
         let unit = anchor.expansion_unit();
         let used = self.used.get(&unit).copied().unwrap_or(0);
         let mut built = build(&format!("{}_{}", unit & !NodeId::EXPANDED, used + 1))?;
@@ -1527,11 +1528,10 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "was first expanded while bodies build on many threads")]
     fn a_sealed_table_makes_no_tree() {
         let ex = Expansions::shared();
         let _sealed = ex.seal();
-        let _ = ring_site(&ex);
+        assert!(ring_site(&ex).is_err());
     }
 
     #[test]
