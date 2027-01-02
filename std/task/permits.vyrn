@@ -20,13 +20,14 @@
 /// ```
 
 import { assertEq } from "std/assert"
+import { Deque } from "std/collections/deque"
 import { Bell, cancel, join, sleep } from "std/task"
 
 /// A task that waits for a permit.
 type Turn = { number: Int64, bell: Bell }
 
 /// The permits nobody holds, and who waits, the first one first.
-type Gate = { free: Int64, turns: Array<Turn> }
+type Gate = { free: Int64, turns: Deque<Turn> }
 
 let mut gates: Array<Gate> = []
 let mut turnsGiven: Int64 = 0
@@ -40,19 +41,16 @@ export type Permit = { gate: Int64 }
 
 /// `n` permits.
 export fn permits(n: Int64 where value >= 1) -> Permits {
-    gates.push(Gate { free: n, turns: [] })
+    gates.push(Gate { free: n, turns: Deque.of([]) })
     return Permits { gate: gates.length - 1 }
 }
 
 /// Hands a permit of `gate` to the task that waits longest, or keeps it.
 fn giveBack(gate: Int64) {
-    if gates[gate].turns.length == 0 {
-        gates[gate].free = gates[gate].free + 1
-        return
+    match gates[gate].turns.popFront() {
+        Some(first) => first.bell.ring(),
+        None => { gates[gate].free += 1 },
     }
-    let left = gates[gate].turns.copy()
-    left[0].bell.ring()
-    gates[gate].turns = left.filter(t -> t.number != left[0].number)
 }
 
 impl Owned for Permit {
@@ -70,10 +68,14 @@ impl Owned for Waiting {
         if self.over {
             return
         }
-        let turns = gates[self.gate].turns.copy()
-        let rest = turns.filter(t -> t.number != self.number)
-        let handed = rest.length == turns.length
-        gates[self.gate].turns = rest
+        let mut rest: Array<Turn> = []
+        for t in gates[self.gate].turns {
+            if t.number != self.number {
+                rest.push(t.copy())
+            }
+        }
+        let handed = rest.length == gates[self.gate].turns.length
+        gates[self.gate].turns = Deque.of(rest)
         if handed {
             giveBack(self.gate)
         }
@@ -91,7 +93,7 @@ impl Permits {
         let bell = Bell.new()
         turnsGiven = turnsGiven + 1
         let mut turn = Waiting { gate: gate, number: turnsGiven, over: false }
-        gates[gate].turns.push(Turn { number: turn.number, bell: bell })
+        gates[gate].turns.pushBack(Turn { number: turn.number, bell: bell })
         await bell.wait()
         turn.over = true
         return Permit { gate: gate }

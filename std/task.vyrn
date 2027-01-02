@@ -373,19 +373,19 @@ impl<T> Group<T> {
 /// cancelled. If one was, or the caller is cancelled while it waits here,
 /// cancels them all, and the caller is cancelled.
 fn settle(ids: Array<Int64>, limit: Int64) {
-    let mut waited = false
-    while unended(ids) >= limit && !anyCancelled(ids) {
-        waited = true
+    let over = unended(ids) - limit + 1
+    let waits = over > 0 && !anyCancelled(ids)
+    if waits {
         let op = newOp()
         for id in ids {
             watch(id, op)
         }
-        if await waitAware(op) {
+        if await waitAware(op, over) {
             stopAll(ids)
         }
     }
     if anyCancelled(ids) {
-        if !waited {
+        if !waits {
             await ownStep()
         }
         stopAll(ids)
@@ -468,8 +468,8 @@ type Run = {
 /// An operation a task waits on: its id, the task, what the wake delivered (a
 /// status, 2 until it came, 0 completed and 1 cancelled, and a payload), and
 /// whether a cancellation of the task completes the wait instead of ending the
-/// task there. A task waits on one operation at a time.
-type Wait = { id: Int64, task: Int64, code: Int32, payload: Int64, aware: Bool }
+/// task there, and how many of the tasks it watches have yet to end. A task waits on one operation at a time.
+type Wait = { id: Int64, task: Int64, code: Int32, payload: Int64, aware: Bool, left: Int64 }
 
 /// Positions by id. The cells are pairs of an id, 0 for none, and its position,
 /// a power of two of them; an id stands in the first free cell from its home
@@ -622,9 +622,9 @@ fn waitAt(id: Int64) -> Int64 {
 }
 
 /// The running task waits on operation `id`.
-fn hang(id: Int64, code: Int32, aware: Bool) {
+fn hang(id: Int64, code: Int32, aware: Bool, left: Int64 = 1) {
     place(waitPlaces, id, waits.length)
-    waits.push(Wait { id: id, task: running, code: code, payload: 0, aware: aware })
+    waits.push(Wait { id: id, task: running, code: code, payload: 0, aware: aware, left: left })
 }
 
 /// Task `id` ended with status `st`, 0 returned or 1 cancelled. An owned
@@ -638,7 +638,7 @@ fn taskEnd(id: Int64, st: Int32) {
         if runs[i].owned {
             runs[i].state = st
             live = live - 1
-            deliver(runs[i].watch, 0, 0)
+            ended(runs[i].watch, st)
             return
         }
         if runs[i].host != 0 {
@@ -842,10 +842,11 @@ fn cancelled() {
 
 /// Waits on the run queue's operation `op`, and answers whether the running
 /// task was cancelled: a cancellation completes this wait, where it ends the
-/// task at any other.
-fn waitAware(op: Int64) -> Bool {
+/// task at any other. The wait ends with the last of `left` tasks that `op` watches, or with the
+/// first that was cancelled.
+fn waitAware(op: Int64, left: Int64 = 1) -> Bool {
     if !ends() {
-        hang(op, 2, true)
+        hang(op, 2, true, left)
         await taskWait(op)
     }
     return ends()
@@ -1015,13 +1016,17 @@ fn deliver(id: Int64, code: Int32, payload: Int64) {
     if i < waits.length && waits[i].code == 2 {
         waits[i].code = code
         waits[i].payload = payload
-        let t = waits[i].task
-        let mut j = readyAt
-        while j < ready.length && ready[j] != t {
-            j = j + 1
-        }
-        if j == ready.length {
-            ready.push(t)
+        ready.push(waits[i].task)
+    }
+}
+
+/// A task that `op` watches ended with status `st`.
+fn ended(op: Int64, st: Int32) {
+    let i = waitAt(op)
+    if i < waits.length {
+        waits[i].left = waits[i].left - 1
+        if st == 1 || waits[i].left <= 0 {
+            deliver(op, 0, 0)
         }
     }
 }
