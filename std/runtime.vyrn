@@ -1967,9 +1967,13 @@ fn statAt(path: Addr) -> Result<Int64, Int64> {
 
 /// `fsync_file`: the durability step: open, sync, close. The open asks
 /// for write and sync rights (without sync a host may refuse `ENOTCAPABLE`)
-/// and no oflags, so it neither creates nor truncates.
+/// and no oflags, so it neither creates nor truncates. No host opens a directory to
+/// write (`isdir`, 31), so that open asks for sync alone.
 fn fsyncAt(path: Addr) -> Result<Int64, Int64> {
-    let fd = openAt(path, 0, 80, 0)
+    let mut fd = openAt(path, 0, 80, 0)
+    if fd < 0 && load32At(heapBase(), "Heap.slurped") == 31 {
+        fd = openAt(path, 0, 16, 0)
+    }
     if fd < 0 {
         return failed()
     }

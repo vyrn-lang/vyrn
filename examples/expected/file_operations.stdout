@@ -22,7 +22,7 @@ append to a directory: cannot write `data/ops/deep`
 write a directory: cannot write `data/ops/deep`
 copy a directory: cannot read `data/ops/deep`
 copy to a directory: cannot write `data/ops/deep`
-flush a directory: cannot write `data/ops/deep`
+flush a directory: true
 a file in place of a directory: cannot write `data/ops/deep`
 read a directory: cannot read `data/ops/deep`
 list a file: cannot list `data/ops/deep/log.txt`

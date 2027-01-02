@@ -167,7 +167,8 @@ export fn renameFile(from: String, to: String) -> Result<Bool, FileError> {
     }
 }
 
-/// Flushes the file at `p` to the disk.
+/// Flushes the file at `p` to the disk. Of a directory it flushes the names, so a file
+/// that was created, renamed or removed there stays so after a power cut.
 export fn fsyncFile(p: String) -> Result<Bool, FileError> {
     return said(fsyncAt(p), "write", p)
 }

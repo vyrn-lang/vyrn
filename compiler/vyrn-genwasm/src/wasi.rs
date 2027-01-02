@@ -749,11 +749,13 @@ fn link<X: 'static, A: Address>(
         wasi,
         "fd_sync",
         |mut caller: Caller<'_, Guest<X>>, fd: i32| -> i32 {
-            match caller.data_mut().wasi.files.get(&fd) {
+            let host = &caller.data().wasi;
+            match host.files.get(&fd) {
                 Some(f) => match f.sync_all() {
                     Ok(()) => SUCCESS,
                     Err(e) => errno(&e),
                 },
+                None if host.dirs.contains_key(&fd) => SUCCESS,
                 None => BADF,
             }
         },
@@ -807,8 +809,19 @@ fn link<X: 'static, A: Address>(
                     None => BADF,
                 };
             }
+            // A directory opens to be flushed alone. Windows has no flush of one.
+            let flushed = rights & (RIGHT_FD_READ | RIGHT_FD_WRITE) == 0;
+            if cfg!(windows) && flushed && full.is_dir() {
+                let fd = host.next_fd;
+                host.next_fd += 1;
+                host.dirs.insert(fd, Vec::new());
+                return match wr32(data, out.at(), fd as u32) {
+                    Some(()) => SUCCESS,
+                    None => BADF,
+                };
+            }
             let mut opts = std::fs::OpenOptions::new();
-            opts.read(rights & RIGHT_FD_READ != 0)
+            opts.read(flushed || rights & RIGHT_FD_READ != 0)
                 .write(rights & RIGHT_FD_WRITE != 0)
                 .append(fdflags & FDFLAGS_APPEND != 0)
                 .create(oflags & OFLAGS_CREAT != 0)
@@ -829,7 +842,7 @@ fn link<X: 'static, A: Address>(
                     }
                     // A directory opens as a file on some hosts; the `wasmtime`
                     // CLI refuses it with EISDIR.
-                    if f.metadata().map(|m| m.is_dir()).unwrap_or(false) {
+                    if !flushed && f.metadata().map(|m| m.is_dir()).unwrap_or(false) {
                         return ISDIR;
                     }
                     if let Some(opened) = &mut host.opened {

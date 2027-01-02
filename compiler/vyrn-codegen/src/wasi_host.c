@@ -637,6 +637,10 @@ uint32_t w2c_wasi__snapshot__preview1_fd_sync(struct w2c_wasi__snapshot__preview
                                               uint32_t fd) {
     (void)w;
     struct desc* d = desc_of(fd);
+#ifdef _WIN32
+    /* Windows has no flush of a directory. */
+    if (d && d->kind == 2) return E_SUCCESS;
+#endif
     if (!d || d->kind != 1) return E_BADF;
 #ifdef _WIN32
     return FlushFileBuffers((HANDLE)_get_osfhandle(d->fd)) ? E_SUCCESS : E_IO;
@@ -753,13 +757,23 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
         free(name);
         return rc;
     }
-    /* A directory opens on some hosts; the guest asked for a file, and the
-       engine's host refuses it with EISDIR. */
-    if (is_dir(name)) {
-        free(name);
-        return E_ISDIR;
-    }
     int r = (rights & RIGHT_FD_READ) != 0, wr = (rights & RIGHT_FD_WRITE) != 0;
+    /* A directory opens on some hosts; the guest asked for a file, and the
+       engine's host refuses it with EISDIR. It opens to be flushed alone. */
+    if (is_dir(name)) {
+        int file = r || wr;
+#ifdef _WIN32
+        uint32_t fd = file ? 0 : desc_new();
+        if (!file) g_desc[fd - (PREOPEN_FD + 1)].kind = 2;
+        free(name);
+        return file ? E_ISDIR : wr32(out, fd) ? E_SUCCESS : E_BADF;
+#else
+        if (file) {
+            free(name);
+            return E_ISDIR;
+        }
+#endif
+    }
     int flags = (r && wr) ? O_RDWR : wr ? O_WRONLY : O_RDONLY;
     if (fdflags & FDFLAGS_APPEND) flags |= O_APPEND;
     if (oflags & OFLAGS_CREAT) flags |= O_CREAT;
