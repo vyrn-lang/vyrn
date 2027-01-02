@@ -1,0 +1,9 @@
+// Each call that fails is reported, where it stands.
+import { missing } from "./a_report_with_no_place_stands_at_the_call_lib"
+
+import { a } from missing("one")
+import { b } from missing("two")
+
+fn main() -> Int64 {
+    return a() + b()
+}

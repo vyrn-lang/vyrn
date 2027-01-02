@@ -2658,6 +2658,7 @@ fn load_modules(
             let mut errors: Vec<Diagnostic> = Vec::new();
             for r in &g.reports {
                 let gen_line = 1 + text[..r.offset].matches('\n').count();
+                let call = call.map(|at| (importer, at));
                 let Some(d) = crate::origin::report(key, gen_line, &r.line, &ctx, call) else {
                     continue;
                 };
@@ -2884,8 +2885,14 @@ fn load_modules(
         // module, and visit it. Calls whose path arguments resolve alike share
         // one module; an exact repeat dedups on `gen_key` and does
         // not re-run.
+        // A call that fails does not hide the errors of the next one.
+        let mut failed: Vec<Diagnostic> = Vec::new();
         for (i, imp) in program.imports.iter().enumerate() {
-            if let ImportSource::Generator { name, args, line } = &imp.source {
+            let ImportSource::Generator { name, args, line } = &imp.source else {
+                continue;
+            };
+            let depth = w.stack.len();
+            let run = (|| {
                 // An edit leaves the calls of few generators to run, and finding
                 // the rest reads every module. More say that most may miss.
                 if let (Some(text), Some(shared)) = (&w.ahead, resolver.shared()) {
@@ -2969,7 +2976,17 @@ fn load_modules(
                     )?;
                 }
                 import_targets[i] = Some(gen_key);
+                Ok(())
+            })();
+            if let Err(ds) = run {
+                for key in w.stack.drain(depth..) {
+                    w.states.remove(&key);
+                }
+                failed.extend(ds);
             }
+        }
+        if !failed.is_empty() {
+            return Err(failed);
         }
         let import_targets: Vec<String> = import_targets
             .into_iter()

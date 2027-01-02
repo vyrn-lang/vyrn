@@ -7,6 +7,7 @@
 //! note.
 
 use crate::diagnostics::{Diagnostic, Severity};
+use crate::gen::Author;
 use std::collections::{BTreeMap, HashMap};
 
 /// What a generated module's origins resolve under.
@@ -70,7 +71,8 @@ impl OriginMaps {
     /// Reads the regions of the generated module `banner` from its span table: a span with a `shown` position governs from the line
     /// it starts on, and the next span without one ends the region after the
     /// last line the region touches. A run of spans with one `shown` position
-    /// is one region, as `at` writes it.
+    /// is one region, as `at` writes it. A span that shows where its text stands,
+    /// as `codeAt` writes it, has a region for each line.
     ///
     /// `rows` is sorted by offset (`gen::Written`), so one walk counts each
     /// newline once: linear in the source, not rows times source.
@@ -84,7 +86,7 @@ impl OriginMaps {
         let mut dirs: Vec<Directive> = Vec::new();
         let mut open: Option<&crate::gen::Shown> = None;
         let (mut gen_line, mut counted) = (1, 0);
-        for r in rows {
+        for (i, r) in rows.iter().enumerate() {
             gen_line += source[counted..r.offset].matches('\n').count();
             counted = r.offset;
             match &r.shown {
@@ -101,6 +103,25 @@ impl OriginMaps {
                         malformed,
                     });
                     open = Some(s);
+                    let copied = matches!(&r.author, Author::File { at, .. } if *at == s.at);
+                    if !copied || dirs.last().is_some_and(|d| d.origin.is_none()) {
+                        continue;
+                    }
+                    let end = rows.get(i + 1).map_or(source.len(), |n| n.offset);
+                    for (n, line) in source[r.offset..end].split('\n').enumerate().skip(1) {
+                        let blank = line.chars().take_while(|c| c.is_whitespace()).count();
+                        let origin = dirs.last().and_then(|d| d.origin.as_ref());
+                        let origin = origin.map(|o| Origin {
+                            file: o.file.clone(),
+                            line: s.at.line + n,
+                            col: blank + 1,
+                        });
+                        dirs.push(Directive {
+                            gen_line: gen_line + n,
+                            origin,
+                            malformed: None,
+                        });
+                    }
                 }
                 None if open.is_some() => {
                     let mid_line = !source[..r.offset].ends_with('\n');
@@ -231,18 +252,17 @@ const NO_POSITION: &str = "-";
 /// Returns the report `line`, `<error|warning> <anchor> <message>`, that
 /// generated module `banner` carries at generated line `gen_line`, as a
 /// diagnostic; `None` for a report without a message. The anchor is a
-/// `path:line:col` origin; `-` or a malformed anchor reports at the generated
-/// location, the latter keeping it in the message. An unknown severity becomes
-/// a warning holding the whole line, so a newer generator neither fails nor
-/// vanishes. An anchored report notes `call`, the line and column of the
-/// generator call in `banner`'s importer, where there is one: an editor
-/// claim's report has none, and sits at the user's line alone.
+/// `path:line:col` origin; `-` or a malformed anchor reports at `call`, the
+/// module, line and column of the generator call, the latter keeping it in the
+/// message. An unknown severity becomes a warning holding the whole line, so a
+/// newer generator neither fails nor vanishes. An anchored report notes `call`.
+/// An editor claim's report has none, and sits at the user's line alone.
 pub fn report(
     banner: &str,
     gen_line: usize,
     line: &str,
     ctx: &Context<'_>,
-    call: Option<(usize, usize)>,
+    call: Option<(&str, (usize, usize))>,
 ) -> Option<Diagnostic> {
     let body = line.trim();
     let (severity, rest, unknown) = match body.split_once(char::is_whitespace) {
@@ -278,12 +298,18 @@ pub fn report(
             d.line = origin.line;
             d.col = origin.col;
             d.from_generated = true;
-            d.note = call.map(|(l, c)| {
+            d.note = call.map(|(_, (l, c))| {
                 let banner = crate::loader::shown_key(banner, None);
                 format!("in code {banner}:{l}:{c} (see `vyrn emit-gen`)")
             });
         }
-        None => d.file = Some(banner.to_string()),
+        None => match call {
+            Some((importer, at)) => {
+                d.file = Some(importer.to_string());
+                (d.line, d.col) = at;
+            }
+            None => d.file = Some(banner.to_string()),
+        },
     }
     if let Some(word) = unknown {
         d.note = Some(format!(
@@ -392,7 +418,7 @@ fn normalize_slashes(p: &str) -> (String, usize) {
 mod tests {
     use super::*;
     use crate::diagnostics::Diagnostic;
-    use crate::gen::{Author, Pos, Shown, SpanRow};
+    use crate::gen::{Pos, Shown, SpanRow};
     use std::sync::Arc;
 
     fn diag(file: &str, line: usize, col: usize) -> Diagnostic {
@@ -550,7 +576,7 @@ mod tests {
     #[test]
     fn a_positioned_warning_points_at_the_input_file() {
         let line = "warning ./routes/p/[id].vyx:13:1 `fn old` is deprecated";
-        let d = report("b", 1, line, &ctx("app"), Some((7, 22))).unwrap();
+        let d = report("b", 1, line, &ctx("app"), Some(("m.vyrn", (7, 22)))).unwrap();
         assert_eq!(d.severity, Severity::Warning);
         assert_eq!(d.file.as_deref(), Some("app/routes/p/[id].vyx"));
         assert_eq!((d.line, d.col), (13, 1));
@@ -592,7 +618,7 @@ mod tests {
     #[test]
     fn the_severity_is_the_generators_to_choose() {
         let line = "error ./schema/users.tbl:14:3 column `id` is declared twice";
-        let d = report("b", 1, line, &ctx("app"), Some((7, 22))).unwrap();
+        let d = report("b", 1, line, &ctx("app"), Some(("m.vyrn", (7, 22)))).unwrap();
         assert_eq!(d.severity, Severity::Error);
         assert_eq!(d.file.as_deref(), Some("app/schema/users.tbl"));
         assert_eq!((d.line, d.col), (14, 3));

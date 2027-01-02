@@ -1,0 +1,7 @@
+// The text that `codeAt` copies has its errors on the lines where they stand.
+import { copied } from "./an_error_in_copied_text_stands_on_its_line_lib"
+import { total } from copied("./an_error_in_copied_text_stands_on_its_line.txt")
+
+fn main() -> Int64 {
+    return total()
+}

@@ -389,8 +389,8 @@ fn a_document_loads_as_a_checked_value() {
     assert_eq!(code, Some(7), "{text}");
     assert_eq!(text.trim(), "a");
     for (port, at, why) in [
-        ("port: 0", "c.von:4:1", "0 does not satisfy `Port`"),
-        ("prt: 7", "c.von:4:1", "record `Config` has no field `prt`"),
+        ("port: 0", "c.von:5:5", "0 does not satisfy `Port`"),
+        ("prt: 7", "c.von:5:5", "record `Config` has no field `prt`"),
         ("port: 07", "c.von:5:11", "`07` has a leading zero"),
         ("port: \"7", "c.von:6:28", "unterminated string literal"),
     ] {

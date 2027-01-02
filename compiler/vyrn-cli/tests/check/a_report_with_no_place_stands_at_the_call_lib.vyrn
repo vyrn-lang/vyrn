@@ -1,0 +1,5 @@
+import { reportHere, Error } from "std/generator/diagnostics"
+
+export gen fn missing(name: String) -> Code {
+    return reportHere(Error, "no input is called " + name)
+}

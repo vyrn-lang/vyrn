@@ -2463,8 +2463,8 @@ fn vyxCompErr(name: String, fnName: String, srcPath: String, errs: Array<VyxErr>
     }
 }
 
-/// `s`, copied from `src` where it stands, one line at a time: a copy maps its first
-/// line only.
+/// `s`, copied from `src` where it stands, one line at a time and without the
+/// indentation of a later line.
 gen fn vyxCopy(src: String, s: VyxSpan) -> Code {
     let ba = bytes(s.text)
     let nl = vyxFind(ba, bytes("\n"), 0)

@@ -1,0 +1,8 @@
+import { readFile } from "std/files"
+
+export gen fn copied(path: String) -> Code {
+    return match readFile(path) {
+        Ok(text) => codeAt(path, 1, 1, text),
+        Err(_) => vyrn"",
+    }
+}
