@@ -164,9 +164,18 @@ impl WebSocket {
 
     /// Closes the socket with `code` once what was sent is written: 1000 for a
     /// talk that is over, 1001 for a server that stops, 4000 to 4999 for a
-    /// meaning of the program's own. Does not wait.
+    /// meaning of the program's own. Does not wait. Messages that came and nobody
+    /// received are gone.
     fn close(self, code: CloseCode) {
-        shut(self.line, code)
+        let h = self.line
+        shut(h, code)
+        if lines.alive(h) {
+            inboxes[h.slot] = Deque.of([])
+            lines[h].unread = 0
+            if lines[h].gone {
+                socketEnd(self)
+            }
+        }
     }
 
     /// Hears every message `publishTo` sends to `topic` from here on.
@@ -699,6 +708,22 @@ test "an inbox that is never empty holds what nobody took alone" {
     assertEq(inboxes[w.line.slot].length, 1)
     assertEq(await heardText(w), "999")
     socketEnd(w)
+}
+
+test "a closed socket keeps no message that nobody will read" {
+    let w = socketBegin(0, false)
+    let other = messageFrames(1, bytes("unread"), 0)
+    await socketHears(w, other.copy())
+    w.close(1000)
+    socketOver(w)
+    assert(!lines.alive(w.line))
+    // The other side closed it, and the program leaves without reading the rest.
+    let v = socketBegin(0, false)
+    await socketHears(v, other)
+    socketOver(v)
+    assert(lines.alive(v.line))
+    v.close(1000)
+    assert(!lines.alive(v.line))
 }
 
 test "a client that reads nothing has one pong waiting, whatever it asks" {
