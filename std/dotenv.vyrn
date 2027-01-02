@@ -4,12 +4,21 @@
 /// ```vyrn
 /// import { print } from "std/io"
 /// import { env } from "std/env"
+/// import { exists } from "std/files"
 /// import { readEnvFile } from "std/dotenv"
 ///
 /// fn main() -> Int64 {
-///     let file: Map<String, String> = match readEnvFile(".env") {
-///         Ok(m) => m,
-///         Err(_) => [:],
+///     let mut file: Map<String, String> = [:]
+///     if exists(".env") {
+///         match readEnvFile(".env") {
+///             Ok(settings) => {
+///                 file = settings
+///             }
+///             Err(why) => {
+///                 print(why)
+///                 return 1
+///             }
+///         }
 ///     }
 ///     let port = file["PORT"] ?? "8080"
 ///     print(env("PORT") ?? port.copy())
