@@ -601,12 +601,35 @@ fn marksOf(words: Array<String>, changed: Array<Bool>) -> Array<Mark> {
 
 // ---- patches ----
 
-/// `d` as a patch, the way `git diff` writes one. A file with no changes is "".
-export fn patchText(d: FileDiff) -> String {
-    if d.hunks.length == 0 {
+/// The lines git writes for what the rows of `d` do not say: a new name, a file of other bytes
+/// than text, and an empty file that is new or gone. Of the mode of such a file, `d` knows
+/// nothing, so it is the one of a text. The empty line ends them: without it, the names of the
+/// next file's patch would be this file's.
+fn gitLines(d: FileDiff) -> String {
+    let what: String = match d.change {
+        "added" => "new file mode 100644\n",
+        "deleted" => "deleted file mode 100644\n",
+        "renamed" => "rename from " + quoted(d.was) + "\nrename to " + quoted(d.name) + "\n",
+        "modified" | "same" => "",
+    }
+    if d.change != "renamed" && !d.binary && (what == "" || d.hunks.length > 0) {
         return ""
     }
-    let mut out = "--- " + if d.change == "added" { "/dev/null" } else { sideName("a/" + d.was) }
+    let was = quoted("a/" + d.was)
+    let name = quoted("b/" + d.name)
+    let binary = if d.binary { "Binary files " + was + " and " + name + " differ\n" } else { "" }
+    return "diff --git " + was + " " + name + "\n" + what + binary
+        + if d.hunks.length == 0 { "\n" } else { "" }
+}
+
+/// `d` as a patch, the way `git diff` writes one. A file with no changes is "".
+export fn patchText(d: FileDiff) -> String {
+    let git = gitLines(d)
+    if d.hunks.length == 0 {
+        return git
+    }
+    let mut out = git + "--- "
+        + if d.change == "added" { "/dev/null" } else { sideName("a/" + d.was) }
         + "\n+++ " + if d.change == "deleted" { "/dev/null" } else { sideName("b/" + d.name) }
         + "\n"
     for h in d.hunks {
@@ -806,6 +829,7 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
     let mut new = 0
     // The line that follows the last hunk in the old text.
     let mut next = 1
+    // Whether the next lines are the head that `diff --git` starts.
     let mut git = false
     // The name in the last `---` line.
     let mut before: Option<String> = None
@@ -903,17 +927,23 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
                         new = b.stop
                     }
                 }
-            } else if line.startsWith("rename from ") {
-                d.was = unquoted(line.substring(12, line.byteLength))
-                d.change = became("renamed")
-            } else if line.startsWith("rename to ") {
-                d.name = unquoted(line.substring(10, line.byteLength))
-            } else if line.startsWith("new file") {
-                d.change = became("added")
-            } else if line.startsWith("deleted file") {
-                d.change = became("deleted")
-            } else if line.startsWith("Binary files ") || line == "GIT binary patch" {
-                d.binary = true
+            } else if git {
+                // Past the lines of its head, a file is not what a message says of another one.
+                if line.startsWith("rename from ") {
+                    d.was = unquoted(line.substring(12, line.byteLength))
+                    d.change = became("renamed")
+                } else if line.startsWith("rename to ") {
+                    d.name = unquoted(line.substring(10, line.byteLength))
+                } else if line.startsWith("new file") {
+                    d.change = became("added")
+                } else if line.startsWith("deleted file") {
+                    d.change = became("deleted")
+                } else if line.startsWith("Binary files ") || line == "GIT binary patch" {
+                    d.binary = true
+                    git = false
+                } else if line == "" {
+                    git = false
+                }
             }
         }
     }
@@ -1183,6 +1213,27 @@ test "a patch keeps the returns of a file, and loses those of its own lines" {
     // A tool took the blanks off the empty lines.
     let bare = patchFiles("--- a/t\n+++ b/t\n@@ -1,2 +1 @@\n\r\n-b\r\n")[0]
     assertEq(bare.oldLines, ["\r", "b\r"])
+}
+
+test "a file with no hunks keeps what became of it" {
+    for patch in [
+        "diff --git a/o b/n m\nrename from o\nrename to n m\n\n",
+        "diff --git a/o b/o\nnew file mode 100644\n\n",
+        "diff --git a/o b/o\ndeleted file mode 100644\n\n",
+        "diff --git a/o b/o\nBinary files a/o and b/o differ\n\n",
+        "diff --git \"a/\\n\" \"b/\\n\"\nnew file mode 100644\n\n",
+        "diff --git a/o b/n\nrename from o\nrename to n\n--- a/o\n+++ b/n\n@@ -1 +1 @@\n-a\n+b\n",
+    ] {
+        assertEq(patchText(patchFiles(patch)[0]), patch)
+    }
+    assertEq(patchText(fileDiff("same", "a", "a")), "")
+}
+
+test "what follows a file's patch says nothing of that file" {
+    let renamed = "diff --git a/o b/n\nrename from o\nrename to n\n\n"
+    let read = patchFiles(renamed + patchText(fileDiff("x", "a", "b")) + "rename to z\nnew file\n")
+    assertEq(read.length, 2)
+    assertEq("\{read[0].name} \{read[1].name} \{read[1].change}", "n x modified")
 }
 
 test "git's own lines say what became of a file" {
