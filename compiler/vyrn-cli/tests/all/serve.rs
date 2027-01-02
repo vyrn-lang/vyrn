@@ -1315,7 +1315,7 @@ fn the_response_header_map_reaches_the_wire() {
     assert_eq!(status, "HTTP/1.1 200 OK", "{raw}");
     assert!(raw.contains("\r\nETag: \"abc\"\r\n"), "{raw}");
     assert!(raw.contains("\r\nCache-Control: max-age=60\r\n"), "{raw}");
-    assert!(raw.contains("\r\nContent-Type: text/plain\r\n"), "{raw}");
+    assert!(raw.contains("\r\nContent-Type: text/plain; charset=utf-8\r\n"), "{raw}");
 }
 
 #[test]
