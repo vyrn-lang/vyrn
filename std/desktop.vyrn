@@ -19,14 +19,15 @@
 /// that is in the first view, it opens no window. An [`AppPage`] is the same app without a window, so a test clicks and types in it and
 /// compares its pixels.
 
-import { assertEq } from "std/assert"
+import { assert, assertEq } from "std/assert"
 import { urlEncode } from "std/encoding"
-import { fireEvent, holdView } from "std/web/dom"
+import { fireEvent, holdView, preventDefault } from "std/web/dom"
 import { Area, Canvas, Color } from "std/graphics/draw"
 import { Font } from "std/graphics/font"
 import { readFileBytes } from "std/files"
 import { Device, Gpu } from "std/gpu"
-import { Html } from "std/html"
+import { El, Html, Key, attr, el, keyed, on, text } from "std/html"
+import { KeyEvent, onKey, onPlain } from "std/html/events"
 import { printError } from "std/io"
 import { Cpu, Kernels } from "std/gpu/kernels"
 import {
@@ -36,9 +37,12 @@ import { floor, round } from "std/math"
 import { Line } from "std/graphics/paragraph"
 import { Png, readPng } from "std/graphics/png"
 import { Screen, Sheet } from "std/desktop/style"
+import { otherWaits, sleep } from "std/task"
+import { monotonic } from "std/time"
+import { Duration } from "std/time/duration"
 import {
     Closed, Composing, Focused, KeyDown, KeyUp, Modifiers, PointerDown, PointerLeft, PointerMoved,
-    PointerUp, Resized, Scrolled, Themed, Typed, Window,
+    PointerUp, Resized, Scrolled, Themed, Typed, Window, WindowEvent,
     copyText, isDark, pastedText, setPointerShape, windowEvents,
 } from "std/graphics/window"
 
@@ -96,7 +100,8 @@ button:disabled, input:disabled, textarea:disabled, select:disabled { opacity: 0
 
 /// What is written in the field that has the focus. `caret` and `anchor` are bytes of `value`, and
 /// the text between them is selected. `before` is the value the field had when it got the focus.
-/// `goal` is how far right the caret was before the arrows moved it up or down, or -1.
+/// `goal` is how far right the caret was before the arrows moved it up or down, or -1. `slid` is how
+/// far the text of a field of one line is moved to the left.
 type Edit = {
     value: String,
     caret: Int64,
@@ -104,10 +109,11 @@ type Edit = {
     before: String,
     composing: String,
     goal: Float64,
+    slid: Float64,
 }
 
 fn untouched() -> Edit {
-    return Edit { value: "", caret: 0, anchor: 0, before: "", composing: "", goal: -1.0 }
+    return Edit { value: "", caret: 0, anchor: 0, before: "", composing: "", goal: -1.0, slid: 0.0 }
 }
 
 /// The open list of the `select` at `path`: the option a key would choose, and the first one seen.
@@ -125,10 +131,14 @@ export type AppPage = {
     focus: Option<Array<Int64>>,
     held: Option<Array<Int64>>,
     keys: Bool,
+    /// Whether the letter of the last key is not written, because its `keydown` was prevented.
+    muted: Bool,
     x: Float64,
     y: Float64,
     edit: Edit,
     written: Map<String, String>,
+    /// The names that `marked` gives the elements of the view, by their paths.
+    marks: Map<String, String>,
     pictures: Map<String, Png>,
     sized: Map<String, Png>,
     menu: Option<Menu>,
@@ -165,6 +175,92 @@ fn pressedWith(with: Modifiers) -> Array<(String, String)> {
         out.push(("shiftKey", "true"))
     }
     return out
+}
+
+/// Names each element of a list with keys by its key and its tag, or by its place among those
+/// without a key, as a browser pairs the elements of two views. `marks` gains the names of those
+/// below `h`, by their paths. `h` stands at `path`, and its own name is `around`.
+fn marked(h: Html, path: String, around: String, marks: modify Map<String, String>) {
+    let El(_, _, kids) = h else { return }
+    let keys = kids.map(k -> keyOf(k))
+    let listed = keys.any(k -> k != None)
+    let mut seen: Map<String, Int64> = [:]
+    let mut loose = 0
+    for i in 0..kids.length {
+        let at = if path == "" { "\{i}" } else { "\{path}.\{i}" }
+        let mut name = if around == "" { "\{i}" } else { "\{around}.\{i}" }
+        if listed {
+            if let Some(key) = keys[i] {
+                // A key that stands twice names the first, then the second.
+                let nth = seen[key] ?? 0
+                seen[key.copy()] = nth + 1
+                name = "\{around}/\{nth} \{key.byteLength}:\{key}"
+            } else {
+                name = "\{around}/\{loose}"
+                loose += 1
+            }
+            if let El(tag, _, _) = kids[i] {
+                name = "\{name} \{tag}"
+                marks[at.copy()] = name.copy()
+            }
+        }
+        marked(kids[i], at, name, marks)
+    }
+}
+
+fn keyOf(h: Html) -> Option<String> {
+    let El(_, attrs, _) = h else { return None }
+    for a in attrs {
+        if let Key(k) = a {
+            return Some(k.copy())
+        }
+    }
+    return None
+}
+
+/// The path of the element that stood at `path` in the view whose names are `before`. `now` has
+/// the path of each name in the next view. It is `None` if that view left the element out.
+fn follows(
+    path: String,
+    before: Map<String, String>,
+    now: Map<String, String>,
+) -> Option<String> {
+    let mut end = path.byteLength
+    while end > 0 {
+        if let Some(name) = before[part(path, 0, end)] {
+            let Some(to) = now[name] else { return None }
+            return Some(to + part(path, end, path.byteLength))
+        }
+        end -= 1
+        while end > 0 && path.bytes()[end] != '.' {
+            end -= 1
+        }
+    }
+    return Some(path.copy())
+}
+
+fn pathOf(name: String) -> Array<Int64> {
+    return if name == "" { [] } else { name.split(".").map(n -> Int64.parse(n) ?? 0) }
+}
+
+/// [`follows`] for child indexes.
+fn led(
+    path: Option<Array<Int64>>,
+    before: Map<String, String>,
+    now: Map<String, String>,
+) -> Option<Array<Int64>> {
+    let Some(p) = path else { return None }
+    let Some(to) = follows(pathName(p), before, now) else { return None }
+    return Some(pathOf(to))
+}
+
+/// Whether `h` has a field where `path` leads from its place `from` on.
+fn hasField(h: Html, path: Array<Int64>, from: Int64) -> Bool {
+    let El(tag, _, kids) = h else { return false }
+    if from == path.length {
+        return tag =~ "input|select|textarea"
+    }
+    return path[from] < kids.length && hasField(kids[path[from]], path, from + 1)
 }
 
 fn part(text: String, from: Int64, to: Int64) -> String { return text.slice(from, to) ?? "" }
@@ -234,6 +330,17 @@ fn shrunk(p: Png, wide: Int64, high: Int64, across: Int64, down: Int64) -> Png {
     return Png { wide: outWide, high: outHigh, pixels: pixels }
 }
 
+/// The letter of a command such as Ctrl+C, lower-case: what the key means to the user, or on a
+/// keyboard of other letters, such as a Greek one, what a US keyboard has at its place.
+fn commandOf(key: String, code: String) -> String {
+    // The Latin letters end at U+024F.
+    return if (key == "" || key >= "\u{250}") && code.startsWith("Key") {
+        part(code, 3, 4).toLower()
+    } else {
+        key.toLower()
+    }
+}
+
 /// The place of the character before or after `at`.
 fn next(text: String, at: Int64, by: Int64) -> Int64 {
     let raw = text.bytes()
@@ -250,7 +357,8 @@ fn word(text: String, at: Int64, by: Int64) -> Int64 {
     let mut i = at
     let mut seen = false
     while (by < 0 && i > 0) || (by > 0 && i < raw.length) {
-        let blank = raw[if by < 0 { i - 1 } else { i }] == ' '
+        let c = raw[if by < 0 { i - 1 } else { i }]
+        let blank = c == ' ' || c == '\n' || c == '\t' || c == '\r'
         if blank && seen {
             break
         }
@@ -289,10 +397,12 @@ impl AppPage {
             focus: None,
             held: None,
             keys: false,
+            muted: false,
             x: -1.0,
             y: -1.0,
             edit: untouched(),
             written: [:],
+            marks: [:],
             pictures: [:],
             sized: [:],
             menu: None,
@@ -343,6 +453,7 @@ impl AppPage {
 
     /// Places `view`. Call it with a new view after each thing the user did.
     fn show(modify self, view: consume Html) {
+        self.carry(view)
         self.place(view)
         // What stood under the pointer may have moved.
         let over = self.under()
@@ -354,7 +465,7 @@ impl AppPage {
         if let Some(menu) = self.menu.copy() {
             let b = self.boxAt(menu.path)
             let many = if b < 0 { 0 } else { self.layout.boxes[b].choices.length }
-            if many <= menu.at {
+            if many <= menu.at || !self.enabled(b) {
                 self.menu = None
             } else {
                 // The wheel moves the list without `at`, so fewer options may end above `first`.
@@ -369,7 +480,7 @@ impl AppPage {
         }
         if let Some(path) = self.focus.copy() {
             let b = self.boxAt(path)
-            if b < 0 {
+            if b < 0 || !self.takesFocus(b) {
                 self.focus = None
             } else if self.writes(b) {
                 let now = self.valueOf(b)
@@ -378,6 +489,55 @@ impl AppPage {
                     self.edit.caret = self.edit.value.byteLength
                     self.edit.anchor = self.edit.caret
                 }
+                if !self.tall(b) {
+                    self.follow(b)
+                }
+            }
+        }
+        // A view may leave a field with less text than it was scrolled by.
+        for b in 0..self.layout.boxes.length {
+            if self.tall(b) {
+                let name = pathName(self.layout.boxes[b].path)
+                let was = self.layout.scrolled[name] ?? 0.0
+                if was > 0.0 && was > self.hidden(b) {
+                    self.layout.scrolled[name] = self.hidden(b)
+                }
+            }
+        }
+    }
+
+    /// Takes what the user did to each element to where `view` has it.
+    fn carry(modify self, view: Html) {
+        let before = self.marks.copy()
+        self.marks = [:]
+        marked(view, "", "", self.marks)
+        let mut now: Map<String, String> = [:]
+        for path in self.marks.keys() {
+            now[(self.marks[path] ?? "").copy()] = path.copy()
+        }
+        let mut written: Map<String, String> = [:]
+        for path in self.written.keys() {
+            if let Some(to) = follows(path, before, now) {
+                if hasField(view, pathOf(to), 0) {
+                    written[to] = (self.written[path] ?? "").copy()
+                }
+            }
+        }
+        self.written = written
+        let mut scrolled: Map<String, Float64> = [:]
+        for path in self.layout.scrolled.keys() {
+            if let Some(to) = follows(path, before, now) {
+                scrolled[to] = self.layout.scrolled[path] ?? 0.0
+            }
+        }
+        self.layout.scrolled = scrolled
+        self.focus = led(self.focus, before, now)
+        self.over = led(self.over, before, now)
+        self.held = led(self.held, before, now)
+        if let Some(menu) = self.menu.copy() {
+            self.menu = None
+            if let Some(path) = led(Some(menu.path.copy()), before, now) {
+                self.menu = Some(Menu { path: path, at: menu.at, first: menu.first })
             }
         }
     }
@@ -458,16 +618,18 @@ impl AppPage {
 
     fn enabled(self, b: Int64) -> Bool { return self.attribute(b, "disabled") == None }
 
+    /// The place in the order of Tab that element `b` asks for. Tab passes by one below 0.
+    fn tabIndex(self, b: Int64) -> Option<Int64> {
+        return Int64.parse(self.attribute(b, "tabindex") ?? "")
+    }
+
     fn takesFocus(self, b: Int64) -> Bool {
         let tag = self.layout.boxes[b].tag
-        let asked = self.attribute(b, "tabindex")
-        if asked != None {
-            return asked != Some("-1")
-        }
         return self.enabled(b)
             && self.layout.boxes[b].style.visible
             && (tag =~ "button|input|select|textarea"
-                || (tag == "a" && self.attribute(b, "href") != None))
+                || (tag == "a" && self.attribute(b, "href") != None)
+                || self.tabIndex(b) != None)
     }
 
     /// The element at or around `path` that `is` holds for, or -1.
@@ -513,6 +675,11 @@ impl AppPage {
                     before: v,
                     composing: "",
                     goal: -1.0,
+                    slid: 0.0,
+                }
+                // A press finds the caret by the text as it stood before.
+                if keys {
+                    self.follow(b)
                 }
             }
             fireEvent(report("focus", new, false, []))
@@ -578,13 +745,16 @@ impl AppPage {
         }
         self.held = self.over.copy()
         let Some(path) = self.over.copy() else { return }
-        fireEvent(report("mousedown", path, true, self.pointed()))
+        if fireEvent(report("mousedown", path, true, self.pointed())) {
+            return
+        }
         let b = self.around(path, (p, i) -> p.takesFocus(i))
         self.focusOn(if b < 0 { None } else { Some(self.layout.boxes[b].path.copy()) }, false)
         if b >= 0 && self.writes(b) {
             self.held = self.focus.copy()
             self.edit.caret = self.caretAt(b, x, y)
             self.edit.anchor = self.edit.caret
+            self.follow(b)
         }
         if b >= 0 && self.layout.boxes[b].tag == "select" {
             self.unfold(b)
@@ -677,6 +847,9 @@ impl AppPage {
         let at = self.layout.boxes[b].path.copy()
         let kind = self.kindOf(b)
         if kind == "checkbox" || kind == "radio" {
+            if kind == "radio" && self.attribute(b, "checked") != None {
+                return
+            }
             let checked = kind == "radio" || self.attribute(b, "checked") == None
             let now = [("value", self.valueOf(b)), ("checked", if checked { "true" } else { "" })]
             fireEvent(report("input", at, true, now))
@@ -737,7 +910,7 @@ impl AppPage {
         if fireEvent(report("wheel", path, true, [("deltaY", Int64(down).toString())])) {
             return false
         }
-        let b = self.around(path, (p, i) -> p.hidden(i) > 0.5)
+        let b = self.around(path, (p, i) -> p.scrolls(i, down))
         if b < 0 {
             return false
         }
@@ -746,11 +919,23 @@ impl AppPage {
         let was = self.layout.scrolled[name] ?? 0.0
         let to = if was + down < 0.0 { 0.0 } else if was + down > most { most } else { was + down }
         self.layout.scrolled[name] = to
-        return to != was
+        return true
     }
 
-    /// Writes `said` where the caret is, over what is selected.
+    /// Whether box `b` holds more in the direction of `down`.
+    fn scrolls(self, b: Int64, down: Float64) -> Bool {
+        let most = self.hidden(b)
+        let was = self.layout.scrolled[pathName(self.layout.boxes[b].path)] ?? 0.0
+        return most > 0.5 && ((down > 0.0 && was < most) || (down < 0.0 && was > 0.0))
+    }
+
+    /// Writes `said` where the caret is, over what is selected. It writes nothing if `said` is the
+    /// letter of a key whose `keydown` a handler prevented, as on a web page.
     fn write(modify self, said: String) {
+        if self.muted {
+            self.muted = false
+            return
+        }
         let Some(path) = self.focus.copy() else { return }
         let b = self.boxAt(path)
         if b >= 0 && self.layout.boxes[b].tag == "select" {
@@ -789,7 +974,9 @@ impl AppPage {
         let mut all: Array<Int64> = []
         let mut now = -1
         for i in 0..self.layout.boxes.length {
-            if self.layout.boxes[i].tag == "" || !self.takesFocus(i) {
+            if self.layout.boxes[i].tag == ""
+                    || !self.takesFocus(i)
+                    || (self.tabIndex(i) ?? 0) < 0 {
                 continue
             }
             if self.focus == Some(self.layout.boxes[i].path.copy()) {
@@ -806,6 +993,41 @@ impl AppPage {
             (now + by + all.length) % all.length
         }
         self.focusOn(Some(self.layout.boxes[all[to]].path.copy()), true)
+        self.reveal(all[to])
+    }
+
+    /// Scrolls each element around box `b` so that the box is seen.
+    fn reveal(modify self, b: Int64) {
+        let path = self.layout.boxes[b].path.copy()
+        let mut fixed = self.layout.boxes[b].style.position == "absolute"
+        let mut top = self.layout.boxes[b].area.y
+        let high = self.layout.boxes[b].area.high
+        for n in 1..path.length + 1 {
+            let i = self.boxAt(path.slice(0, path.length - n))
+            // What stands by its `inset` does not move with what it is in.
+            if i < 0 || fixed {
+                return
+            }
+            fixed = self.layout.boxes[i].style.position == "absolute"
+            let most = self.hidden(i)
+            if most <= 0.0 {
+                continue
+            }
+            let a = self.layout.boxes[i].area.copy()
+            let name = pathName(self.layout.boxes[i].path)
+            let was = self.layout.scrolled[name] ?? 0.0
+            let low = top + high - a.y - a.high
+            let by = if top < a.y || high > a.high {
+                top - a.y
+            } else if low > 0.0 {
+                low
+            } else {
+                0.0
+            }
+            let to = if was + by < 0.0 { 0.0 } else if was + by > most { most } else { was + by }
+            self.layout.scrolled[name] = to
+            top -= to - was
+        }
     }
 
     /// A key went down. Text it writes comes by `write`.
@@ -823,7 +1045,10 @@ impl AppPage {
         if again {
             more.push(("repeat", "true"))
         }
+        self.muted = false
         if fireEvent(report("keydown", path, true, more)) {
+            // The names of the other keys are longer than the letters.
+            self.muted = key.charCount() == 1
             return
         }
         if self.menu != None && self.menuKey(key) {
@@ -937,7 +1162,7 @@ impl AppPage {
             self.follow(b)
             return
         }
-        if key == "Backspace" || key == "Delete" {
+        if (key == "Backspace" || key == "Delete") && self.attribute(b, "readonly") == None {
             let by = if key == "Delete" { 1 } else { -1 }
             if self.edit.caret == self.edit.anchor {
                 self.edit.caret = if command {
@@ -961,23 +1186,26 @@ impl AppPage {
             self.submit(path)
             return
         }
-        if !command {
+        // A key with AltGr, which writes a letter, comes as Ctrl and Alt on some systems.
+        if !command || with.alt {
             return
         }
-        if code == "KeyA" {
+        let letter = commandOf(key, code)
+        if letter == "a" {
             self.edit.anchor = 0
             self.edit.caret = end
+            self.follow(b)
         }
-        if code == "KeyC" || code == "KeyX" {
+        if letter == "c" || letter == "x" {
             let some = self.selected()
             if some != "" && self.kindOf(b) != "password" {
                 self.clipboard = some
-                if code == "KeyX" {
+                if letter == "x" {
                     self.write("")
                 }
             }
         }
-        if code == "KeyV" {
+        if letter == "v" {
             let said = self.clipboard.replace("\r\n", "\n")
             self.write(if several { said } else { said.replace("\n", " ") })
         }
@@ -1085,9 +1313,21 @@ impl AppPage {
         return if over > 0.0 { over } else { 0.0 }
     }
 
-    /// Scrolls a field with several lines so that the caret is seen.
+    /// Moves the text of field `b` by the least that shows the caret.
     fn follow(modify self, b: Int64) {
         if !self.tall(b) {
+            let wide = self.inside(b).wide
+            // The caret takes 2 units.
+            let at = self.spanned(b, self.edit.value, 0, self.edit.caret) + 2.0
+            let most = self.spanned(b, self.edit.value, 0, self.edit.value.byteLength) + 2.0 - wide
+            let was = lesser(self.edit.slid, if most > 0.0 { most } else { 0.0 })
+            self.edit.slid = if at - 2.0 < was {
+                at - 2.0
+            } else if at > was + wide {
+                at - wide
+            } else {
+                was
+            }
             return
         }
         let (_, y) = self.caretPlace(b)
@@ -1105,8 +1345,7 @@ impl AppPage {
         if self.tall(b) {
             return (0.0, self.layout.scrolled[pathName(self.layout.boxes[b].path)] ?? 0.0)
         }
-        let over = self.spanned(b, self.edit.value, 0, self.edit.caret) + 2.0 - self.inside(b).wide
-        return (if over > 0.0 { over } else { 0.0 }, 0.0)
+        return (self.edit.slid, 0.0)
     }
 
     /// The place in the text of field `b` that is nearest to a place in the window.
@@ -1128,8 +1367,13 @@ impl AppPage {
         let mut at = from
         let mut best = from
         let mut least = 1e12
+        let (face, size) = (self.layout.boxes[b].face, self.layout.boxes[b].style.size)
+        // How far the pen is at `at`, and the last character that moved it, with its width.
+        let mut pen = 0.0
+        let mut last = ""
+        let mut wide = 0.0
         while true {
-            let off = self.spanned(b, self.edit.value, from, at) - x
+            let off = pen - x
             let far = if off < 0.0 { 0.0 - off } else { off }
             if far < least {
                 least = far
@@ -1138,7 +1382,15 @@ impl AppPage {
             if at >= to {
                 return best
             }
-            at = next(self.edit.value, at, 1)
+            let then = next(self.edit.value, at, 1)
+            let c = self.shown(b, part(self.edit.value, at, then))
+            // A control character has no width, and the two beside it stand as neighbours.
+            if c >= " " {
+                pen += self.canvas.span(face, last + c, size) - wide
+                wide = self.canvas.span(face, c, size)
+                last = c
+            }
+            at = then
         }
         return best
     }
@@ -1837,9 +2089,57 @@ fn fetch(page: modify AppPage, title: String, sought: modify Map<String, Bool>) 
     return some
 }
 
+/// Places what `view` shows, with the pictures it names and after a line on each thing in it that a
+/// window cannot show: those from `told` on, which moves. Returns what the other tasks wait on.
+fn renew(
+    page: modify AppPage,
+    window: Window,
+    view: fn() -> Html,
+    title: String,
+    sought: modify Map<String, Bool>,
+    told: modify Int64,
+) -> Array<Int64> {
+    let (w, h) = window.size()
+    page.resize(w, h, window.scale(), isDark())
+    page.show(view())
+    if fetch(page, title, sought) {
+        page.show(view())
+    }
+    told = page.name(title, told)
+    return otherWaits().0
+}
+
+/// The next events. It is empty if another task went on since those tasks waited on `known`.
+fn nextEvents(known: Array<Int64>) -> Array<WindowEvent> {
+    while true {
+        let (others, goes) = otherWaits()
+        if others != known {
+            return []
+        }
+        // Nothing waits for an event and for the host's other operations at once, so while a
+        // task waits for one of those, this looks for events 250 times a second.
+        let events = if goes { windowEvents(Duration.millis(0)) } else { windowEvents() }
+        if events.length > 0 {
+            return events
+        }
+        if goes {
+            await sleep(Duration.millis(4))
+        }
+    }
+    return []
+}
+
+/// Whether `event` is one of the window `id` or of the whole program.
+fn concerns(event: WindowEvent, id: Int64) -> Bool {
+    return event.window == id || event.window == 0
+}
+
 /// Opens a window titled `title` and shows `view` in it until the user closes it, anew after each
-/// event. The program's exit code is what it answers: 0, or 1 after a line on what is wrong. What
-/// a later view has that a window cannot show is named too, and the app goes on.
+/// event and after each step of another task, such as one that a handler started with `fork`. A
+/// task that still runs keeps the program after the window is closed. `app` does not hear what the
+/// user does in another window of the program. The exit code is what it answers: 0, or 1 after a
+/// line on what is wrong. What a later view has that a window cannot show is named too, and the app
+/// goes on.
 export fn app(
     title: String,
     view: fn() -> Html,
@@ -1862,6 +2162,7 @@ export fn app(
     if fetch(page, title, sought) {
         page.show(view())
     }
+    let mut known = otherWaits().0
     let opened = Window.open(title, wide, high)
     if let Err(e) = opened {
         printError("\{title}: \{e}")
@@ -1871,8 +2172,15 @@ export fn app(
     let mut open = true
     let mut told = 0
     while open {
-        let mut anew = false
-        for event in windowEvents() {
+        let events = await nextEvents(known)
+        let mut anew = events.length == 0
+        if anew {
+            known = renew(page, window, view, title, sought, told)
+        }
+        for event in events {
+            if !concerns(event, window.id()) {
+                continue
+            }
             let e = event.what
             let mut changed = true
             if let Closed = e {
@@ -1895,15 +2203,17 @@ export fn app(
                 }
             }
             if let Scrolled(_, _, _, down) = e {
-                changed = page.scroll(down * 48.0)
+                // A handler of the wheel may have changed the view without a scroll.
+                page.scroll(down * 48.0)
             }
             if let KeyDown(key, code, with, again) = e {
                 let command = with.control || with.system
-                let copies = command && (code == "KeyC" || code == "KeyX")
+                let letter = commandOf(key, code)
+                let copies = command && (letter == "c" || letter == "x")
                 if copies {
                     page.clipboard = ""
                 }
-                if command && code == "KeyV" {
+                if command && letter == "v" {
                     page.clipboard = pastedText()
                 }
                 page.key(key, code, with, again)
@@ -1923,13 +2233,7 @@ export fn app(
             if changed {
                 anew = true
                 // The next event finds the elements where this one left them.
-                let (w, h) = window.size()
-                page.resize(w, h, window.scale(), isDark())
-                page.show(view())
-                if fetch(page, title, sought) {
-                    page.show(view())
-                }
-                told = page.name(title, told)
+                known = renew(page, window, view, title, sought, told)
             }
         }
         if anew && open {
@@ -1954,6 +2258,11 @@ test "a caret steps by characters and by words" {
     )
 }
 
+test "a word ends at a line break too" {
+    assertEq(word("one\ntwo", 7, -1), 4)
+    assertEq(word("one\ttwo", 0, 1), 3)
+}
+
 test "an event is written as a page's is" {
     assertEq(
         report("input", [0, 2], true, [("value", "a&b")]),
@@ -1962,3 +2271,325 @@ test "an event is written as a page's is" {
 }
 
 test "what the usual rules ask for is there" { assertEq("\{Sheet.read([usual()]).refused}", "[]") }
+
+/// An app's font whose every character is half an em wide and has no ink.
+fn blankFont() -> Array<AppFont> {
+    // Words of 16 bits.
+    let mut head: Array<Int64> = []
+    let mut hhea: Array<Int64> = []
+    for i in 0..27 {
+        head.push(if i == 9 { 1000 } else { 0 })
+    }
+    for i in 0..18 {
+        hhea.push(match i {
+            2 => 800,
+            3 => 65336,
+            17 => 1,
+            _ => 0,
+        })
+    }
+    let tables = [
+        ("head", head),
+        ("hhea", hhea),
+        ("maxp", [0, 0, 1]),
+        ("hmtx", [500, 0]),
+        ("loca", [0, 0]),
+        ("glyf", [0]),
+        ("cmap", [0, 1, 3, 10, 0, 12, 12, 0, 0, 28, 0, 0, 0, 1, 0, 0, 16, 65535, 0, 0]),
+    ]
+    let mut out: Array<UInt8> = [0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0]
+    let mut body: Array<UInt8> = []
+    for (name, words) in tables {
+        let at = 12 + tables.length * 16 + body.length
+        for b in name.bytes() {
+            out.push(b)
+        }
+        for n in [0, 0, 0, 0, 0, 0, at >> 8, at & 255, 0, 0, 0, words.length * 2] {
+            out.push(UInt8(n))
+        }
+        for w in words {
+            body.push(UInt8(w >> 8))
+            body.push(UInt8(w & 255))
+        }
+    }
+    for b in body {
+        out.push(b)
+    }
+    let Some(font) = Font.read(out) else { return [] }
+    return [AppFont { family: "", weight: 400, font: font }]
+}
+
+/// A page with no rules of its own, 200 by 100 units.
+fn blankPage() -> AppPage {
+    let mut page = AppPage.of([], blankFont())
+    page.resize(200.0, 100.0)
+    return page
+}
+
+/// A form with a field for each of `names`, by which each is keyed, after a heading.
+fn fields(names: Array<String>) -> Html {
+    let mut out = [el("h1", [], [text("\{names.length} people")])]
+    for n in names {
+        out.push(keyed(n.copy(), el("input", [attr("name", n.copy())], [])))
+    }
+    return el("form", [], out)
+}
+
+/// What each field of `page` holds, `*` after the one with the focus.
+fn filled(page: AppPage) -> String {
+    let mut out: Array<String> = []
+    for b in 0..page.layout.boxes.length {
+        if page.layout.boxes[b].tag == "input" {
+            let mark = if page.focus == Some(page.layout.boxes[b].path.copy()) { "*" } else { "" }
+            out.push("\{page.attribute(b, "name") ?? ""}=\{page.valueOf(b)}\{mark}")
+        }
+    }
+    return String.join(out, " ")
+}
+
+test "a field keeps its text and the focus by its key" {
+    let mut page = blankPage()
+    page.show(fields(["Ann", "Bob"]))
+    page.key("Tab")
+    page.write("for Ann")
+    page.show(fields(["Zoe", "Ann", "Bob"]))
+    page.write("!")
+    assertEq(filled(page), "Zoe= Ann=for Ann!* Bob=")
+    page.show(fields(["Bob", "Ann"]))
+    assertEq(filled(page), "Bob= Ann=for Ann!*")
+    page.show(fields(["Bob", "Zoe"]))
+    assertEq(filled(page), "Bob= Zoe=")
+    page.show(fields(["Bob", "Ann"]))
+    assertEq(filled(page), "Bob= Ann=")
+}
+
+/// A key with Ctrl held.
+fn command(page: modify AppPage, key: String, code: String) {
+    page.key(key, code, Modifiers { shift: false, control: true, alt: false, system: false })
+}
+
+test "Ctrl and a letter go by the letter, and by the place where the keyboard has no such letters" {
+    let mut page = blankPage()
+    page.show(el("input", [], []))
+    page.key("Tab")
+    page.write("one")
+    // A French keyboard has A where a US one has Q.
+    command(page, "a", "KeyQ")
+    command(page, "x", "KeyX")
+    assertEq("\{page.clipboard} \{page.edit.value}", "one ")
+    command(page, "v", "KeyV")
+    command(page, "q", "KeyA")
+    assertEq(page.selected(), "")
+    command(page, "\u{444}", "KeyA")
+    assertEq(page.selected(), "one")
+}
+
+test "Tab scrolls to what it reaches, in each list around it" {
+    let mut page = AppPage.of(
+        ["main { padding: 10px } nav { height: 50px; overflow: auto }"],
+        blankFont(),
+    )
+    page.resize(200.0, 100.0)
+    let mut all: Array<Html> = []
+    for i in 0..40 {
+        all.push(el("div", [], [el("button", [], [text("\{i}")])]))
+    }
+    let view = el(
+        "main",
+        [],
+        [el("h1", [], [text("All")]), el("nav", [], all), el("h1", [], [text("End")])],
+    )
+    page.show(view.copy())
+    let mut unseen = 0
+    for i in 0..80 {
+        page.key("Tab", "", Modifiers { shift: i >= 40, control: false, alt: false, system: false })
+        page.show(view.copy())
+        for seen in page.layout.order {
+            let b = page.layout.boxes[seen.box]
+            if b.tag == "button" && Some(b.path.copy()) == page.focus {
+                let (top, low) = (b.area.y, b.area.y + b.area.high)
+                if top < seen.clip.y || low > seen.clip.y + seen.clip.high {
+                    unseen += 1
+                }
+            }
+        }
+    }
+    assertEq(unseen, 0)
+}
+
+test "a click finds the nearest place in a field" {
+    let mut page = blankPage()
+    page.show(el("input", [attr("value", "abcdef")], []))
+    page.key("Tab")
+    let size = page.layout.boxes[0].style.size
+    let all = [-9.0, 0.2, 0.3, 1.4, 2.9, 99.0].map(x -> page.nearest(0, x * size, 0.0))
+    assertEq(all, [0, 0, 1, 3, 6, 6])
+}
+
+test "a click in a long line is found in one pass over it" {
+    let mut page = blankPage()
+    page.show(el("input", [attr("value", "word ".repeat(1600))], []))
+    page.key("Tab")
+    let start = monotonic()
+    page.click(50.0, 8.0)
+    assert((monotonic() - start).toMillis() < 1000)
+}
+
+test "another task goes on while a window waits for an event" {
+    let t = fork sleep(Duration.millis(1))
+    let known = otherWaits().0
+    await nextEvents(known)
+    assertEq(otherWaits().0 == known, false)
+    drop t
+}
+
+test "a window leaves the events of another one alone" {
+    let of = [0, 1, 2].map(n -> concerns(WindowEvent { window: n, what: Closed {} }, 1))
+    assertEq(of, [true, true, false])
+}
+
+test "a pointer that selects in a long field meets a text that stands still" {
+    let mut page = blankPage()
+    let view = el("input", [attr("value", "0123456789".repeat(20))], [])
+    page.show(view.copy())
+    page.key("Tab")
+    page.show(view.copy())
+    page.press(100.0, 8.0)
+    page.show(view.copy())
+    page.move(100.5, 8.0)
+    page.show(view.copy())
+    page.move(100.9, 8.0)
+    assertEq(page.selected(), "")
+}
+
+test "a field whose text got shorter shows all of it" {
+    let mut page = blankPage()
+    page.show(el("textarea", [attr("value", "line\n".repeat(30))], []))
+    page.key("Tab")
+    page.key("End")
+    page.key("PageDown")
+    page.key("PageDown")
+    page.show(el("textarea", [attr("value", "one")], []))
+    assertEq(page.slid(0).1, 0.0)
+    page.focusOn(None, false)
+    page.show(el("textarea", [attr("value", "line\n".repeat(30))], []))
+    page.move(5.0, 5.0)
+    page.scroll(90.0)
+    page.show(el("textarea", [attr("value", "one")], []))
+    assertEq(page.slid(0).1, 0.0)
+}
+
+test "a field that is off takes no key and no text" {
+    let mut page = blankPage()
+    page.show(el("main", [], [el("input", [], []), el("input", [], [])]))
+    page.key("Tab")
+    page.write("a")
+    page.show(el("main", [], [el("input", [attr("disabled", "")], []), el("input", [], [])]))
+    page.write("b")
+    assertEq("\{page.valueOf(1)} \{page.focus == None}", "a true")
+}
+
+test "a click gives the focus to a field that Tab passes by" {
+    let mut page = blankPage()
+    page.show(el(
+        "main",
+        [],
+        [
+            el("input", [attr("tabindex", "-1")], []),
+            el("button", [attr("disabled", ""), attr("tabindex", "0")], [text("b")]),
+        ],
+    ))
+    page.key("Tab")
+    assertEq(page.focus == None, true)
+    page.click(5.0, 8.0)
+    page.write("a")
+    assertEq(page.valueOf(1), "a")
+}
+
+fn noA(e: KeyEvent) {
+    if e.key == "a" {
+        preventDefault()
+    }
+}
+
+test "a key whose keydown is prevented writes no letter" {
+    let mut page = blankPage()
+    let digits = on("keydown", onKey(noA))
+    page.show(el("input", [digits], []))
+    page.key("Tab")
+    for c in ["1", "a", "2"] {
+        page.key(c)
+        page.write(c)
+    }
+    assertEq(page.valueOf(0), "12")
+}
+
+test "the wheel scrolls the page once the list under it is at its end" {
+    let mut page = AppPage.of(["nav { height: 50px; overflow: auto }"], blankFont())
+    page.resize(200.0, 100.0)
+    let high = text("line ".repeat(90))
+    let view = el("main", [], [el("nav", [], [el("p", [], [high.copy()])]), el("p", [], [high])])
+    page.show(view.copy())
+    page.move(5.0, 5.0)
+    page.scroll(9999.0)
+    page.show(view.copy())
+    assertEq("\{page.scroll(10.0)} \{page.layout.scrolled[""] ?? 0.0}", "true 10.0")
+    assertEq("\{page.scroll(0.0 / 0.0)} \{page.layout.scrolled[""] ?? 0.0}", "false 10.0")
+}
+
+/// What the handlers of the tests heard.
+let mut heard: Array<String> = []
+
+fn hear() {
+    heard.push("event")
+}
+
+fn told() -> String {
+    let all = String.join(heard, " ")
+    heard = []
+    return all
+}
+
+test "a click on the chosen radio button changes nothing" {
+    let mut page = blankPage()
+    page.show(el(
+        "input",
+        [attr("type", "radio"), attr("checked", ""), on("change", onPlain(hear))],
+        [],
+    ))
+    page.click(5.0, 5.0)
+    assertEq(told(), "")
+}
+
+test "Backspace in a field that is readonly leaves the caret" {
+    let mut page = blankPage()
+    page.show(el("input", [attr("readonly", ""), attr("value", "abc")], []))
+    page.key("Tab")
+    page.key("ArrowRight")
+    page.key("Backspace")
+    assertEq("\{page.edit.caret} \{page.edit.anchor} \{page.edit.value}", "3 3 abc")
+}
+
+test "a letter with AltGr is no command" {
+    let mut page = blankPage()
+    page.show(el("input", [], []))
+    page.key("Tab")
+    page.write("abc")
+    page.key("a", "KeyA", Modifiers { shift: false, control: true, alt: true, system: false })
+    assertEq(page.selected(), "")
+}
+
+test "a press whose mousedown is prevented leaves the focus" {
+    let mut page = blankPage()
+    let bold = el(
+        "button",
+        [on("mousedown", onPlain(preventDefault)), on("click", onPlain(hear))],
+        [],
+    )
+    page.show(el("main", [], [el("div", [], [el("input", [], [])]), bold]))
+    page.key("Tab")
+    let Some(at) = page.focus.copy() else { return assertEq("no", "focus") }
+    let (_, button) = page.areas()[3]
+    page.click(button.x + 2.0, button.y + 2.0)
+    assertEq("\{page.focus == Some(at)} \{told()}", "true event")
+}
