@@ -1799,3 +1799,53 @@ fn a_head_of_a_vyrn_page_that_nothing_can_call_is_reported() {
         );
     }
 }
+
+/// A failure shows the nearest `error.vyx`, by a click as by a reload.
+#[test]
+fn a_click_shows_the_nearest_error_page() {
+    let gone = "<script>\nimport { ParamQuery, paramQuery, PageError, notFound } from \"std/web/pages\"\n\
+         params { id: String }\n\
+         export fn data() -> ParamQuery<Params, Result<String, PageError>> {\n    return paramQuery(fetch)\n}\n\
+         fn fetch(p: Params) -> Result<String, PageError> {\n    return Err(notFound(\"no \\{p.id}\"))\n}\n\
+         </script>\n<template><main>{{ data }}</main></template>\n";
+    let out = run_pages(
+        "nearest",
+        &[
+            ("area/[id].vyx", gone),
+            (
+                "area/error.vyx",
+                "<template><main>area {{ error.message }}</main></template>\n",
+            ),
+            ("other/[id].vyx", gone),
+            (
+                "error.vyx",
+                "<template><main>root {{ error.message }}</main></template>\n",
+            ),
+        ],
+        "import { pages, pagesClient } from \"std/web/pages\"\n\
+         import { route } from pages(\"./pages\")\n\
+         import { renderPage } from pagesClient(\"./pages\")\n\
+         import { Request } from \"std/http\"\nimport { print } from \"std/io\"\n\
+         fn ask(path: String, accept: String) -> String {\n\
+         let r = route(Request { method: \"GET\", path: path.copy(), query: \"\", headers: [\"accept\": accept.copy()], body: [] })\n\
+         return r.bodyText() ?? \"\"\n}\n\
+         fn main() -> Int64 {\n\
+         for path in [\"/area/1\", \"/other/2\", \"/missing\"] {\n\
+         let whole = ask(path, \"text/html\")\n\
+         let soft = renderPage(ask(path, \"application/json\"))\n\
+         for name in [\"area \", \"root \"] {\n\
+         print(\"\\{path} \\{name}\\{whole.contains(\"<main>\" + name)} \\{soft.contains(name)}\")\n}\n}\n\
+         return 0\n}\n",
+    );
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            "/area/1 area true true",
+            "/area/1 root false false",
+            "/other/2 area false false",
+            "/other/2 root true true",
+            "/missing area false false",
+            "/missing root true true",
+        ]
+    );
+}

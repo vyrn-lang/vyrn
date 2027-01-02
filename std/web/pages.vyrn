@@ -367,9 +367,10 @@ export to "./pages" fn uiPayload(
         + ",\"params\":" + params + "}"
 }
 
-/// The `@error` payload a client renders on a load miss.
-export to "./pages" fn uiErrorPayload(status: Int64, props: String) -> String {
-    return "{\"page\":\"@error\",\"status\":" + status.toString()
+/// The `@error` payload a client renders on a load miss, by the `error.vyx` of the
+/// directory `at`, `""` for the root.
+export to "./pages" fn uiErrorPayload(status: Int64, props: String, at: String) -> String {
+    return "{\"page\":\"@error\",\"at\":" + toJson(at) + ",\"status\":" + status.toString()
         + ",\"title\":\"Error\",\"props\":" + props + "}"
 }
 
@@ -381,13 +382,13 @@ export to "./pages" fn uiDataResponse(body: String) -> Response {
 
 /// The data response when no route matched.
 export to "./pages" fn uiDataMiss() -> Response {
-    return uiDataResponse(uiErrorPayload(404, "{\"status\":404,\"message\":\"Not Found\"}"))
+    return uiDataResponse(uiErrorPayload(404, "{\"status\":404,\"message\":\"Not Found\"}", ""))
 }
 
 /// `e` is a typed parameter so `toJson` sees `PageError`: bound from an
 /// `Err(e)` arm it loses its type for `toJson`.
-export to "./pages" fn uiErrorResponseOf(e: PageError) -> Response {
-    return uiDataResponse(uiErrorPayload(e.status, toJson(e)))
+export to "./pages" fn uiErrorResponseOf(e: PageError, at: String) -> Response {
+    return uiDataResponse(uiErrorPayload(e.status, toJson(e), at))
 }
 
 /// `ba[s..e)` as a String, `""` on a non-UTF-8 slice.
@@ -1465,6 +1466,11 @@ gen fn uiErrorIndex(p: UiPageInfo, errors: Array<UiChrome>) -> Int64 {
     return best
 }
 
+/// The directory of the error page `e` as its payload names it, `""` for the root.
+gen fn uiErrorAt(e: UiChrome) -> String {
+    return String.join(e.dirPrefix, "/")
+}
+
 /// Two pages that claim one route; `uiHelperCollisions` adds distinct routes
 /// that claim one helper name.
 gen fn uiCollisionErrors(pages: Array<UiPageInfo>) -> Array<UiErr> {
@@ -1577,12 +1583,14 @@ gen fn uiEmitRoute(
     p: UiPageInfo,
     n: Int64,
     layoutIdxs: Array<Int64>,
-    errorIdx: Int64,
+    errors: Array<UiChrome>,
     sheet: Bool,
 ) -> Code {
+    let errorIdx = uiErrorIndex(p, errors)
     let mut glue = uiEmitTryFn(p, n) + uiEmitRender(p, n, layoutIdxs, errorIdx, sheet)
     if uiClientRenderable(p) {
-        glue = glue + uiEmitDataRender(p, n, layoutIdxs, errorIdx)
+        let errorAt = if errorIdx < 0 { "" } else { uiErrorAt(errors[errorIdx]) }
+        glue = glue + uiEmitDataRender(p, n, layoutIdxs, errorAt)
     }
     return at(glue, p.modPath + (if p.isVyx { ".vyx" } else { ".vyrn" }), 1, 1)
 }
@@ -1993,12 +2001,13 @@ gen fn uiDataSuccessBody(p: UiPageInfo, ns: Name, layoutIdxs: Array<Int64>) -> C
     return vyrn"uiDataResponse(uiPayload(\{uiPageId(p)}, \{title}, \{props}, \{params}))"
 }
 
-/// `uiRenderData<n>`; never for a `respond` page.
+/// `uiRenderData<n>`; never for a `respond` page. A failure is the error page of the
+/// directory `errorAt`.
 gen fn uiEmitDataRender(
     p: UiPageInfo,
     n: Int64,
     layoutIdxs: Array<Int64>,
-    errorIdx: Int64,
+    errorAt: String,
 ) -> Code {
     let ns = uiNs("p", n)
     let success = uiDataSuccessBody(p, ns, layoutIdxs)
@@ -2008,9 +2017,9 @@ gen fn uiEmitDataRender(
     // The issue list stays on the document channel.
     let unloaded = "{\"status\":422,\"message\":\"Unable to load this page\"}"
     let failure = if p.loadKind == "result" {
-        vyrn"uiErrorResponseOf(uiPe)"
+        vyrn"uiErrorResponseOf(uiPe, \{errorAt})"
     } else {
-        vyrn"uiDataResponse(uiErrorPayload(422, \{unloaded}))"
+        vyrn"uiDataResponse(uiErrorPayload(422, \{unloaded}, \{errorAt}))"
     }
     return uiRenderFn(
         p,
@@ -2196,7 +2205,10 @@ gen fn uiBuildModule(
 
     // These flags gate the shared helpers and imports, so a router without a
     // feature carries none of its code.
-    let mut anyErrDoc = false
+    // A path of no page shows the error page of the root.
+    let missing = uiPageErr("", [], [], [], [])
+    let missingError = uiErrorIndex(missing, errors)
+    let mut anyErrDoc = missingError >= 0
     // A router with no `.vyx` page has no data channel.
     let mut anyClientPage = false
     // The runners the pages' query types name, in first-use order. A page
@@ -2278,12 +2290,26 @@ gen fn uiBuildModule(
             pages[i],
             i,
             uiLayoutChain(pages[i], layouts),
-            uiErrorIndex(pages[i], errors),
+            errors,
             sheet,
         )
         i = i + 1
     }
-    return out + uiEmitRouteFn(pages, anyClientPage, sheet) + uiEmitMountable(call, pages)
+    let mut none = vyrn"uiRouteNotFound()"
+    if missingError >= 0 {
+        let chain = uiLayoutChain(missing, layouts)
+        out = out + uiEmitErrDoc(missing, pages.length, chain, missingError, sheet)
+        let args = uiUnderLayouts(vyrn"req.path", vyrn"uiPe", chain)
+        none = vyrn"uiMissing(req)"
+        out = out + vyrn"""
+            fn uiMissing(req: Request) -> Response {
+                let uiPe = PageError { status: 404, message: "Not Found" }
+                return \{uiNs("uiErrDoc", pages.length)}(\{args})
+            }
+
+            """
+    }
+    return out + uiEmitRouteFn(pages, anyClientPage, sheet, none) + uiEmitMountable(call, pages)
 }
 
 /// The style sheet of a router that reaches a `.vyx` module: `uiVyxSheet()`, every
@@ -2348,8 +2374,13 @@ gen fn uiVyxRuntime(pages: Array<UiPageInfo>, layouts: Int64, errors: Int64) -> 
 }
 
 /// `route(req)`: static routes first, first hit wins. A path of no page is the 404, which
-/// is a payload for a request that negotiated JSON.
-gen fn uiEmitRouteFn(pages: Array<UiPageInfo>, anyClientPage: Bool, sheet: Bool) -> Code {
+/// is a payload for a request that negotiated JSON, and the document `missing` else.
+gen fn uiEmitRouteFn(
+    pages: Array<UiPageInfo>,
+    anyClientPage: Bool,
+    sheet: Bool,
+    missing: Code,
+) -> Code {
     let mut body = vyrn""
     if sheet {
         body = vyrn"""
@@ -2371,9 +2402,9 @@ gen fn uiEmitRouteFn(pages: Array<UiPageInfo>, anyClientPage: Bool, sheet: Bool)
             """
     }
     let none = if anyClientPage {
-        vyrn"if uiRouteReads(req) && uiWantsData(req) { uiDataMiss() } else { uiRouteNotFound() }"
+        vyrn"if uiRouteReads(req) && uiWantsData(req) { uiDataMiss() } else { \{missing} }"
     } else {
-        vyrn"uiRouteNotFound()"
+        missing
     }
     let miss = vyrn"""
         return match consume hit {
@@ -2754,14 +2785,13 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, ki
         }
         i = i + 1
     }
-    // Only the root `error.vyx` is bundled; the payload does not name one.
     let mut arms = vyrn""
-    if hasErr {
-        out = out + uiGenImport(uiNs("uiErrPg", 0), errGen, errors[0].modPath + ".vyx", kit)
-        arms = vyrn"""
-            if uiPage == "@error" {
+    for k in 0..errors.length {
+        out = out + uiGenImport(uiNs("uiErrPg", k), errGen, errors[k].modPath + ".vyx", kit)
+        arms = arms + vyrn"""
+            if uiPage == "@error" && uiClientStr(uiJ, "at") == \{uiErrorAt(errors[k])} {
                 return match fromJson<PageError>(uiProps) {
-                    Valid(uiPe) => htmlJson(uiErrPg0.errorPage(uiPe)),
+                    Valid(uiPe) => htmlJson(\{uiNs("uiErrPg", k)}.errorPage(uiPe)),
                     Invalid(uiI) => "__vyrn_fallback__",
                 }
             }
