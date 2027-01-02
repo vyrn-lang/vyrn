@@ -3115,10 +3115,24 @@ fn named_consts(program: &mut Program) {
         };
         sites.function(f);
     }
+    let mut sites = Sites {
+        ty: &mut |t, _| {
+            if let Type::App(h, args) = t {
+                fold(&declared(h), args, &[]);
+            }
+        },
+        args: Some(&mut |of, args| fold(of, args, &[])),
+        value: None,
+        lets: None,
+    };
     for g in &mut program.globals {
         if let Some(t) = &mut g.ty {
-            in_type(t, &[]);
+            sites.walk(t, 0);
         }
+        sites_expr(&mut g.init, &mut HashSet::new(), &mut sites);
+    }
+    for b in program.tests.iter_mut().chain(&mut program.benches) {
+        sites_block(&mut b.body, &mut HashSet::new(), &mut sites);
     }
 }
 

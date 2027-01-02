@@ -1,0 +1,24 @@
+// A `let` names a size wherever a type argument stands, in a test and a bench as in a
+// function.
+import { assertEq } from "std/assert"
+
+let SIZE = 3
+
+type Codec<N: Int64> = { n: Int64 }
+
+fn sized<N: Int64>() -> Int64 {
+    return N
+}
+
+test "a size by its name" {
+    let c: Codec<SIZE> = Codec { n: 1 }
+    assertEq(sized<SIZE>() + c.n, 4)
+}
+
+bench "a size by its name" {
+    let c: Codec<SIZE> = Codec { n: 1 }
+}
+
+fn main() -> Int64 {
+    return sized<SIZE>() - 3
+}
