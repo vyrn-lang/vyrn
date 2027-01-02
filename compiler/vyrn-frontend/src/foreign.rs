@@ -220,6 +220,7 @@ pub fn release(library: String, of: String, (line, col): (usize, usize)) -> Impl
             foreign: Some(Box::new(Foreign::new(library, callee))),
             ..Function::synth(Role::Owned.member(0), vec![this], Type::Unit, Vec::new())
         }],
+        flattened: Vec::new(),
         places: Vec::new(),
         proofs: Vec::new(),
         derived: false,

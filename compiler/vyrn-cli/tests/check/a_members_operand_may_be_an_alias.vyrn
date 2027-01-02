@@ -1,0 +1,25 @@
+// A member's operand may be written as an alias: the type it names is what a call looks for.
+import { print } from "std/io"
+
+type Pair<T> = { a: T, b: T }
+
+type Whole = Pair<Int64>
+
+protocol Scout {
+    fn see(self, at: Whole) -> Int64
+}
+
+type Eye = { n: Int64 }
+
+impl Scout for Eye {
+    fn see(self, at: Whole) -> Int64 { return self.n + at.b }
+}
+
+fn look<S: Scout>(s: S) -> Int64 { return s.see(Whole { a: 1, b: 2 }) }
+
+fn main() -> Int64 {
+    let eye = Eye { n: 1 }
+    let held: any Scout = Eye { n: 2 }
+    print("\{look(eye)} \{held.see(Whole { a: 1, b: 2 })}")
+    return 0
+}

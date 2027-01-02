@@ -205,6 +205,7 @@ pub(crate) fn declare(program: &mut Program) -> Vec<(usize, Rule)> {
                 assoc: Vec::new(),
                 consts: Vec::new(),
                 methods: Vec::new(),
+                flattened: Vec::new(),
                 places: Vec::new(),
                 proofs: Vec::new(),
                 derived: true,
