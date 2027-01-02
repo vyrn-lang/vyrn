@@ -31,8 +31,9 @@ import { now } from "std/time"
 export type CsrfKey = Array<UInt8> where value.length >= 32
 
 /// A token for `session`, valid for `time`. `session` is what names the
-/// user's session on every request, such as the session cookie's value. Its
-/// characters are letters, digits, `-` and `_`, so it needs no escape in HTML
+/// user's session on every request, such as the session cookie's value. Give no token to a
+/// visitor without a session: one for `""`, or for any text that two visitors share, lets
+/// each of them send a form as the other. The token's characters are letters, digits, `-` and `_`, so it needs no escape in HTML
 /// or a URL.
 export fn csrfToken(key: CsrfKey, session: String, time: Duration) -> String {
     return tokenUntil(key, session, now() + time, randomBytes(16))
