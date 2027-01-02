@@ -7438,7 +7438,7 @@ std/parallel.vyrn	span	no, it calls `storeAddr`	no, its effect set is alloc, tra
 std/parallel.vyrn	parRoom	no, it calls `fill`	no, its effect set is alloc, trap
 std/parallel.vyrn	parRun	no, it calls `load32`	no, its effect set is alloc, trap
 std/parallel.vyrn	parEnd	no, it calls `blockEnd`, which is not trap-free	no, it calls `blockEnd`, which is not a kernel
-std/parallel.vyrn	send	no, it calls `sendImage`, which is not trap-free	no, `job` is fn() -> Addr, no integer, Float32, Bool, record of them or read array of either
+std/parallel.vyrn	send	no, it calls `store32`	no, it calls `store32`
 std/parallel.vyrn	sendImage	no, it calls `blockEnd`, which is not trap-free	no, it calls `blockEnd`, which is not a kernel
 std/parallel.vyrn	waitFor	yes	yes, native
 std/parallel.vyrn	landing	no, it calls `span`, which is not trap-free	no, its effect set is alloc, trap
