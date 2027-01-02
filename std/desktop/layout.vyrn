@@ -3,10 +3,12 @@
 ///
 /// `std/desktop` shows what this module places. A length is in units (`std/graphics/window`).
 
-import { assertEq } from "std/assert"
+import { assertEq, panic } from "std/assert"
+import { base64DecodeBytes } from "std/encoding"
 import { Area, Canvas, Face } from "std/graphics/draw"
-import { A, Attr, Cls, El, Empty, Html, Id, Key, On, Raw, Text } from "std/html"
+import { A, Attr, Cls, El, Empty, Html, Id, Key, On, Raw, Text, attr, el, text } from "std/html"
 import { floor, round } from "std/math"
+import { Font } from "std/graphics/font"
 import { Line, Paragraph } from "std/graphics/paragraph"
 import { Styled, Length, Screen, Sheet, Style, elementOf } from "std/desktop/style"
 
@@ -1526,4 +1528,112 @@ test "what a window cannot show has a name" {
     assertEq(unshown("input", [("type", "range")]), Some("an `input` of type `range`"))
     assertEq(unshown("input", [("type", "text")]), None)
     assertEq(unshown("p", []), None)
+}
+
+/// A font of 564 bytes whose letters, hyphen and space are all half an em wide and have no outline.
+/// A line of it reaches 0.8 em above its baseline and 0.2 em below.
+fn halfWide() -> Font {
+    let packed =
+        "AAEAAAAKAIAAAwAgT1MvMkUARMoAAAEoAAAAYGNtYXAAsAEkAAABkAAAAHBnbHlmAAAAAAAAAggAAAABaGVhZF8W"
+            + "QOAAAACsAAAANmhoZWEDIgEuAAAA5AAAACRobXR4AfQAAAAAAYgAAAAGbG9jYQAAAAAAAAIAAAAABm1heHAAAwAC"
+            + "AAABCAAAACBuYW1lAAYAAAAAAgwAAAAGcG9zdAADAAAAAAIUAAAAIAABAAAAAQAAUceMsl8PPPUAAwPoAAAAAAAA"
+            + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAwACAAAAAAAAAAEAAAMg/zgAAAH0AAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAB"
+            + "AAEAAAACAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwH0AZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            + "AAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAPz8/PwDAACAAegMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAB9AAA"
+            + "AAAAAAAAAAEAAwABAAAADAAEAGQAAAAIAAgAAgAAACAALQB6//8AAAAgAC0AYf///+H/1AAAAAEAAAAAAAQAAAAB"
+            + "AAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAAAAAAAAAAAAAAAAAAAA"
+            + "AAYAAAADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    let Some(file) = base64DecodeBytes(packed) else { panic("not base64") }
+    let Some(font) = Font.read(file) else { panic("not a font") }
+    return font
+}
+
+/// The view that `markup` writes: tags with attributes of one word, and texts.
+fn read(markup: String) -> Html {
+    let mut open: Array<(String, Array<Attr>, Array<Html>)> = [("", [], [])]
+    for piece in markup.split("<") {
+        let end = piece.indexOf(">") ?? -1
+        let words = (piece.slice(0, end) ?? "").split(" ")
+        let mut attrs: Array<Attr> = []
+        for w in words {
+            if let Some(at) = w.indexOf("=") {
+                attrs.push(attr(w.slice(0, at) ?? "", w.slice(at + 1, w.byteLength) ?? ""))
+            }
+        }
+        if words[0] != "" && !words[0].startsWith("/") {
+            open.push((words[0].copy(), attrs, []))
+        }
+        if words[0].startsWith("/") || words[0] == "input" {
+            let Some((tag, given, kids)) = open.pop() else { panic("a tag too many") }
+            open[open.length - 1].2.push(el(tag, given, kids))
+        }
+        if end + 1 < piece.byteLength {
+            open[open.length - 1].2.push(text(piece.slice(end + 1, piece.byteLength) ?? ""))
+        }
+    }
+    let (_, _, roots) = open[0].copy()
+    return roots[0].copy()
+}
+
+/// Where each element of `view` stands in a window of 400 by 600, the root left out: its left, its
+/// top, its width and its height. Or what of it a window cannot show.
+fn places(css: String, view: String) -> String {
+    let mut page = Canvas.of()
+    let fonts = [Weighted { family: "", weight: 400, face: page.font(halfWide()) }]
+    let mut sheet = Sheet.read([
+        "* { line-height: 1; font-size: 20px } div, main, p { display: block } input { display: inline-block } \{css}",
+    ])
+    let mut all = PlacedView.of()
+    let at = Pointed { over: None, focus: None, pressed: false, keys: false }
+    let screen = Screen { wide: 400.0, high: 600.0, dark: false }
+    all.show(read("<main>\{view}</main>"), sheet, screen, at, fonts, page)
+    if sheet.refused.length > 0 {
+        return "refused: \{sheet.refused}"
+    }
+    let mut out: Array<String> = []
+    for b in all.boxes {
+        if b.tag != "" && b.path.length > 0 {
+            let a = b.area
+            out.push("\{short(a.x)} \{short(a.y)} \{short(a.wide)} \{short(a.high)}")
+        }
+    }
+    return String.join(out, ", ")
+}
+
+fn short(x: Float64) -> String {
+    let y = round(x * 10.0) / 10.0
+    return if y == round(y) { Int64(y).toString() } else { y.toString() }
+}
+
+/// A style sheet, a view and the places that Chrome gives its elements, a line for each. To add a
+/// case, leave its last line out and run `PLACES=write node --test web/test/desktop-places.test.mjs`.
+fn cases() -> String {
+    return """
+.r { display: flex; gap: 10px } .a { flex: 1 } .b { flex: 2 }
+<div class=r><div class=a>one</div><div class=b>two</div><div>x</div></div>
+0 0 400 20, 0 0 123.3 20, 133.3 0 246.7 20, 390 0 10 20
+
+.r { display: flex; flex-wrap: wrap; gap: 5px 7px; width: 150px } .a { width: 60px; height: 20px }
+<div class=r><div class=a></div><div class=a></div><div class=a></div></div>
+0 0 150 45, 0 0 60 20, 67 0 60 20, 0 25 60 20
+
+.c { display: flex; flex-direction: column; height: 200px } .a { flex: 1 } .i { height: 50% }
+<div class=c><div>head</div><div class=a><div class=i></div></div><div>foot</div></div>
+0 0 400 200, 0 0 400 20, 0 20 400 160, 0 20 400 80, 0 180 400 20
+
+.a { max-width: 200px; margin: 0 auto; padding: 10px }
+<div class=a>words that go on to the next line</div>
+90 0 220 60
+
+.o { position: relative; width: 200px; height: 100px } .a { position: absolute; right: 5px; bottom: 5px }
+<div class=o><div class=a>abc</div></div>
+0 0 200 100, 165 75 30 20
+"""
+}
+
+test "the elements of a view stand where Chrome puts them" {
+    for one in cases().trim().split("\n\n") {
+        let lines = one.split("\n")
+        assertEq("\{lines[0]}\n\{lines[1]}\n\{places(lines[0], lines[1])}", one)
+    }
 }
