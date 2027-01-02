@@ -101,22 +101,47 @@ fn routed(req: Request) -> Response {
 fn main() -> Int64 {
     // A read-only smoke over handle. `vyrn serve`/`vyrn dev` run main() once at
     // startup, so it must not mutate the live store.
-    let list = handle(Request { method: "POST", path: "/_/pastes/recent", headers: [:], body: [] })
+    let list = handle(Request {
+        method: "POST",
+        path: "/_/pastes/recent",
+        query: "",
+        headers: [:],
+        body: [],
+    })
     print("pastes/recent -> \{list.status}: \{list.bodyText() ?? ""}")
     let bad = handle(Request {
         method: "POST",
         path: "/_/pastes/create",
+        query: "",
         headers: [:],
         body: bytes("{\"title\":\"x\",\"body\":\"\",\"lang\":\"klingon\"}"),
     })
     print("pastes/create(bad) -> \{bad.status}: \{bad.bodyText() ?? ""}")
-    let home = handle(Request { method: "GET", path: "/", headers: [:], body: [] })
+    let home = handle(Request { method: "GET", path: "/", query: "", headers: [:], body: [] })
     print("/ -> \{home.status}")
-    let miss = handle(Request { method: "GET", path: "/p/deadbeef", headers: [:], body: [] })
+    let miss = handle(Request {
+        method: "GET",
+        path: "/p/deadbeef",
+        query: "",
+        headers: [:],
+        body: [],
+    })
     print("/p/deadbeef -> \{miss.status}")
-    let rawMiss = handle(Request { method: "GET", path: "/raw/deadbeef", headers: [:], body: [] })
+    let rawMiss = handle(Request {
+        method: "GET",
+        path: "/raw/deadbeef",
+        query: "",
+        headers: [:],
+        body: [],
+    })
     print("/raw/deadbeef -> \{rawMiss.status}")
-    let oa = handle(Request { method: "GET", path: "/openapi.json", headers: [:], body: [] })
+    let oa = handle(Request {
+        method: "GET",
+        path: "/openapi.json",
+        query: "",
+        headers: [:],
+        body: [],
+    })
     print("/openapi.json -> \{oa.status} (\{oa.body.length} bytes)")
     return 0
 }

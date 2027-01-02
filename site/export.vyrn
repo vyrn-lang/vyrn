@@ -35,13 +35,20 @@ import { assert, assertEq } from "std/assert"
 import { readFile, listDir, exists } from "std/files"
 
 fn documentRequest(path: String) -> Request {
-    return Request { method: "GET", path: path.copy(), headers: ["accept": "text/html"], body: [] }
+    return Request {
+        method: "GET",
+        path: path.copy(),
+        query: "",
+        headers: ["accept": "text/html"],
+        body: [],
+    }
 }
 
 fn dataRequest(path: String) -> Request {
     return Request {
         method: "GET",
         path: path.copy(),
+        query: "",
         headers: ["accept": "application/json"],
         body: [],
     }

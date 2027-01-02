@@ -26,7 +26,8 @@ import { parseJson } from "std/json/reader"
 import { fieldsOf, hasField } from "std/json/decoder"
 import { fnv1a } from "std/hash"
 import { importBlock, procImports } from "std/generator/imports"
-import { CloseCode } from "std/web/http-messages"
+import { CloseCode, parseHead } from "std/web/http-messages"
+import { isNone } from "std/option"
 import { acceptOf } from "std/web/websocket-accept"
 import { HeaderValue, Request, Response } from "std/http"
 import { isFloatKind, isIntegerKind, join } from "std/generator/code"
@@ -782,13 +783,14 @@ fn httpMatch(r: Route, req: Request) -> Option<Map<String, String>> {
     if r.method != "*" && r.method != req.method {
         return None
     }
-    let path = httpPathOnly(req.path)
     if r.prefix {
-        let under = r.pattern == "/" || path == r.pattern || path.startsWith(r.pattern + "/")
+        let under = r.pattern == "/"
+            || req.path == r.pattern
+            || req.path.startsWith(r.pattern + "/")
         return if under { Some([:]) } else { None }
     }
     let pat = r.pattern.split("/")
-    let got = path.split("/")
+    let got = req.path.split("/")
     if pat.length != got.length {
         return None
     }
@@ -796,6 +798,10 @@ fn httpMatch(r: Route, req: Request) -> Option<Map<String, String>> {
     let mut i = 0
     while i < pat.length {
         if httpIsPlaceholder(pat[i]) {
+            // `/notes/` and `/notes//x` leave the segment empty.
+            if got[i] == "" {
+                return None
+            }
             // The one place a segment becomes a value. `mount` has refused a
             // path that does not decode, so the `else` only stops another caller
             // binding wire bytes.
@@ -805,7 +811,7 @@ fn httpMatch(r: Route, req: Request) -> Option<Map<String, String>> {
                 return None
             }
         } else {
-            // A literal segment compares as written; `/%6Eotes` is not `/notes`.
+            // A literal segment compares as text, as a guard on `req.path` does.
             if pat[i] != got[i] {
                 return None
             }
@@ -815,20 +821,11 @@ fn httpMatch(r: Route, req: Request) -> Option<Map<String, String>> {
     return Some(ps)
 }
 
-/// Whether the path, without its query, decodes. The query has its own
-/// alphabet, and nothing here decodes it.
+/// Whether the path decodes.
 fn httpIsUrl(path: String) -> Bool {
-    return match urlDecode(httpPathOnly(path)) {
+    return match urlDecode(path) {
         Some(decoded) => true,
         None => false,
-    }
-}
-
-/// The request path without its query string.
-fn httpPathOnly(path: String) -> String {
-    return match path.indexOf("?") {
-        Some(i) => path.substring(0, i),
-        None => path.copy(),
     }
 }
 
@@ -1242,6 +1239,49 @@ gen fn httpModule(m: ModuleCode, module: String) -> Code {
         syms.push(symbol("Path" + f.info.name.toAsciiUpperFirst(), f.info.origin, []))
     }
     return out + symbolMapFn("http(" + module + ")", syms)
+}
+
+/// The request whose target is `target`, as the server reads it off the wire.
+fn httpAsked(target: String) -> Request {
+    let head = bytes("GET \{target} HTTP/1.1")
+    return match parseHead(head, head.length) {
+        Ok(h) => Request {
+            method: h.method.copy(),
+            path: h.path.copy(),
+            query: h.query.copy(),
+            headers: [:],
+            body: [],
+        },
+        Err(r) => panic(r.why),
+    }
+}
+
+test "a guard on the path and the router see one path" {
+    let page = httpWithMethod(httpRoute("/admin", httpNoRun, "page"), "GET")
+    let below = httpWithMethod(httpRoute("/admin/{id}", httpNoRun, "below"), "GET")
+    let spelled = ["/admin", "/%61dmin", "/admin?", "/admin?a=/b", "/adm%69n?x"]
+    let under = ["/admin/secrets", "/%61dmin/secrets", "/admin/%73ecrets?x", "/admin/a%2Fb"]
+    let others = [
+        "/", "//admin", "/admin/", "/admin//", "/admin//secrets", "//admin/secrets",
+        "/x/../admin", "/admin%2Fsecrets", "/%2561dmin", "/Admin", "admin", "?/admin",
+        "/%%361dmin", "/.",
+    ]
+    for t in spelled {
+        let req = httpAsked(t)
+        assertEq(req.path, "/admin")
+        assert(!isNone(httpMatch(page, req)))
+    }
+    for t in under {
+        let req = httpAsked(t)
+        assert(req.path =~ "/admin/.*")
+        assert(!isNone(httpMatch(below, req)))
+    }
+    for t in others {
+        let req = httpAsked(t)
+        assert(req.path != "/admin")
+        assert(isNone(httpMatch(page, req)))
+        assert(isNone(httpMatch(below, req)))
+    }
 }
 
 test "httpInput lets a placeholder win over a body field of the same name" {

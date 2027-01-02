@@ -167,6 +167,80 @@ fn get(port: u16, path: &str) -> (String, String) {
     )
 }
 
+/// A guard in front of a page router: no spelling of a path passes the guard and
+/// still reaches the page behind it. The access line names the target as it came.
+#[test]
+fn no_spelling_of_a_path_passes_a_guard_and_reaches_its_page() {
+    let dir = common::scratch("serve-guard");
+    let page = |text: &str| {
+        format!(
+            "import {{ text, Html }} from \"std/html\"\n\
+             export fn page() -> Html {{\n    return text(\"{text}\")\n}}\n"
+        )
+    };
+    std::fs::create_dir_all(dir.join("pages/admin")).unwrap();
+    std::fs::create_dir_all(dir.join("pages/area")).unwrap();
+    for (name, text) in [
+        ("pages/index.vyrn", page("open page")),
+        ("pages/admin/index.vyrn", page("SECRET")),
+        ("pages/admin/secrets.vyrn", page("SECRET")),
+        ("pages/area/secrets.vyrn", page("SECRET")),
+        (
+            "server.vyrn",
+            r#"import { pages } from "std/web/pages"
+import { route } from pages("./pages")
+import { Request, Response } from "std/http"
+
+fn handle(req: Request) -> Response {
+    if req.path == "/admin" || req.path == "/admin/secrets" || req.path =~ "/area.*" {
+        return Response.text(403, "text/plain", "\{req.path} \{req.query}")
+    }
+    return route(req)
+}
+"#
+            .to_string(),
+        ),
+    ] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let mut cmd = common::vyrn();
+    cmd.arg("serve").arg(dir.join("server.vyrn"));
+    let s = listening(&mut cmd, Vec::new());
+    let asked = [
+        ("/", 200),
+        ("/?q=1", 200),
+        ("/admin", 403),
+        ("/admin?", 403),
+        ("/admin?a=b", 403),
+        ("/%61dmin", 403),
+        ("/%61dmi%6E?x", 403),
+        ("/admin/secrets?x", 403),
+        ("/area/secrets", 403),
+        ("/%61rea/secrets", 403),
+        ("/admin/", 404),
+        ("//admin", 404),
+        ("/admin//secrets", 404),
+        ("//admin/secrets", 404),
+        ("//area/secrets", 404),
+        ("/%2561dmin", 404),
+        ("admin", 404),
+    ];
+    let mut wrong = String::new();
+    for (target, status) in asked {
+        let (line, body) = get(s.server.port, target);
+        if !line.contains(&format!(" {status} ")) || body.contains("SECRET") {
+            wrong += &format!("{target}: {line}, not {status}\n");
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+    for (target, status) in asked {
+        let line = format!("GET {target} -> {status}\n");
+        wait_for(&s.stderr, &line, Duration::from_secs(10));
+    }
+    let (_, body) = get(s.server.port, "/%61dmin?a=b?c");
+    assert_eq!(body, "/admin a=b?c");
+}
+
 /// A server that answers a request's bytes reversed, and its cookies apart.
 const BYTES_SRC: &str = r#"
 fn handle(req: Request) -> Response {

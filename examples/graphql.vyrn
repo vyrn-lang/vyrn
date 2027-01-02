@@ -7,7 +7,13 @@ import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
 
 fn ask(label: String, body: String) {
-    let req = Request { method: "POST", path: "/graphql", headers: [:], body: bytes(body) }
+    let req = Request {
+        method: "POST",
+        path: "/graphql",
+        query: "",
+        headers: [:],
+        body: bytes(body),
+    }
     match graphqlHandle(req) {
         Some(r) => print("\{label} -> \{r.status} \{r.bodyText() ?? ""}"),
         None => print("\{label} -> unrouted"),
@@ -54,13 +60,20 @@ fn main() -> Int64 {
     let top = gqlAnswer("{ book { title { nope } } }", topResolve, topSchema)
     print("a non-null root -> \{top.status} \{top.bodyText() ?? ""}")
 
-    match graphqlHandle(Request { method: "GET", path: "/graphql", headers: [:], body: [] }) {
+    match graphqlHandle(Request {
+        method: "GET",
+        path: "/graphql",
+        query: "",
+        headers: [:],
+        body: [],
+    }) {
         Some(r) => print("GET /graphql -> \{r.status} \{r.bodyText() ?? ""}"),
         None => print("GET /graphql -> unrouted"),
     }
     match graphqlHandle(Request {
         method: "POST",
         path: "/_/books/browse",
+        query: "",
         headers: [:],
         body: [],
     }) {
@@ -103,6 +116,7 @@ fn reply(body: String) -> String {
     let r = graphqlHandle(Request {
         method: "POST",
         path: "/graphql",
+        query: "",
         headers: [:],
         body: bytes(body),
     })

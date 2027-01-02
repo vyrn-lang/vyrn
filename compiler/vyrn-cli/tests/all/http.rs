@@ -173,7 +173,7 @@ fn under(req: Request) -> Option<Response> {
 
 fn hit(method: String, path: String) -> String {
     let groups: Array<Array<Route>> = [[surface(\"/_\", under)], api.routes()]
-    return match mount(Request { method: method.copy(), path: path.copy(), headers: [:], body: [] }, groups, [], []) {
+    return match mount(Request { method: method.copy(), path: path.copy(), query: \"\", headers: [:], body: [] }, groups, [], []) {
         Some(r) => \"\\{r.status} \\{r.bodyText() ?? \"\"}\",
         None => \"none\",
     }
@@ -360,7 +360,7 @@ import { mount, Route } from \"std/web/routes\"
 import * as api from \"./notes.http\"
 
 fn hit(method: String, path: String, body: String, headers: Map<String, String>) -> Response {
-    return match mount(Request { method: method.copy(), path: path.copy(), headers: headers.copy(), body: bytes(body) }, [api.routes()], [], []) {
+    return match mount(Request { method: method.copy(), path: path.copy(), query: \"\", headers: headers.copy(), body: bytes(body) }, [api.routes()], [], []) {
         Some(r) => r,
         None => Response.text(0, \"\", \"\"),
     }
@@ -518,7 +518,7 @@ fn the_derived_line_carries_the_policy() {
          fn all(req: Request) -> Option<Response> {\n    return None\n}\n\
          \n\
          fn main() -> Int64 {\n    \
-         let r = mount(Request { method: \"GET\", path: \"/x\", headers: [:], body: [] }, [[surface(\"/\", all)], api.routes()], [], [])\n    \
+         let r = mount(Request { method: \"GET\", path: \"/x\", query: \"\", headers: [:], body: [] }, [[surface(\"/\", all)], api.routes()], [], [])\n    \
          return 0\n}\n\
         import { Request, Response } from \"std/http\"\n",
     );
@@ -601,7 +601,7 @@ fn hdr(r: Response, k: String) -> String {
 
 fn hit(label: String, method: String, path: String, body: String) {
     let groups: Array<Array<Route>> = [api.routes()]
-    let line = match mount(Request { method: method.copy(), path: path.copy(), headers: [:], body: bytes(body) }, groups, [], []) {
+    let line = match mount(Request { method: method.copy(), path: path.copy(), query: "", headers: [:], body: bytes(body) }, groups, [], []) {
         Some(r) => "\{r.status}|\{r.bodyText() ?? ""}|\{hdr(r, "Location")}",
         None => "none",
     }
@@ -618,7 +618,7 @@ fn main() -> Int64 {
     hit("astral", "GET", "/tags/a%F0%9D%84%9Eb", "")
     hit("encoded", "GET", "/tags/a%2520b", "")
     hit("plain", "GET", "/tags/ab", "")
-    hit("query", "GET", "/tags/a%20b?q=a%zzb", "")
+    hit("empty", "GET", "/tags/", "")
     hit("nul", "GET", "/tags/a%00b", "")
     hit("badhex", "GET", "/tags/a%zzb", "")
     hit("truncated", "GET", "/tags/a%4", "")
@@ -650,9 +650,8 @@ import { Request, Response } from "std/http"
         "encoded|200|{\"name\":\"a%20b\"}|",
         // An already-unreserved value is untouched, so no existing route moves.
         "plain|200|{\"name\":\"ab\"}|",
-        // The query is not the path: nothing here decodes one, and a `%zz` in it is
-        // not this rule's business.
-        "query|200|{\"name\":\"a b\"}|",
+        // An empty segment is no value.
+        "empty|none",
         // Not a URL: a fault in the request, not a missing resource.
         "nul|200|{\"name\":\"a\\u0000b\"}|",
         "badhex|400|the request path is not percent-encoded text|",
@@ -718,7 +717,7 @@ fn sockets() -> Array<SocketRoute> {
 }
 
 fn hit(path: String, lastId: String) -> String {
-    let req = Request { method: \"GET\", path: path.copy(), headers: [\"last-event-id\": lastId.copy()], body: [] }
+    let req = Request { method: \"GET\", path: path.copy(), query: \"\", headers: [\"last-event-id\": lastId.copy()], body: [] }
     return match mount(req, [[surface(\"/_\", under)], api.routes()], feeds(), sockets()) {
         Some(r) => \"\\{r.status} \\{r.contentType} [\\{r.bodyText() ?? \"\"}]\",
         None => \"none\",
