@@ -79,6 +79,8 @@ With a field `level: Level`, the value `mid` is refused, and the message names t
 
 [countlines](../../guide/countlines.vyrn)
 
+A line that is not UTF-8 stops the program. For input in another encoding, call `openInput(encoding: "windows-1251")` of `std/io/input` and read the lines from its result.
+
 ## Output and exit code {#output}
 
 Results and messages go to different places:

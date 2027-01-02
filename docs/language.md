@@ -1685,10 +1685,11 @@ extern "regex" impl Regex {
 | `args()`, from `std/env` | `Array<String>`: the arguments after the program name. |
 | `env(name)`, from `std/env` | `Option<String>`: an environment variable, `None` where it is not set. An artifact for a page may not read one. |
 | `exit(code)`, from `std/process` | `Never`: ends the program with `code` modulo 256. No later code runs, and what was printed is written first. |
-| `readLine()`, from `std/io` | `Option<String>`: the next line of standard input, `None` at the end. |
-| `readFile(p)`, `readFileBytes(p)` | `Result<String, FileError>`, `Result<Array<UInt8>, FileError>`. |
-| `writeFile(p, b)` | `Result<Bool, FileError>`. `b` is text or bytes. A file that is there is truncated first. |
-| `appendFile(p, b)` | `Result<Bool, FileError>`. `b` is text or bytes. Writes at the end; a missing file is created. |
+| `readLine()`, from `std/io` | `Option<String>`: the next line of standard input, `None` at the end. A line that is not UTF-8 stops the program. |
+| `openInput(e)`, from `std/io/input` | Standard input as text in the encoding `e`. Its `readLine()` is a `Result<Option<String>, LineNotText>`. |
+| `readFile(p, e)`, `readFileBytes(p)` | `Result<String, FileError>`, `Result<Array<UInt8>, FileError>`. `e` is the encoding of the file, UTF-8 by default. |
+| `writeFile(p, b, e)` | `Result<Bool, FileError>`. `b` is text or bytes. A file that is there is truncated first. With an `e`, `b` is UTF-8 and the file is in `e`. |
+| `appendFile(p, b, e)` | `Result<Bool, FileError>`. `b` is text or bytes. Writes at the end; a missing file is created. |
 | `copyFile(a, b)`, `renameFile(a, b)`, `fsyncFile(p)` | `Result<Bool, FileError>`. |
 | `removeFile(p)`, `removeDir(p)` | `Result<Bool, FileError>`; `Ok(false)` where nothing was there. `removeDir` removes only an empty directory. |
 | `createDir(p)` | `Result<Bool, FileError>`; creates the missing directories above `p` too, and answers `Ok(false)` where `p` was there. |

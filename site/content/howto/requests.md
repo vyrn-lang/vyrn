@@ -11,7 +11,7 @@ The program sends a note to a server and reads the list back:
 
 [howfetch](../../guide/howfetch.vyrn)
 
-1. `await fetchText(` Sends a GET request and returns the body as text.
+1. `await fetchText(` Sends a GET request and returns the body as text, in the encoding that the response names.
 2. `let req = FetchRequest` A request with a method, headers and a body.
 3. `Ok(res) => res.status` Any response is an `Ok`, also one with status 404 or 500.
 4. `Err(_) => 0` No response arrived. The cases of [std/fetch](/docs/std/fetch.html) name the cause.

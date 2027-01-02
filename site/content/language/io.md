@@ -11,7 +11,8 @@ order: 5
 | --- | --- | --- |
 | `print(x)` | `std/io` | writes `x` and a line break |
 | `writeStdout(bytes)` | `std/io` | writes bytes |
-| `readLine()` | `std/io` | `Option<String>`, `None` at the end |
+| `readLine()` | `std/io` | `Option<String>`, `None` at the end. A line that is not UTF-8 stops the program. |
+| `openInput(encoding: e)` | `std/io/input` | the input as text in `e`, with a `readLine()` of its own |
 | `args()` | `std/env` | the arguments after the name of the program |
 | `env(name)` | `std/env` | `Option<String>` |
 | `exit(code)` | `std/process` | ends the program. What was printed is written first. |
@@ -37,6 +38,21 @@ order: 5
 - `std/files/safe-writes` writes a file completely or not at all:
 - `writeAtomic(path, text)`.
 - Its `loadFile` returns `Missing`, `Unreadable`, `Corrupt` or `Loaded`.
+
+## Encodings {#encodings}
+
+A `String` is UTF-8. Text in another encoding is converted where it enters or leaves the program. The names are the words of the type `Encoding` of `std/text/encodings`, so a misspelled one does not compile.
+
+| Call | In `Ok` |
+| --- | --- |
+| `readFile(p, encoding: "windows-1251")` | the text as a `String` |
+| `writeFile(p, b, encoding: "koi8-u")`, `appendFile` | the text `b` is written in that encoding |
+| `decodeText(bytes, "utf-16le")` | the text that the bytes hold |
+| `encodeText(s, "utf-16le")` | the bytes of `s` |
+
+- `encodingNamed("CP1251")` finds the encoding for a name from outside the program, or `None`.
+- A byte or a character that the encoding does not have is an `Err` with its place. Nothing becomes a `?`.
+- `fetchText` of `std/fetch` reads the encoding that the answer names.
 
 ## JSON {#json}
 

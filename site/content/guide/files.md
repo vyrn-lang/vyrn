@@ -20,13 +20,23 @@ $ vyrn run site/guide/files.vyrn
 error: cannot find `missing.txt`
 ```
 
-`readFileBytes` reads any file as bytes.
+`readFileBytes` reads any file as bytes. A file of an old program is often in another encoding. Name it, and the text is converted:
+
+```vyrn
+import { FileError, readFile, writeFile } from "std/files"
+
+fn convert() -> Result<Bool, FileError> {
+    let prices = readFile("prices.csv", encoding: "windows-1251")?
+    return writeFile("prices-utf8.csv", prices)
+}
+```
 
 The error of every call is a `FileError`. It prints as a sentence, and `match` tells its cases apart:
 
 - `NotFound`
 - `Denied`
 - `NotText`
+- `NotWritable`
 - `AcrossDevices`
 - `FileFault`
 
