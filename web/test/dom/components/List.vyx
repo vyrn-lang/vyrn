@@ -4,6 +4,6 @@ props { words: Array<String> }
 </script>
 <template>
 <div>
-  <Row v-for="word in words" :key="word" :word="word" @pick="note(event + word)" @click="note(word)"/>
+  <Row v-for="word in words" :key="word" :word="word" @pick="note(event + word)" @click="note(word)" @focus='note("in")' @blur='note("out")'/>
 </div>
 </template>

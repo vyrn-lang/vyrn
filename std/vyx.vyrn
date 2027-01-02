@@ -71,7 +71,7 @@
 /// | `v-for="x in expr"` | A loop, with a required `:key="expr"`. A `<template>` takes neither a `v-for` nor a `v-if`, because a browser does not show it. |
 /// | `:name="expr"` | An attribute from an expression, `:class` and `:value` included: the text of any `std/html/attributes:AttrText`, and no attribute for `None`. A `Bool` for an attribute that HTML reads by presence, such as `disabled`, adds or omits it. |
 /// | `name="..."` | A fixed attribute. `class` is checked if the module is themed, and joins a `:class` of the same tag. Any other name twice is refused. |
-/// | `<Card :p="e" q="s" r/>`, `<Card>...</Card>` | A component call. A prop is given by its name, and a bare one is `true`. A `class`, an `@event` and a hyphenated attribute that is no prop go to the root element of the component. |
+/// | `<Card :p="e" q="s" r/>`, `<Card>...</Card>` | A component call. A prop is given by its name, and a bare one is `true`. A `class`, an `@event` and a hyphenated attribute that is no prop go to the root element of the component. There `@focus` and `@blur` hear each element it holds. |
 /// | `<msg.accept :count="n"><a slot="terms" href="/terms"></a></msg.accept>` | A call of a function of the imported namespace `msg`, such as a message of `std/i18n`. An attribute and a child with a `slot` are each the argument of that name. The child is a tag of the message, whose text goes after the child's own content, or to the `<slot/>` of a component. A child that closes itself (`<Icon slot="icon"/>`) is a tag without text. |
 /// | `<List @select="open(event)"/>` | The prop `onSelect: fn(T)` of the component. The code reads the argument of the call as `event`. A prop of type `fn()` has no `event`. |
 /// | `@click="remove(item.id)"` | `On(event, handler)`: the code runs on the event and reads it as `event`, for example `event.key` (`std/html/events`). It may use the props, the loop variables and the names of the script. It changes state through a function. |
@@ -3580,7 +3580,11 @@ gen fn vyxCallOf(
         if vyxHasProp(comp.script.props, prop) == false {
             // No prop is spelled like these, so none of them is a misspelled prop.
             if vyxEvt(a) || n == "class" || n.contains("-") {
-                passed.push(a.copy())
+                let mut given = a.copy()
+                if vyxEvt(a) {
+                    given.name.text = vyxHeardOutside(n)
+                }
+                passed.push(given)
             } else {
                 errs.push(vyxErr(
                     src.path,
@@ -3638,6 +3642,16 @@ gen fn vyxCallOf(
     // each argument's own place.
     let view = if takesPlace { vyxPlacedFn(comp.fnName) } else { comp.fnName.copy() }
     return vyxCompCall(at(vyxViewName(from, view), src.path, line, 1), args, wraps, outer)
+}
+
+/// The event that the root of a component hears when `name` happens to an element in it:
+/// `focus` and `blur` stay at the field, and HTML has one of each that does not.
+fn vyxHeardOutside(name: String) -> String {
+    return match name {
+        "focus" => "focusin",
+        "blur" => "focusout",
+        _ => name.copy(),
+    }
 }
 
 /// The prop that takes the event `name` of a component: `onSelect` for `select`.

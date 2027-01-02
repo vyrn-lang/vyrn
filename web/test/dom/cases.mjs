@@ -374,7 +374,7 @@ export const cases = {
     app.exports.showList("b a");
     app.rerender();
     $("p:last-child button").click();
-    return { log: [noted(), "picked b;b;picked a;a;"] };
+    return { log: [noted(), "in;out;picked b;b;picked a;a;"] };
   },
 
   async "a subscription runs while the view asks for it"({ app, noted }) {
