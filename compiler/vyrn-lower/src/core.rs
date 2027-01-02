@@ -7922,6 +7922,9 @@ impl<'a> Builder<'a> {
         let v = v?;
         if let Val::Name(t) = v {
             self.keyed(t, m);
+            // The edge of a join that evaluates this `match` releases the value by its name
+            // ([`Builder::edge_drops`]).
+            self.enter(self.body.names[t.index()].source.clone(), t);
         }
         Ok(v)
     }

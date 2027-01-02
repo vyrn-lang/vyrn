@@ -1,0 +1,31 @@
+// The text a `match` compares is made on one side only, and that side releases it.
+import { assertEq } from "std/assert"
+
+fn kind(n: Int64) -> String {
+    return "k\{n}"
+}
+
+fn both(n: Int64) -> Bool {
+    return n > 0 && match kind(n) {
+        "k1" => false,
+        _ => true,
+    }
+}
+
+fn either(n: Int64) -> Bool {
+    return n == 0 || (match kind(n) { "k1" => 1, _ => 2 }) == n
+}
+
+fn branch(n: Int64) -> Bool {
+    return (if n > 0 { match kind(n) { "k1" => false, _ => true } } else { false }) == true
+}
+
+test "one side compares a text it made" {
+    assertEq([both(0), both(1), both(2)], [false, false, true])
+    assertEq([either(0), either(1), either(3)], [true, true, false])
+    assertEq([branch(0), branch(1), branch(2)], [false, false, true])
+}
+
+fn main() -> Int64 {
+    return 0
+}
