@@ -2571,7 +2571,11 @@ fn load_modules(
     ),
     (Vec<Diagnostic>, crate::origin::OriginMaps),
 > {
-    let root_key = normalize(root_path);
+    // A module of std that is the root is the one its siblings import: one file, one key.
+    let root_key = match std_root_module(root_path, opts) {
+        Some((std, module)) => normalize(&format!("{std}/{module}.vyrn")),
+        None => normalize(root_path),
+    };
     let paged = (opts.artifacts.as_ref())
         .and_then(|m| m.artifact_for(&root_key))
         .filter(|a| a.target == crate::artifacts::Target::Browser)

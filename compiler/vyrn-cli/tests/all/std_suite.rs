@@ -116,3 +116,18 @@ fn every_std_module_without_tests_checks_as_its_own_root() {
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+/// A module of std named by a relative path, as from the root of this repository, is the
+/// one that its siblings import, and is loaded once.
+#[test]
+fn a_std_module_runs_its_tests_under_a_relative_path() {
+    for module in ["std/task.vyrn", "std/numbers.vyrn", "std/text.vyrn"] {
+        let out = (Command::new(env!("CARGO_BIN_EXE_vyrn")).args(["test", module]))
+            .current_dir(repo_root())
+            .output()
+            .expect("vyrn test");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(reported_passed(&text).is_some(), "{module}: {text}{error}");
+    }
+}
