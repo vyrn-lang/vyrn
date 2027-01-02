@@ -11408,18 +11408,13 @@ impl<'a> Builder<'a> {
                 self.frame.scope.truncate(mark);
                 let mut ok = Vec::new();
                 let mark = self.frame.scope.len();
-                let ob = self.bind_pattern(
-                    &Pattern::Success(Binder {
-                        id: Id::of(expr.id()),
-                        ..Binder::synthetic("@ok")
-                    }),
-                    &ity,
-                    &r,
-                    consuming,
-                    *line,
-                    borrow_root(&sv, owns),
-                    &mut ok,
-                )?;
+                let pattern = Pattern::Success(Binder {
+                    id: Id::of(expr.id()),
+                    ..Binder::synthetic("@ok")
+                });
+                let root = borrow_root(&sv, owns);
+                let ob = self.bind_pattern(&pattern, &ity, &r, consuming, *line, root, &mut ok)?;
+                self.name_success(&pattern, &ob, expr);
                 ok.push(St::Store {
                     place: Place::Name(res),
                     value: ob

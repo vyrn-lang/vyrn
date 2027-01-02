@@ -1,0 +1,14 @@
+// The value of `cur?` is still module state's, and the message names `cur`.
+let mut cur: Option<String> = None
+
+fn first() -> Option<String> {
+    let a = cur?
+    return Some(a)
+}
+
+fn second() -> Option<String> {
+    let a = cur.copy()?
+    return Some(a)
+}
+
+fn main() -> Int64 { return 0 }

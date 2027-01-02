@@ -1799,6 +1799,9 @@ impl<'b> Kernel<'b> {
         if *by == By::Consume {
             return format!("`{s}` may not be consumed");
         }
+        if *by == By::Store && self.takes.get() != Taker::Writes {
+            return format!("`{s}` may not be stored");
+        }
         if !matches!(by, By::Call(_)) && self.takes.get() != Taker::Writes {
             return format!("`{s}` may not be stored into {by}");
         }
