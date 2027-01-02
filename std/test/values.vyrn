@@ -38,7 +38,7 @@
 /// ```
 
 import { assertEq, panic } from "std/assert"
-import { float64FromBits } from "std/numbers"
+import { float64Bits, float64FromBits } from "std/numbers"
 import { isNone, isSome } from "std/option"
 import { Rng } from "std/random"
 import { Regex } from "std/regex"
@@ -103,6 +103,27 @@ let mut lastText: Array<Int64> = []
 /// value chose alone.
 let mut edgy = false
 
+/// What kind of value this case changes, because a run of the test compared it: 0 for none, 1
+/// for a whole number, 2 for a float and 3 for a text.
+let mut swapKind = 0
+
+/// The bits of the number that was compared, and of the one it was compared with.
+let mut swapFrom: UInt64 = 0
+
+let mut swapTo: UInt64 = 0
+
+/// The same for texts.
+let mut swapOld: Array<Int64> = []
+
+let mut swapNew: Array<Int64> = []
+
+/// The place of a choice, from which on the first value changes, or below 0 for every value that
+/// was compared.
+let mut swapAt = -1
+
+/// Whether that value has changed.
+let mut swapDone = false
+
 let mut source = Rng.seeded(0)
 
 /// The most choices of one case.
@@ -150,6 +171,32 @@ export to "std/test/values" fn caseRenew(at: Int64) {
 export to "std/test/values" fn caseForget() {
     given = []
     renewed = []
+    swapKind = 0
+    swapOld = []
+    swapNew = []
+}
+
+/// Lets the next case change a value to the one that a comparison wanted. `kind` is 1 for a
+/// whole number, 2 for the bits of a float and 3 for a text, which [`caseSwapText`] gives. If
+/// `from` is 1 for a text, only its start is given, and it goes on to its end.
+/// `at` is the place of a choice: the first number made there or after it changes by `to - from`,
+/// and the first text that starts there or after it becomes the new one. If `at` is below 0, each value equal to `from` becomes
+/// `to`.
+export to "std/test/values" fn caseSwap(kind: Int64, from: Int64, to: Int64, at: Int64) {
+    swapKind = kind
+    swapFrom = UInt64(from)
+    swapTo = UInt64(to)
+    swapAt = at
+    swapDone = false
+}
+
+/// Adds the code point `c` to the text to replace if `side` is 0, otherwise to the new one.
+export to "std/test/values" fn caseSwapText(c: Int64, side: Int64) {
+    if side == 0 {
+        swapOld.push(c)
+    } else {
+        swapNew.push(c)
+    }
 }
 
 /// Adds something the program's source holds: a number if `kind` is 0, the bits of a float if
@@ -208,6 +255,33 @@ fn choose(limit: UInt64, likely: UInt64) -> UInt64 {
     taken += 1
     made.push(c)
     return c
+}
+
+/// What the whole number `n` of the last choice becomes, where the case changes it.
+fn swapped(n: UInt64) -> Option<UInt64> {
+    if swapKind != 1 {
+        return None
+    }
+    if swapAt < 0 {
+        return if n == swapFrom { Some(swapTo) } else { None }
+    }
+    return if isPlace(made.length - 1) { Some(n + (swapTo - swapFrom)) } else { None }
+}
+
+/// Whether the value that the choice at `from` starts is the one to change at [`swapAt`]. Only
+/// the first is.
+fn isPlace(from: Int64) -> Bool {
+    if swapDone || swapAt < 0 || from < swapAt {
+        return false
+    }
+    swapDone = true
+    return true
+}
+
+/// Makes `c` the last choice.
+fn rechoose(c: UInt64) {
+    made.pop()
+    made.push(c)
 }
 
 /// Leaves the case out: the test does not count it.
@@ -362,7 +436,14 @@ export to "std/test/values" fn whole(lo: Int64, hi: Int64) -> Int64 {
             likely = choiceOf(n, lo, hi)
         }
     }
-    let n = numberOf(choose(limit, likely), lo, hi)
+    let mut n = numberOf(choose(limit, likely), lo, hi)
+    if let Some(bits) = swapped(UInt64(n)) {
+        let to = Int64(bits)
+        if to >= lo && to <= hi {
+            n = to
+            rechoose(choiceOf(n, lo, hi))
+        }
+    }
     remember(UInt64(n))
     return n
 }
@@ -408,7 +489,13 @@ export to "std/test/values" fn unsigned(
             likely = n - least
         }
     }
-    let n = least + choose(to - least, likely)
+    let mut n = least + choose(to - least, likely)
+    if let Some(other) = swapped(n) {
+        if other >= least && other <= to {
+            n = other
+            rechoose(n - least)
+        }
+    }
     remember(n)
     return n
 }
@@ -438,6 +525,28 @@ fn oddFloats() -> Array<Float64> {
 
 /// A number with a fraction, a whole one often, and infinities and `NaN` at times.
 export to "std/test/values" fn float() -> Float64 {
+    let from = made.length
+    let x = anyFloat()
+    if swapKind != 2 {
+        return x
+    }
+    let old = float64FromBits(swapFrom)
+    let new = float64FromBits(swapTo)
+    let here = isPlace(from)
+    if !here && (swapAt >= 0 || float64Bits(x) != swapFrom) {
+        return x
+    }
+    let y = if here && float64Bits(x) != swapFrom { x + (new - old) } else { new }
+    while made.length > from {
+        made.pop()
+    }
+    // The choices that give these bits.
+    made.push(3)
+    made.push(float64Bits(y))
+    return y
+}
+
+fn anyFloat() -> Float64 {
     let way = source.between(0, 9)
     let known = floats.length > 0 && source.between(0, 2) == 0
     let likely = if forgotten() {
@@ -642,6 +751,8 @@ export to "std/test/values" fn text(least: Int64, most: Int64) -> String {
         about(least, most)
     }
     lastText = []
+    let start = made.length
+    let mut all: Array<Int64> = []
     let mut n = 0
     while out.length < most {
         let from = made.length
@@ -655,15 +766,108 @@ export to "std/test/values" fn text(least: Int64, most: Int64) -> String {
         // Another byte must fit, and a character past ASCII has up to four.
         let top = if most - out.length < 4 { 127 } else { 0x10ffff - 0x800 }
         let c = if inWord { choiceOfChar(word[n]) } else { likelyChar() }
-        let cp = charOf(Int64(choose(UInt64(top), UInt64(c))))
+        let mut cp = charOf(Int64(choose(UInt64(top), UInt64(c))))
+        if let Some(other) = swapped(UInt64(cp)) {
+            let to = Int64(other)
+            if to >= 0
+                    && to <= 0x10ffff
+                    && (to < 0xd800 || to >= 0xe000)
+                    && choiceOfChar(to) <= top {
+                cp = to
+                rechoose(UInt64(choiceOfChar(to)))
+            }
+        }
         pushChar(out, cp)
+        if swapKind == 3 {
+            all.push(cp)
+        }
         if n < 32 {
             lastText.push(cp)
         }
         parts.push(Part { kind: "item", from: from, to: made.length })
         n += 1
     }
+    if swapKind == 3 {
+        if let Some(changed) = textSwapped(all, start) {
+            if let Some(s) = remade(changed, start, least, most) {
+                return s
+            }
+        }
+    }
     return String.fromBytesOr(out, "")
+}
+
+/// The characters `all` of the text whose first choice is at `start`, as the case changes them:
+/// the new text where that is the place, or else with the new text for the old one in it.
+fn textSwapped(all: Array<Int64>, start: Int64) -> Option<Array<Int64>> {
+    if swapAt >= 0 {
+        return if isPlace(start) { Some(swapNew.copy()) } else { None }
+    }
+    if swapOld.length == 0 && all.length > 0 {
+        return None
+    }
+    for at in 0..all.length - swapOld.length + 1 {
+        let mut same = true
+        for k in 0..swapOld.length {
+            same = same && all[at + k] == swapOld[k]
+        }
+        if same {
+            let mut out: Array<Int64> = []
+            for k in 0..at {
+                out.push(all[k])
+            }
+            for c in swapNew {
+                out.push(c)
+            }
+            if swapFrom == 0 {
+                for k in at + swapOld.length..all.length {
+                    out.push(all[k])
+                }
+            }
+            return Some(out)
+        }
+    }
+    return None
+}
+
+/// Makes the text of the characters `cps` in place of the one made from `start` on. `None` if it
+/// does not have `least` to `most` bytes.
+fn remade(
+    cps: Array<Int64>,
+    start: Int64,
+    least: Int64,
+    most: Int64,
+) -> Option<String> {
+    let mut out: Array<UInt8> = []
+    for cp in cps {
+        // A choice past ASCII needs room for four bytes.
+        if out.length >= most || (cp > 127 && most - out.length < 4) {
+            return None
+        }
+        pushChar(out, cp)
+    }
+    if out.length < least {
+        return None
+    }
+    again(start, 0)
+    out = []
+    lastText = []
+    for cp in cps {
+        let from = made.length
+        if out.length >= least {
+            made.push(1)
+        }
+        made.push(UInt64(choiceOfChar(cp)))
+        pushChar(out, cp)
+        if lastText.length < 32 {
+            lastText.push(cp)
+        }
+        parts.push(Part { kind: "item", from: from, to: made.length })
+    }
+    if out.length < most {
+        made.push(0)
+    }
+    return Some(String.fromBytesOr(out, ""))
 }
 
 /// A text that `pattern` matches, if none of its assertions and references speaks against it.

@@ -508,13 +508,19 @@ together with an earlier one of the run: an equal one, or one whose sum with it 
 large. Floats take `NaN`, the infinities, -0.0, the largest and the smallest ones, those of
 `Float32`, and the floats in those files. Arrays and texts are empty or as long as they may
 be at times, or have a length beside 16, 32, 64, 128, 256 or 1024, and texts take zero bytes
-and the first and last character of each length in UTF-8. A longer array never comes, and
-neither does a number on purpose that the code computes only while it runs. The values
+and the first and last character of each length in UTF-8. A longer array never comes, and a
+number that the code computes only while it runs comes only with `--fuzz`. The values
 depend on the test's name, the seed and those files.
 
 `--fuzz` keeps the cases that ran a new line of the project's own code, or ran one far more
 often, and makes the next ones from them. Half of the changes choose a value anew, which can
-be one that code often forgets. A run that takes over 5 seconds fails, where no
+be one that code often forgets. It also sees both sides of each comparison of two numbers or
+two texts in the project's own code, the first two texts that a call there reads, and the text
+that `has`, `get` or another call looks for in a map. A later case changes the one side to the
+other: where a value is equal to it, or at any one place by as much as the sides differ. So it
+gets past `code == checksum(text)`, whose answer stands in no file, and two such values get
+smaller together. It sees the last few pairs of a comparison, the first 64 bytes of a text, and
+nothing that std compares. A run that takes over 5 seconds fails, where no
 other limit is set. A failing case is written to `cases/<test file>.txt` beside the test
 file, and every `vyrn test` runs the cases there first. Such a case is the list of choices
 the values were made from, so it stands for other values once the type or the generator

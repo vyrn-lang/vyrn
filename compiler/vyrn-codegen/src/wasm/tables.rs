@@ -322,6 +322,7 @@ pub(super) fn write(f: &mut Frame) {
         *at = next;
     }
     f.lines.iter_mut().for_each(|(at, _)| *at = places[*at]);
+    f.compared.iter_mut().for_each(|c| c.at = places[c.at]);
     for (from, to) in &mut f.instrument {
         (*from, *to) = (places[*from], places[*to]);
     }

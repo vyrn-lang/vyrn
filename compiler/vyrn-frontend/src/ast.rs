@@ -693,6 +693,8 @@ pub struct Host {
     pub test: bool,
     /// Whether the module counts how often each line runs (`vyrn test --coverage`).
     pub cover: bool,
+    /// Whether the module keeps what its comparisons compared (`vyrn test --fuzz`).
+    pub compares: bool,
     /// Whether no device runs a kernel, and the CPU computes each result: the module is for a
     /// page, and a host of its devices calls a foreign library no page gives
     /// (`vyrn_lower::sends::place_in_page`).

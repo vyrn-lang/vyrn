@@ -775,6 +775,7 @@ fn run_bodies(
 ) -> Result<FileRun, ExitCode> {
     let bodies: Vec<NamedBlock> = doors.of(&prog).into_iter().cloned().collect();
     prog.host.cover = asked.covers() || asked.fuzz.is_some();
+    prog.host.compares = asked.fuzz.is_some();
     let (main, world) = vyrn_lower::without_main(&mut prog, world);
     keep_to_exit(world.clone());
     // A body that reaches a `gen fn` compiles the module as a generator host;
@@ -970,6 +971,14 @@ fn run_bodies(
         (Some(rows), Some(_)) => super::coverage::own_lines(&prog, path, rows),
         _ => Vec::new(),
     };
+    let compared = wasmrun::custom_section(&bytes, vyrn_codegen::wasm::COMPARED_SECTION);
+    let sites = match (&compared, asked.fuzz) {
+        (Some(rows), Some(_)) => {
+            let own = super::coverage::own_lines(&prog, path, rows);
+            cases::Sites::of(rows, own, steers.len())
+        }
+        _ => Default::default(),
+    };
     let kept = cases::Kept::of_file(path);
     // What the line counters held after the last case, and what to say of each fuzzed test.
     let (mut counted, mut fuzzed) = (Vec::new(), Vec::new());
@@ -1015,15 +1024,25 @@ fn run_bodies(
                     res.back_to(mark);
                 }
                 given.tell(&mut res)?;
+                if asked.fuzz.is_some() {
+                    sites.take(&mut res);
+                }
                 let (own, around) = bare(&mut res);
+                let (ran, seen) = match asked.fuzz {
+                    Some(_) => sites.take(&mut res),
+                    None => Default::default(),
+                };
                 let told = res.ask_text(CASE_TEXT, &[])?;
                 let printed = res.drain_out();
                 let text = std::mem::take(&mut *said.borrow_mut());
-                let lines = match asked.fuzz {
-                    Some(_) => cases::ran(&mut counted, res.line_counters(), &steers),
+                let mut lines = match asked.fuzz {
+                    Some(_) => cases::ran(&mut counted, res.line_counters(steers.len()), &steers),
                     None => Vec::new(),
                 };
-                Drawn::read(&told, own, around, (printed, text), lines)
+                lines.extend(ran);
+                let mut case = Drawn::read(&told, own, around, (printed, text), lines)?;
+                case.seen = seen;
+                Ok(case)
             };
             let hunt = cases::Hunt {
                 name: &bodies[k].name,

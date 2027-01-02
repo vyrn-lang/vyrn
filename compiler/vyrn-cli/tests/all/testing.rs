@@ -657,7 +657,8 @@ fn coverage_adds_up_the_files_and_counts_what_no_test_loads() {
     let test = |n: &str| {
         format!(
             "import {{ sign }} from \"./lib\"\nimport {{ assert }} from \"std/assert\"\n\
-             test \"t\" {{\n    assert(sign({n}) != \"\")\n}}\n"
+             type Said = {{ it: String }}\n\n\
+             test \"t\" {{\n    assert(toJson(Said {{ it: sign({n}) }}) != \"\")\n}}\n"
         )
     };
     std::fs::write(dir.join("lib.vyrn"), lib).unwrap();
@@ -1362,4 +1363,67 @@ test "any bytes" {
         "{kept}"
     );
     assert!(run(&[]).starts_with(found), "the kept case fails again");
+}
+
+/// `--fuzz` changes a value to what the code compared it with, so it gets past values that the
+/// code computes and that stand in no file.
+#[test]
+fn fuzzing_learns_from_what_the_code_compares() {
+    const COMPUTED: &str = r#"
+import { assert } from "std/assert"
+import { anyValue } from "std/test/values"
+
+type Order = { id: UInt32, name: String, lines: Array<Int64> }
+
+fn checksum(s: String) -> Int64 {
+    let mut h = 5381
+    for b in s.bytes() {
+        h = (h * 33 + Int64(b)) % 1000000007
+    }
+    return h
+}
+
+test "a checksum beside its text" {
+    let (s, code) = (anyValue<String>(), anyValue<Int64>())
+    assert(s.byteLength < 4 || code != checksum(s))
+}
+
+test "two numbers that fit together" {
+    let (a, b) = (anyValue<Int64>(), anyValue<UInt32>())
+    assert(a < 5000000 || a + 77 != Int64(b) * 3)
+}
+
+test "a computed float" {
+    let (n, x) = (anyValue<Int32>(), anyValue<Float64>())
+    assert(n < 10 || x != Float64(n) * 1.37 + 0.11)
+}
+
+test "a text made from a number" {
+    let (n, s) = (anyValue<UInt8>(), anyValue<String>())
+    assert(n < 10 || s != "user-\{n}-\{Int64(n) * 7}")
+}
+
+test "a key of a map" {
+    let (n, m) = (anyValue<UInt16>(), anyValue<Map<String, Int64>>())
+    assert(n < 100 || !m.has("key\{n}"))
+}
+
+test "three conditions inside each other" {
+    let o = anyValue<Order>()
+    if o.lines.length == 3 {
+        if o.lines[1] * 5 == Int64(o.id) + 123457 {
+            assert(o.name != "id \{o.id % 1000}")
+        }
+    }
+}
+
+test "the start of a text" {
+    let (n, s) = (anyValue<UInt16>(), anyValue<String>())
+    assert(n < 100 || !s.startsWith("v\{n}:"))
+}
+"#;
+    let (_, said) = tested("compared", COMPUTED, &["--fuzz", "30"]);
+    for found in ["\"user-10-70\"", "\"v100:\"", "13.81", "0 passed, 7 failed"] {
+        assert!(said.contains(found), "{found}: {said}");
+    }
 }

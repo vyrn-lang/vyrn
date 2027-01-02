@@ -56,8 +56,8 @@ use crate::debug;
 use crate::session::{self, Left, Link};
 use crate::vector::Vector;
 use crate::wasm::{
-    self, mem_arg, Address, BlockType, Catch, Frame, Imports, Instruction, MemArg, Module, ValType,
-    MEMORY_COPY, SITE, SP, STATICS_LIMIT,
+    self, mem_arg, Address, BlockType, Catch, Compared, Frame, Imports, Instruction, MemArg,
+    Module, ValType, MEMORY_COPY, SITE, SP, STATICS_LIMIT,
 };
 use vyrn_frontend::layout::{self, Layout, Shape, Width};
 
@@ -604,6 +604,7 @@ fn compile_linked(
         audit,
         profile,
         named: debug || vyrn_frontend::loader::named_build() || program.host.cover,
+        compares: program.host.compares,
         debug,
         entry: link.map_or(0, |l| l.entry),
         waits,
@@ -615,6 +616,9 @@ fn compile_linked(
     }
     if program.host.cover {
         m.count_lines();
+    }
+    if program.host.compares {
+        m.keep_compared();
     }
     if program.host.test {
         m.tell_statics_end();
@@ -2397,6 +2401,8 @@ struct Base<'a> {
     profile: bool,
     /// Whether each row's line is kept ([`vyrn_frontend::loader::named_build`]).
     named: bool,
+    /// Whether each comparison keeps its operands ([`Module::keep_compared`]).
+    compares: bool,
     /// Whether each body notes where its variables are ([`compile_debug`]).
     debug: bool,
     /// The entry of a session this module is, or 0.
@@ -6450,6 +6456,8 @@ impl<'p> Fn_<'_, 'p> {
             self.arena_route(b, false);
             return Ok(Type::string());
         }
+        let w = self.cx.width.val();
+        self.keep_compared(b, op, Compared::Text, w);
         if let BinOp::Eq | BinOp::NotEq = op {
             b.ins(&Instruction::Call(self.cx.rt.str_same));
             if op == BinOp::NotEq {
@@ -6702,6 +6710,55 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::End);
     }
 
+    /// Keeps the two operands on the stack, of the wasm type `t`, where `op` compares them and
+    /// the module keeps those ([`Frame::compared`]). They stay on the stack.
+    fn keep_compared(&mut self, b: &mut Frame, op: BinOp, kind: Compared, t: ValType) {
+        if !self.cx.compares || op.compare().is_none() {
+            return;
+        }
+        let sides = [self.scratch(b, t, 14), self.scratch(b, t, 15)];
+        b.ins(&Instruction::LocalSet(sides[1]));
+        b.ins(&Instruction::LocalSet(sides[0]));
+        b.compared(kind, t, sides);
+        b.ins(&Instruction::LocalGet(sides[0]));
+        b.ins(&Instruction::LocalGet(sides[1]));
+    }
+
+    /// Keeps the first two texts that a call reads as two that it compares
+    /// ([`Fn_::keep_compared`]): most functions of two texts look for one in the other. Of a
+    /// call that reads a map and one text, that is a key it looks for.
+    fn keep_texts(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        args: &[(Arg, vyrn_frontend::ast::Capability)],
+        line: usize,
+    ) -> Result<(), String> {
+        if !self.cx.compares {
+            return Ok(());
+        }
+        let text = Type::string();
+        let read = args.iter().filter_map(|(a, c)| match a {
+            Arg::Val(v) if *c == vyrn_frontend::ast::Capability::Read => Some(v),
+            _ => None,
+        });
+        let of = |v: &&Val| self.cx.resolve(&self.core_ty(v, &Type::Int));
+        let texts: Vec<&Val> = (read.clone().filter(|v| of(v).is_string()).take(2)).collect();
+        let (first, second, kind) = match texts[..] {
+            [first, second] => (first, second, Compared::Text),
+            [key] if read.clone().any(|v| of(&v).map_of().is_some()) => (key, key, Compared::Key),
+            _ => return Ok(()),
+        };
+        let w = self.cx.width.val();
+        let sides = [self.scratch(b, w, 14), self.scratch(b, w, 15)];
+        for (v, l) in [first, second].into_iter().zip(sides) {
+            self.core_val(m, b, v, &text, line)?;
+            b.ins(&Instruction::LocalSet(l));
+        }
+        b.compared(kind, w, sides);
+        Ok(())
+    }
+
     /// Emits a binary operator over two operands on the stack at `opty`. `&&`, `||`, `=~` and
     /// `String` or `Code` operators are absent: they interleave work between the operands.
     ///
@@ -6759,6 +6816,8 @@ impl<'p> Fn_<'_, 'p> {
                 (BinOp::GtEq, false) => Instruction::F32Ge,
                 _ => return unsupported(&format!("`{op:?}` on `{l}`"), line),
             };
+            let t = if wide { ValType::F64 } else { ValType::F32 };
+            self.keep_compared(b, op, Compared::Float, t);
             b.ins(&ins);
             return Ok(if op.compare().is_some() {
                 Type::Bool
@@ -6811,6 +6870,8 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&Instruction::LocalGet(num));
             b.ins(&Instruction::LocalGet(d));
         }
+        let t = if n.wide() { ValType::I64 } else { ValType::I32 };
+        self.keep_compared(b, op, Compared::Int { signed: n.signed }, t);
         b.ins(&int_op(op, n).ok_or_else(|| gap(&format!("`{op:?}` on `{opty}`"), line))?);
         if op.compare().is_some() {
             return Ok(Type::Bool);
@@ -14953,6 +15014,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         hint: Option<(Dest, Type)>,
         line: usize,
     ) -> Result<Type, String> {
+        self.keep_texts(m, b, args, line)?;
         if let Callee::Fork(f) = kind {
             return self.core_task(m, b, callee, f.into(), solved, targets, args, ret, line);
         }
@@ -21161,6 +21223,7 @@ mod tests {
             audit: false,
             profile: false,
             named: false,
+            compares: false,
             waits: None,
             // Every index 0: a `Cx` for a type-level test never emits a call.
             rt: Rt::default(),

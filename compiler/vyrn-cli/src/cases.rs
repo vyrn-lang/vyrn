@@ -5,12 +5,15 @@
 //! only the module knows. So nothing here knows a type: a case gets simpler by removing
 //! choices and by making them smaller.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use vyrn_cli::wasmrun::Resident;
+use vyrn_codegen::wasm::Compared;
 use vyrn_frontend::lexer::Tok;
-use vyrn_frontend::loader::{CASE_BEGIN, CASE_FORGET, CASE_GIVE, CASE_RENEW, CASE_WORD};
+use vyrn_frontend::loader::{
+    CASE_BEGIN, CASE_FORGET, CASE_GIVE, CASE_RENEW, CASE_SWAP, CASE_SWAP_TEXT, CASE_WORD,
+};
 
 /// How many cases a test gets that no mark gives another number.
 pub(super) const CASES: u32 = 100;
@@ -28,6 +31,8 @@ pub(super) struct Given<'a> {
     /// The places in `choices` that are chosen anew. The module knows which values of a type
     /// code often forgets, and this file does not.
     renewed: &'a [usize],
+    /// A value to change to what the code compared it with.
+    swap: Option<&'a Swap>,
     /// Where the choices after `choices` come from. Without one each is 0.
     seed: Option<u64>,
     /// How large the values may get, 0 to 100.
@@ -45,9 +50,184 @@ impl Given<'_> {
         for at in self.renewed {
             res.order(CASE_RENEW, &[*at as i64])?;
         }
+        if let Some(swap) = self.swap {
+            swap.tell(res)?;
+        }
         let seed = self.seed.map_or(-1, |s| (s >> 1) as i64);
         res.order(CASE_BEGIN, &[seed, self.size, i64::from(self.show)])
     }
+}
+
+/// The two sides of a comparison that differed while a case ran.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum Seen {
+    /// The bits of two whole numbers.
+    Numbers(u64, u64),
+    /// The bits of two floats.
+    Floats(u64, u64),
+    /// Two texts. A key that a map looked for stands on both sides.
+    Texts(Text, Text),
+}
+
+/// A text that a comparison kept: all of it, or its start if it is `cut`.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct Text {
+    is: String,
+    cut: bool,
+}
+
+/// A value to change in the next case: the left side of `seen` to the right one.
+#[derive(Clone)]
+pub(super) struct Swap {
+    seen: Seen,
+    /// The place of a choice: the first value of that kind made there or after it changes. Without one, each value
+    /// equal to the left side does.
+    at: Option<usize>,
+}
+
+impl Swap {
+    fn tell(&self, res: &mut Resident) -> Result<(), String> {
+        let at = self.at.map_or(-1, |at| at as i64);
+        let (kind, from, to) = match &self.seen {
+            Seen::Numbers(from, to) => (1, *from, *to),
+            Seen::Floats(from, to) => (2, *from, *to),
+            Seen::Texts(from, to) => {
+                for (side, text) in [from, to].into_iter().enumerate() {
+                    for c in text.is.chars() {
+                        res.order(CASE_SWAP_TEXT, &[i64::from(u32::from(c)), side as i64])?;
+                    }
+                }
+                (3, u64::from(from.cut), 0)
+            }
+        };
+        res.order(CASE_SWAP, &[kind, from as i64, to as i64, at])
+    }
+}
+
+impl Seen {
+    /// The comparison with its sides the other way round.
+    fn turned(&self) -> Seen {
+        match self.clone() {
+            Seen::Numbers(a, b) => Seen::Numbers(b, a),
+            Seen::Floats(a, b) => Seen::Floats(b, a),
+            Seen::Texts(a, b) => Seen::Texts(b, a),
+        }
+    }
+
+    /// Whether all of the right side is known, so that a value can become it.
+    fn known(&self) -> bool {
+        !matches!(self, Seen::Texts(_, to) if to.cut)
+    }
+
+    /// The same with a number beside the right side: `<` holds there and not at the side.
+    fn beside(&self, up: bool) -> Seen {
+        let by = |n: u64| n.wrapping_add(if up { 1 } else { u64::MAX });
+        match self.clone() {
+            Seen::Numbers(a, b) => Seen::Numbers(a, by(b)),
+            Seen::Floats(a, b) => Seen::Floats(a, by(b)),
+            texts => texts,
+        }
+    }
+}
+
+/// The comparisons of a module that keeps what they compared
+/// ([`vyrn_codegen::wasm::Module::keep_compared`]).
+#[derive(Default)]
+pub(super) struct Sites {
+    /// Each comparison, and whether the project's own code has it.
+    all: Vec<(Compared, bool)>,
+    /// Where their places start.
+    from: usize,
+}
+
+/// The most comparisons of one case that the next ones learn from.
+const MOST_SEEN: usize = 64;
+
+impl Sites {
+    /// The comparisons that `rows` names, of which `own` says whose they are. Their places
+    /// follow `counters` line counters.
+    pub(super) fn of(rows: &str, own: Vec<bool>, counters: usize) -> Sites {
+        let kinds = rows.lines().flat_map(|row| row.split('\t').skip(1));
+        Sites {
+            all: kinds.filter_map(Compared::of).zip(own).collect(),
+            from: counters * 8,
+        }
+    }
+
+    /// What the comparisons of the project's own code did since the last call: which ran, and
+    /// of those which met equal and which different sides, as [`Case::lines`] holds it, and the
+    /// last different sides of each.
+    pub(super) fn take(&self, res: &mut Resident) -> (Vec<u32>, Vec<Seen>) {
+        let bytes = self.all.iter().map(|(k, _)| k.bytes() as usize).sum();
+        let kept = res.take_compared(self.from, bytes);
+        let (mut ran, mut seen) = (Vec::new(), Vec::new());
+        let mut rest = &kept[..];
+        for (nth, (kind, own)) in self.all.iter().enumerate() {
+            let Some((place, after)) = rest.split_at_checked(kind.bytes() as usize) else {
+                break;
+            };
+            rest = after;
+            let (runs, pairs) = (word(place, 0), word(place, 8));
+            if runs == 0 || !own {
+                continue;
+            }
+            let before = seen.len();
+            let side = kind.side() as usize;
+            let ring = place[16..].chunks_exact(2 * side);
+            for pair in ring.take(pairs.min(u64::from(kind.pairs())) as usize) {
+                let (a, b) = pair.split_at(side);
+                let both = match kind {
+                    Compared::Int { .. } => Some(Seen::Numbers(word(a, 0), word(b, 0))),
+                    Compared::Float => Some(Seen::Floats(word(a, 0), word(b, 0))),
+                    Compared::Text | Compared::Key => {
+                        text(a).zip(text(b)).map(|(a, b)| Seen::Texts(a, b))
+                    }
+                };
+                // Of two long texts only the starts are known.
+                let equal = matches!(&both, Some(Seen::Texts(a, b)) if a == b || a.cut && b.cut);
+                seen.extend(both.filter(|_| !equal || *kind == Compared::Key));
+            }
+            let differed = seen.len() > before;
+            let same = match kind {
+                Compared::Text => !differed,
+                Compared::Key => false,
+                _ => runs > pairs,
+            };
+            let row = SITE | (nth as u32) << 1;
+            ran.extend(differed.then_some(row));
+            ran.extend(same.then_some(row | 1));
+        }
+        let mut first = HashSet::new();
+        seen.retain(|s| first.insert(s.clone()));
+        seen.truncate(MOST_SEEN);
+        (ran, seen)
+    }
+}
+
+/// Marks a comparison among [`Case::lines`].
+const SITE: u32 = 1 << 31;
+
+/// The `i64` at byte `at`.
+fn word(bytes: &[u8], at: usize) -> u64 {
+    let mut out = [0; 8];
+    out.copy_from_slice(&bytes[at..at + 8]);
+    u64::from_le_bytes(out)
+}
+
+/// The kept text `side`: its length and its first bytes.
+fn text(side: &[u8]) -> Option<Text> {
+    let (length, kept) = (word(side, 0) as usize, &side[8..]);
+    let cut = length > kept.len();
+    let kept = &kept[..length.min(kept.len())];
+    let is = match std::str::from_utf8(kept) {
+        // Its end is inside a character.
+        Err(e) if cut => std::str::from_utf8(&kept[..e.valid_up_to()]).ok()?,
+        all => all.ok()?,
+    };
+    Some(Text {
+        is: is.to_string(),
+        cut,
+    })
 }
 
 /// A run of choices that made one part of a value: an element, or a value of the type `kind`.
@@ -75,8 +255,11 @@ pub(super) struct Case {
     pub(super) around: Option<String>,
     /// What it printed, to standard output and standard error.
     pub(super) printed: (Vec<u8>, String),
-    /// The lines it ran, each with about how often, where the run counts them.
+    /// The lines it ran, each with about how often, where the run counts them, and the
+    /// comparisons ([`Sites::take`]).
     lines: Vec<u32>,
+    /// The different sides of its comparisons.
+    pub(super) seen: Vec<Seen>,
 }
 
 impl Case {
@@ -115,6 +298,7 @@ impl Case {
             around,
             printed,
             lines,
+            seen: Vec::new(),
         })
     }
 
@@ -231,6 +415,7 @@ impl Hunt<'_> {
             let case = one(&Given {
                 choices: &[],
                 renewed: &[],
+                swap: None,
                 seed: Some(random.next()),
                 size: i64::from(counted) * 100 / i64::from(self.cases.max(2) - 1),
                 show: false,
@@ -266,12 +451,18 @@ impl Hunt<'_> {
             let until = Instant::now() + time;
             while Instant::now() < until {
                 runs += 1;
-                let (choices, renewed) = steered.next(&mut random);
+                let Next {
+                    choices,
+                    renewed,
+                    swap,
+                } = steered.next(&mut random);
                 let case = one(&Given {
                     choices: &choices,
                     renewed: &renewed,
+                    swap: swap.as_ref(),
                     seed: Some(random.next()),
-                    size: 100,
+                    // Small values too: a run of them is short, so there are more.
+                    size: [10, 30, 60, 100][random.below(4)],
                     show: false,
                 })?;
                 if let Some(mut end) = self.ends(&case, runs, one)? {
@@ -382,6 +573,7 @@ impl Hunted {
 fn repeat(choices: &[u64]) -> Given<'_> {
     Given {
         renewed: &[],
+        swap: None,
         choices,
         seed: None,
         size: 100,
@@ -408,6 +600,12 @@ struct Shrink<'a, 'b> {
     one: &'a mut One<'b>,
 }
 
+/// How many of the last comparisons of a case its values follow in the search for a simpler one.
+const FOLLOWED: usize = 3;
+
+/// The most choices of a case of which each may follow.
+const FEW: usize = 6;
+
 impl Shrink<'_, '_> {
     /// Whether the case of `choices` fails in the same place and is simpler. Then it is the best.
     fn better(&mut self, choices: Vec<u64>) -> Result<bool, String> {
@@ -419,12 +617,54 @@ impl Shrink<'_, '_> {
             false => 0,
         };
         let case = (self.one)(&repeat(&choices))?;
+        let passed = case.own.is_none() && !case.left_out;
+        if passed && !case.seen.is_empty() {
+            return self.followed(&case);
+        }
+        Ok(self.took(case))
+    }
+
+    /// Takes `case` as the best, if it is.
+    fn took(&mut self, case: Case) -> bool {
         let same = case.failure().is_some_and(|m| place(m) == self.site);
         let better = same && case.around.is_none() && case.simpler(&self.best);
         if better {
             self.best = case;
         }
-        Ok(better)
+        better
+    }
+
+    /// Whether `case`, which passes, fails again and is simpler once a value in it follows what
+    /// the code compared it with last. A fault of two values that go together gets simpler only
+    /// so: one of them alone never does.
+    fn followed(&mut self, case: &Case) -> Result<bool, String> {
+        // Each place of a few choices, for a value the code computes another from.
+        let few = Some(case.choices.len()).filter(|n| *n <= FEW);
+        for seen in case.seen.iter().rev().take(FOLLOWED) {
+            for seen in [seen.clone(), seen.turned()]
+                .into_iter()
+                .filter(Seen::known)
+            {
+                for at in std::iter::once(None).chain((0..few.unwrap_or(0)).map(Some)) {
+                    if self.left == 0 {
+                        return Ok(false);
+                    }
+                    self.left -= 1;
+                    let swap = Swap {
+                        seen: seen.clone(),
+                        at,
+                    };
+                    let next = (self.one)(&Given {
+                        swap: Some(&swap),
+                        ..repeat(&case.choices)
+                    })?;
+                    if self.took(next) {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// As [`Shrink::better`], with the choices from `from` to `to` replaced by `with`.
@@ -639,6 +879,19 @@ struct Steered {
     seen: HashSet<u32>,
     /// The place in `pool` of the case that ran these lines.
     by: HashMap<Vec<u32>, usize>,
+    /// The changes to try that the comparisons of a kept case ask for, with its place in `pool`.
+    asked: VecDeque<(usize, Swap)>,
+    /// The case before, where it was not kept. Two values that go together often take two
+    /// steps: a change of the one reaches nothing new, and then the other follows it.
+    last: Option<Case>,
+}
+
+/// What the next case starts from: see [`Given`].
+#[derive(Default)]
+struct Next {
+    choices: Vec<u64>,
+    renewed: Vec<usize>,
+    swap: Option<Swap>,
 }
 
 impl Steered {
@@ -647,6 +900,8 @@ impl Steered {
             pool: Vec::new(),
             seen: HashSet::new(),
             by: HashMap::new(),
+            asked: VecDeque::new(),
+            last: None,
         };
         cases.into_iter().for_each(|c| s.learn(c));
         s
@@ -656,26 +911,45 @@ impl Steered {
     /// case takes the place of a kept one that ran the same lines: fewer choices leave fewer to
     /// change in vain.
     fn learn(&mut self, case: Case) {
+        self.last = None;
         if case.left_out {
             return;
         }
         let before = self.seen.len();
         self.seen.extend(&case.lines);
         if self.seen.len() > before {
-            self.by.insert(case.lines.clone(), self.pool.len());
+            let at = self.pool.len();
+            self.by.insert(case.lines.clone(), at);
+            let ways = case.seen.iter().flat_map(|s| [s.clone(), s.turned()]);
+            let ways = ways.filter(Seen::known);
+            let ways = ways.filter(|s| *s != s.turned());
+            (self.asked).extend(ways.map(|seen| (at, Swap { seen, at: None })));
             self.pool.push(case);
         } else if let Some(at) = self.by.get(&case.lines) {
             if case.simpler(&self.pool[*at]) {
                 self.pool[*at] = case;
+            } else {
+                self.last = Some(case);
             }
+        } else {
+            self.last = Some(case);
         }
     }
 
-    /// The choices to try next: those of a kept case, changed in a few places, and the places
-    /// to choose anew. None at times, for a new case.
-    fn next(&mut self, random: &mut Random) -> (Vec<u64>, Vec<usize>) {
+    /// What to try next: the choices of a kept case, changed in a few places, places to choose
+    /// anew, or a value to change to what it was compared with. Nothing at times, for a new case.
+    fn next(&mut self, random: &mut Random) -> Next {
         if self.pool.is_empty() || random.below(10) == 0 {
-            return (Vec::new(), Vec::new());
+            return Next::default();
+        }
+        if random.below(2) == 0 {
+            if let Some((at, swap)) = self.asked.pop_front() {
+                return Next {
+                    choices: self.pool[at].choices.clone(),
+                    swap: Some(swap),
+                    ..Next::default()
+                };
+            }
         }
         // The newest ones half of the time: they are the least tried.
         let newest = match random.below(2) {
@@ -683,14 +957,50 @@ impl Steered {
             _ => self.pool.len(),
         };
         let at = self.pool.len() - 1 - random.below(newest);
-        let case = &self.pool[at];
+        let last = self.last.as_ref().filter(|c| !c.seen.is_empty());
+        let (case, learns) = match last.filter(|_| random.below(3) == 0) {
+            Some(last) => (last, true),
+            None => (&self.pool[at], random.below(4) == 0),
+        };
         let mut out = case.choices.clone();
+        // A value the code computes from another is found by the place of its choice: the number
+        // there changes by as much as the two sides differ.
+        if !case.seen.is_empty() && learns {
+            // The last ones half of the time: the code got no further than those.
+            let last = match random.below(2) {
+                0 => case.seen.len().min(2),
+                _ => case.seen.len(),
+            };
+            let mut seen = case.seen[case.seen.len() - 1 - random.below(last)].clone();
+            if random.below(2) == 0 || !seen.known() {
+                seen = seen.turned();
+            }
+            if random.below(3) == 0 {
+                seen = seen.beside(random.below(2) == 0);
+            }
+            // Long arrays and texts take most of the places, and code compares the others: a
+            // place near the start as often as any.
+            let near = match random.below(2) {
+                0 => out.len(),
+                _ => out.len().min(2 << random.below(5)),
+            };
+            let at = (random.below(3) > 0 || seen == seen.turned()).then(|| random.below(near));
+            return Next {
+                choices: out,
+                swap: Some(Swap { seen, at }),
+                ..Next::default()
+            };
+        }
         // Half of the cases change only by values that the module chooses: among those are the
         // ones that code often forgets.
         if random.below(2) == 0 {
             let places = 0..1 + random.below(3);
             let renewed = places.map(|_| random.below(out.len())).collect();
-            return (out, renewed);
+            return Next {
+                choices: out,
+                renewed,
+                ..Next::default()
+            };
         }
         for nth in 0..1 << random.below(4) {
             // The parts hold for the choices as the case made them.
@@ -700,7 +1010,10 @@ impl Steered {
             };
             self.change(&mut out, part, random);
         }
-        (out, Vec::new())
+        Next {
+            choices: out,
+            ..Next::default()
+        }
     }
 
     fn change(&self, out: &mut Vec<u64>, part: Option<&Part>, random: &mut Random) {

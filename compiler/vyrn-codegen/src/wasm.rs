@@ -19,7 +19,7 @@ use vyrn_frontend::ast::Type;
 use vyrn_frontend::hash::QuickMap;
 
 use crate::paths;
-use vyrn_frontend::layout::{Layout, Leaf, Width};
+use vyrn_frontend::layout::{array_block, Layout, Leaf, Width};
 pub use wasm_encoder::{BlockType, Catch, Instruction, MemArg, ValType};
 use wasm_encoder::{
     CodeSection, ConstExpr, CustomSection, DataSection, EntityType, ExportKind, ExportSection,
@@ -304,6 +304,8 @@ pub struct Module {
     paths: bool,
     /// Whether every line counts its runs ([`Module::count_lines`]).
     lines: bool,
+    /// Whether every comparison keeps what it compared ([`Module::keep_compared`]).
+    compares: bool,
     /// Whether to export where the statics end ([`Module::tell_statics_end`]).
     statics_end: bool,
     /// Whether a long chain of tests becomes a table ([`Module::write_tables`]).
@@ -335,6 +337,7 @@ impl Module {
             site: false,
             paths: false,
             lines: false,
+            compares: false,
             statics_end: false,
             tables: false,
             base: DATA_BASE,
@@ -384,6 +387,40 @@ impl Module {
     /// whose lines never run. Not in a module that counts paths, which has the same memory.
     pub fn count_lines(&mut self) {
         self.lines = true;
+    }
+
+    /// Makes [`Module::finish`] keep what each comparison of a body compared
+    /// ([`Frame::compared`]), behind the counters of [`Module::count_lines`], which it needs.
+    /// The custom section [`COMPARED_SECTION`] says whose they are: a function's name and the
+    /// kind of each of its comparisons ([`Compared`]) per row, in the order of the memory.
+    pub fn keep_compared(&mut self) {
+        self.compares = true;
+    }
+
+    /// Whether [`Module::keep_compared`] was asked for.
+    pub fn keeps_compared(&self) -> bool {
+        self.compares
+    }
+
+    /// Gives each comparison of each named body its place from byte `next` on, and returns
+    /// the end of the last.
+    fn place_compared(&mut self, mut next: u32) -> u32 {
+        let imports = self.imports.len() as u32;
+        let mut rows = Vec::new();
+        for (index, name) in &self.names {
+            let body = (index.checked_sub(imports)).map(|k| &mut self.bodies[k as usize].body);
+            let Some(Some(f)) = body else { continue };
+            if f.compared.is_empty() || f.compared_at.is_some() {
+                continue;
+            }
+            f.compared_at = Some(next);
+            next += f.compared.iter().map(|c| c.kind.bytes()).sum::<u32>();
+            let kinds: Vec<&str> = f.compared.iter().map(|c| c.kind.name()).collect();
+            rows.push(format!("{name}\t{}", kinds.join("\t")));
+        }
+        let rows = rows.join("\n").into_bytes();
+        self.custom.push((COMPARED_SECTION.to_string(), rows));
+        next
     }
 
     /// Makes [`Module::finish`] export the address where the statics end, as
@@ -861,7 +898,13 @@ impl Module {
     /// [`Module::finish`], with what each body [`Frame::debug`] asked for says to a
     /// debugger.
     pub fn finish_debug(mut self) -> Result<(Vec<u8>, Vec<Func>), String> {
-        let counted = self.lines.then(|| self.place_lines());
+        let counted = self.lines.then(|| {
+            let end = 8 * self.place_lines();
+            match self.compares {
+                true => self.place_compared(end),
+                false => end,
+            }
+        });
         if self.sweep {
             self.prune();
         }
@@ -1006,7 +1049,7 @@ impl Module {
             memories.memory(counters(1));
         }
         if let Some(n) = counted {
-            let minimum = u64::from(n * 8).div_ceil(0x10000);
+            let minimum = u64::from(n).div_ceil(0x10000);
             memories.memory(counters(minimum));
             exports.export(LINES_EXPORT, ExportKind::Memory, paths::MEMORY);
         }
@@ -1399,6 +1442,7 @@ fn encode(
         }
     }
     let mut next = 0;
+    let mut compared = std::mem::take(&mut f.compared).into_iter().peekable();
     let mut offsets = Vec::new();
     for (k, i) in body.iter().enumerate() {
         if debug.is_some() {
@@ -1419,6 +1463,12 @@ fn encode(
                     .instruction(&Instruction::I64Store(at));
             }
             next += 1;
+        }
+        while let Some(c) = compared.next_if(|c| c.at == k) {
+            if let Some(to) = &mut f.compared_at {
+                c.keep(w, *to).iter().for_each(|i| _ = out.instruction(i));
+                *to += c.kind.bytes();
+            }
         }
         out.instruction(i);
     }
@@ -1463,6 +1513,159 @@ pub const STATICS_END_EXPORT: &str = "__vyrn_statics_end";
 
 /// The export name of the memory [`Module::count_lines`] counts in.
 pub const LINES_EXPORT: &str = "__vyrn_line_counts";
+
+/// The custom section that names the comparisons of [`Module::keep_compared`].
+pub const COMPARED_SECTION: &str = "vyrn:compared";
+
+/// What a comparison compares. Its place in the memory of [`LINES_EXPORT`] starts with two
+/// `i64`, how often it ran and how many pairs it kept, and a ring of the last pairs follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compared {
+    /// Integers, each as the `i64` of its value. Equal ones are not kept.
+    Int { signed: bool },
+    /// Floats, each as the bits of its `Float64`. Equal bits are not kept.
+    Float,
+    /// Texts, each by its address: its length, and its first [`Compared::TEXT`] bytes.
+    Text,
+    /// A text that a map looks for, as both sides of a [`Compared::Text`].
+    Key,
+}
+
+impl Compared {
+    /// How many bytes of a text are kept.
+    pub const TEXT: u32 = 64;
+
+    /// How many pairs the ring holds.
+    pub const fn pairs(self) -> u32 {
+        match self {
+            Compared::Text | Compared::Key => 2,
+            _ => 4,
+        }
+    }
+
+    /// How many bytes one side of a pair takes.
+    pub const fn side(self) -> u32 {
+        match self {
+            Compared::Text | Compared::Key => 8 + Compared::TEXT,
+            _ => 8,
+        }
+    }
+
+    /// How many bytes its place takes.
+    pub const fn bytes(self) -> u32 {
+        16 + self.pairs() * 2 * self.side()
+    }
+
+    /// Its name in [`COMPARED_SECTION`].
+    pub const fn name(self) -> &'static str {
+        match self {
+            Compared::Int { signed: true } => "signed",
+            Compared::Int { signed: false } => "unsigned",
+            Compared::Float => "float",
+            Compared::Text => "text",
+            Compared::Key => "key",
+        }
+    }
+
+    /// The kind that [`Compared::name`] gives `name`.
+    pub fn of(name: &str) -> Option<Compared> {
+        let all = [
+            Compared::Int { signed: true },
+            Compared::Int { signed: false },
+            Compared::Float,
+            Compared::Text,
+            Compared::Key,
+        ];
+        all.into_iter().find(|k| k.name() == name)
+    }
+}
+
+/// A comparison of a body: the position in it that its two operands, in locals, are kept at.
+struct Kept {
+    at: usize,
+    kind: Compared,
+    of: ValType,
+    sides: [u32; 2],
+}
+
+impl Kept {
+    /// Keeps the operands in the place at byte `to`. `w` is the width of an address.
+    fn keep(&self, w: Width, to: u32) -> Vec<Instruction<'static>> {
+        use Instruction as I;
+        let at = |off: u32| MemArg {
+            memory_index: paths::MEMORY,
+            ..mem_arg(to + off, 3)
+        };
+        let add = |off: u32| {
+            [
+                I::I32Const(0),
+                I::I32Const(0),
+                I::I64Load(at(off)),
+                I::I64Const(1),
+                I::I64Add,
+                I::I64Store(at(off)),
+            ]
+        };
+        let pair = 2 * self.kind.side();
+        // Where the next pair goes, from the start of the ring.
+        let next = [
+            I::I32Const(0),
+            I::I64Load(at(8)),
+            I::I32WrapI64,
+            I::I32Const(self.kind.pairs() as i32 - 1),
+            I::I32And,
+            I::I32Const(pair as i32),
+            I::I32Mul,
+        ];
+        let mut out = add(0).to_vec();
+        if !matches!(self.kind, Compared::Text | Compared::Key) {
+            let bits = |side: u32| {
+                let signed = self.kind == Compared::Int { signed: true };
+                let mut b = vec![I::LocalGet(side)];
+                match self.of {
+                    ValType::I32 if signed => b.push(I::I64ExtendI32S),
+                    ValType::I32 => b.push(I::I64ExtendI32U),
+                    ValType::F32 => b.extend([I::F64PromoteF32, I::I64ReinterpretF64]),
+                    ValType::F64 => b.push(I::I64ReinterpretF64),
+                    _ => {}
+                }
+                b
+            };
+            out.extend(bits(self.sides[0]));
+            out.extend(bits(self.sides[1]));
+            out.extend([I::I64Ne, I::If(BlockType::Empty)]);
+            for (k, side) in self.sides.into_iter().enumerate() {
+                out.extend(next.clone());
+                out.extend(bits(side));
+                out.push(I::I64Store(at(16 + 8 * k as u32)));
+            }
+            out.extend(add(8));
+            out.push(I::End);
+            return out;
+        }
+        for (k, side) in self.sides.into_iter().enumerate() {
+            let from = 16 + k as u32 * self.kind.side();
+            let most = I::I64Const(i64::from(Compared::TEXT));
+            let length = [I::LocalGet(side), I::I64Load(mem_arg(0, 3))];
+            out.extend(next.clone());
+            out.extend(length.clone());
+            out.push(I::I64Store(at(from)));
+            out.extend(next.clone());
+            out.extend([I::I32Const((to + from + 8) as i32), I::I32Add]);
+            out.extend([I::LocalGet(side), w.konst(array_block().size), w.add()]);
+            out.extend(length.clone());
+            out.push(most.clone());
+            out.extend(length);
+            out.extend([most, I::I64LtS, I::Select, I::I32WrapI64]);
+            out.push(I::MemoryCopy {
+                src_mem: 0,
+                dst_mem: paths::MEMORY,
+            });
+        }
+        out.extend(add(8));
+        out
+    }
+}
 
 /// The custom section that names the lines of [`LINES_EXPORT`]'s counters.
 pub const LINES_SECTION: &str = "vyrn:coverage";
@@ -1535,6 +1738,10 @@ pub struct Frame {
     lines: Vec<(usize, u32)>,
     /// The counter of the first of `lines`, where they count ([`Module::count_lines`]).
     counters: Option<u32>,
+    /// The comparisons whose operands are kept ([`Frame::compared`]).
+    compared: Vec<Kept>,
+    /// The place of the first of `compared` ([`Module::keep_compared`]).
+    compared_at: Option<u32>,
     /// What a debugger reads of the body, its offsets positions in `body` until
     /// [`encode`] ([`Frame::debug`]). `None` outside a debugger's module.
     debug: Option<Box<Func>>,
@@ -1573,6 +1780,8 @@ impl Frame {
             addressed: false,
             lines: Vec::new(),
             counters: None,
+            compared: Vec::new(),
+            compared_at: None,
             debug: None,
         }
     }
@@ -1662,6 +1871,7 @@ impl Frame {
         self.holes.retain(|&(pos, _)| pos < at);
         self.rooms.retain(|&(pos, _)| pos < at);
         self.lines.retain(|&(pos, _)| pos < at);
+        self.compared.retain(|c| c.at < at);
         while let Some(r) = self.instrument.last_mut() {
             if r.0 < at {
                 r.1 = r.1.min(at);
@@ -1677,6 +1887,18 @@ impl Frame {
     /// is from the start of the function's body.
     pub fn line(&mut self, line: usize) {
         self.lines.push((self.body.len(), line as u32));
+    }
+
+    /// Keeps the two operands that are in the locals `sides`, of the type `of`, whenever the
+    /// body gets here ([`Module::keep_compared`]).
+    pub fn compared(&mut self, kind: Compared, of: ValType, sides: [u32; 2]) {
+        let at = self.body.len();
+        self.compared.push(Kept {
+            at,
+            kind,
+            of,
+            sides,
+        });
     }
 
     /// Appends a constant the caller decides later, under `id`. [`Module::fill`] refuses a
@@ -2091,6 +2313,9 @@ impl Frame {
         }
         for l in &mut self.lines {
             l.0 += n;
+        }
+        for c in &mut self.compared {
+            c.at += n;
         }
         for v in self.debug.iter_mut().flat_map(|f| &mut f.vars) {
             (v.from, v.to) = (v.from + n, v.to.saturating_add(n));

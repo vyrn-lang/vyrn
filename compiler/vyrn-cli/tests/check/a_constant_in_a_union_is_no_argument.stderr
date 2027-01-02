@@ -1,0 +1,2 @@
+a_constant_in_a_union_is_no_argument.vyrn:3:0: argument 1 of `Outer` is a type, and the parameter is a `UInt32` constant
+a_constant_in_a_union_is_no_argument.vyrn:4:0: argument 1 of `Outer` is a type, and the parameter is a `UInt32` constant

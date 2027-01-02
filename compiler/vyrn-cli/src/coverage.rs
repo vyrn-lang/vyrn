@@ -306,9 +306,7 @@ fn owned(root: &str) -> impl Fn(&str) -> bool {
         let skipped = f
             .split('/')
             .any(|part| vyrn_frontend::manifest::NO_SOURCE.contains(&part));
-        !skipped
-            && (std_too || !in_std(f))
-            && vyrn_frontend::loader::generated_importer(f).is_none()
+        !skipped && (std_too || !in_std(f)) && vyrn_frontend::loader::generator_call(f).is_none()
     }
 }
 
