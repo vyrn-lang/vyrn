@@ -776,7 +776,7 @@ test "std, the host, a method and a function that waits" {
     mock(now, () -> 2)
     assertEq(age(), -38)
     assertEq(calls(now).length, 1)
-    mock(readFile, path -> Ok("text of \{path}"))
+    mock(readFile, (path, encoding) -> Ok("text of \{path}"))
     assertEq(config(), "text of /nope")
     mock(Users.find, (users, id) -> "\{users.shard}:\{id}")
     assertEq(found(), "1:3")

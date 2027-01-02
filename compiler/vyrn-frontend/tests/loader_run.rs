@@ -100,6 +100,11 @@ const RT_FILES: &[(&str, &str)] = &[
     ("std/io.vyrn", include_str!("../../../std/io.vyrn")),
     ("std/arrays.vyrn", include_str!("../../../std/arrays.vyrn")),
     ("std/files.vyrn", include_str!("../../../std/files.vyrn")),
+    (
+        "std/text/encodings.vyrn",
+        include_str!("../../../std/text/encodings.vyrn"),
+    ),
+    ("std/option.vyrn", include_str!("../../../std/option.vyrn")),
 ];
 
 #[cfg(test)]

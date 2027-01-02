@@ -23,6 +23,7 @@
 /// half included, is the caller's.
 
 import { assert } from "std/assert"
+import { Encoding, NotEncoded, decodeText, encodeText, readUtf8 } from "std/text/encodings"
 
 /// Nothing is at `path`.
 export type NotFound = { export path: String }
@@ -30,8 +31,18 @@ export type NotFound = { export path: String }
 /// The program may not do this at `path`.
 export type Denied = { export path: String }
 
-/// The file at `path` is not UTF-8. `readFileBytes` reads it.
-export type NotText = { export path: String }
+/// The file at `path` is not text in `encoding`. The first wrong byte is at `at`,
+/// counted from 0. `readFileBytes` reads any file.
+export type NotText = { export path: String, export at: Int64, export encoding: Encoding }
+
+/// The text for the file at `path` has the character `char`, which `encoding` does not
+/// have. It starts at the byte `at` of the text. The file is as it was.
+export type NotWritable = {
+    export path: String,
+    export at: Int64,
+    export char: String,
+    export encoding: Encoding,
+}
 
 /// `path` is on another device than the file to rename.
 export type AcrossDevices = { export path: String }
@@ -43,14 +54,16 @@ export type FileFault = { export path: String, export act: String }
 
 /// Why a file or a directory could not be used. It prints as a sentence that
 /// names the path.
-export type FileError = NotFound | Denied | NotText | AcrossDevices | FileFault
+export type FileError = NotFound | Denied | NotText | NotWritable | AcrossDevices | FileFault
 
 impl Show for FileError {
     fn toString(self) -> String {
         return match self {
             NotFound(path) => "cannot find `\{path}`",
             Denied(path) => "access to `\{path}` is denied",
-            NotText(path) => "`\{path}` is not valid UTF-8",
+            NotText(path, at, encoding) => "byte \{at} of `\{path}` is not text in \{encoding}",
+            NotWritable(path, at, char, encoding) =>
+                "cannot write `\{path}`: `\{char}` at byte \{at} does not exist in \{encoding}",
             AcrossDevices(path) => "cannot rename `\{path}` across devices",
             FileFault(path, act) => "cannot \{act} `\{path}`",
         }
@@ -61,11 +74,10 @@ impl Show for FileError {
 fn failed(errno: Int64, act: String, path: String) -> FileError {
     let at = path.copy()
     // By the names of `wasi_snapshot_preview1`: noent, acces, perm, notcapable (the
-    // path leaves the directories the program may reach), ilseq and xdev.
+    // path leaves the directories the program may reach) and xdev.
     return match errno {
         44 => NotFound { path: at },
         2 | 63 | 76 => Denied { path: at },
-        25 => NotText { path: at },
         75 => AcrossDevices { path: at },
         _ => FileFault { path: at, act: act.copy() },
     }
@@ -113,11 +125,43 @@ intrinsic fn statFile(p: String) -> Result<Array<UInt64>, Int64> effects fsInfo
 /// The names directly under `p`, without `.` and `..`, a `/` after a directory's.
 intrinsic fn namesAt(p: String) -> Result<Array<String>, Int64> effects fsList
 
-/// The text of the file at `p`. A path that holds a NUL names no file.
-export fn readFile(p: String) -> Result<String, FileError> {
-    return match textAt(p) {
-        Ok(all) => Ok(all),
-        Err(errno) => Err(failed(errno, "read", p)),
+/// The text of the file at `p`, which is in `encoding`. A path that holds a NUL names no
+/// file.
+///
+/// ```vyrn
+/// import { FileError, readFile, writeFile } from "std/files"
+///
+/// /// The prices of an old program, as UTF-8.
+/// fn converted() -> Result<Bool, FileError> {
+///     let prices = readFile("prices.csv", encoding: "windows-1251")?
+///     return writeFile("prices-utf8.csv", prices)
+/// }
+/// ```
+export fn readFile(p: String, encoding: Encoding = "utf-8") -> Result<String, FileError> {
+    // Apart from the others, so that a program that reads only UTF-8 holds no tables.
+    if encoding == "utf-8" {
+        match textAt(p) {
+            Ok(all) => { return Ok(all) }
+            Err(errno) => {
+                // ilseq: the bytes are not UTF-8.
+                if errno != 25 {
+                    return Err(failed(errno, "read", p))
+                }
+            }
+        }
+        return fromUtf8(p, readFileBytes(p)?)
+    }
+    return match decodeText(readFileBytes(p)?, encoding) {
+        Ok(text) => Ok(text),
+        Err(why) => Err(NotText { path: p.copy(), at: why.at, encoding: encoding.copy() }),
+    }
+}
+
+/// `b` as text. An error names the file `p`.
+fn fromUtf8(p: String, b: Array<UInt8>) -> Result<String, FileError> {
+    return match readUtf8(b) {
+        Ok(text) => Ok(text),
+        Err(at) => Err(NotText { path: p.copy(), at: at, encoding: "utf-8" }),
     }
 }
 
@@ -131,8 +175,35 @@ export fn readFileBytes(p: String) -> Result<Array<UInt8>, FileError> {
 
 /// Creates or truncates the file at `p` and writes `b`, text or bytes.
 /// `Ok(true)` when every byte was written.
-export fn writeFile<B: Bytes>(p: String, b: B) -> Result<Bool, FileError> {
-    return said(writeBytes(p, b.bytes(), 9, 0), "write", p)
+///
+/// With an `encoding`, `b` is UTF-8 and the file is in `encoding`. A character that
+/// `encoding` does not have is a `NotWritable`, and then the file stays as it was.
+export fn writeFile<B: Bytes>(
+    p: String,
+    b: B,
+    encoding: Encoding = "utf-8",
+) -> Result<Bool, FileError> {
+    return said(writeBytes(p, encoded(p, b.bytes(), encoding)?, 9, 0), "write", p)
+}
+
+/// The bytes of the text `b`, which is UTF-8, in `encoding`. An error names the file `p`.
+fn encoded(
+    p: String,
+    b: consume Array<UInt8>,
+    encoding: Encoding,
+) -> Result<Array<UInt8>, FileError> {
+    if encoding == "utf-8" {
+        return Ok(b)
+    }
+    return match encodeText(fromUtf8(p, b)?, encoding) {
+        Ok(out) => Ok(out),
+        Err(NotEncoded(at, char, _)) => Err(NotWritable {
+            path: p.copy(),
+            at: at,
+            char: char,
+            encoding: encoding.copy(),
+        }),
+    }
 }
 
 /// Creates the file at `p`, which only its owner may read, and writes `text`. A
@@ -147,9 +218,13 @@ export to "std/files/safe-writes" fn createPrivate(
 }
 
 /// Writes `b`, text or bytes, at the end of the file at `p`, which is created if
-/// it is missing.
-export fn appendFile<B: Bytes>(p: String, b: B) -> Result<Bool, FileError> {
-    return said(writeBytes(p, b.bytes(), 1, 1), "write", p)
+/// it is missing. `encoding` is that of the file, as in `writeFile`.
+export fn appendFile<B: Bytes>(
+    p: String,
+    b: B,
+    encoding: Encoding = "utf-8",
+) -> Result<Bool, FileError> {
+    return said(writeBytes(p, encoded(p, b.bytes(), encoding)?, 1, 1), "write", p)
 }
 
 /// Creates or truncates the file `to` and writes the bytes of `from` to it. A file that

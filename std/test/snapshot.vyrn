@@ -17,7 +17,8 @@
 /// file fails instead of being written, because nobody would commit it.
 
 import {
-    AcrossDevices, Denied, FileError, FileFault, NotFound, NotText, createDir, readFile, writeFile,
+    AcrossDevices, Denied, FileError, FileFault, NotFound, NotText, NotWritable, createDir,
+    readFile, writeFile,
 } from "std/files"
 import { env } from "std/env"
 import { isNone, isSome } from "std/option"
@@ -103,12 +104,12 @@ fn stops(why: FileError, mode: String) -> Option<String> {
         } else {
             None
         },
-        NotText(_) => if mode == "update" {
+        NotText(_, _, _) => if mode == "update" {
             None
         } else {
             Some("the snapshot cannot be read: \{why}")
         },
-        Denied(_) | AcrossDevices(_) | FileFault(_, _) => Some(
+        Denied(_) | NotWritable(_, _, _, _) | AcrossDevices(_) | FileFault(_, _) => Some(
             "the snapshot cannot be read: \{why}",
         ),
     }
@@ -241,8 +242,8 @@ test "a change in a long line shows the place, and no control character" {
 test "only a missing snapshot is made without being asked for" {
     assert(isNone(stops(NotFound("a"), "write")))
     assert(isSome(stops(NotFound("a"), "check")))
-    assert(isSome(stops(NotText("a"), "write")))
-    assert(isNone(stops(NotText("a"), "update")))
+    assert(isSome(stops(NotText("a", 0, "utf-8"), "write")))
+    assert(isNone(stops(NotText("a", 0, "utf-8"), "update")))
     assert(isSome(stops(Denied("a"), "update")))
 }
 

@@ -81,7 +81,7 @@ fn pages_and_blocks_have_no_limit_of_512() {
 fn a_page_that_cannot_be_read_says_why() {
     assert_eq!(
         said("content-bytes", SHOW, &[("c/a.md", b"---\n\xff\n---\n")]),
-        "c/a.md:1:1: cannot read this page: `./c/a.md` is not valid UTF-8"
+        "c/a.md:1:1: cannot read this page: byte 4 of `./c/a.md` is not text in utf-8"
     );
     let out = said("content-none", SHOW, &[]);
     assert!(out.contains("cannot read the directory: "), "{out}");

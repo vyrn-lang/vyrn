@@ -18,7 +18,12 @@ const STD: &[(&str, &str)] = &[
     ("std/arrays.vyrn", include_str!("../../../std/arrays.vyrn")),
     ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
     ("std/io.vyrn", include_str!("../../../std/io.vyrn")),
+    ("std/option.vyrn", include_str!("../../../std/option.vyrn")),
     ("std/files.vyrn", include_str!("../../../std/files.vyrn")),
+    (
+        "std/text/encodings.vyrn",
+        include_str!("../../../std/text/encodings.vyrn"),
+    ),
     (
         "std/test/benchmark.vyrn",
         include_str!("../../../std/test/benchmark.vyrn"),
@@ -428,7 +433,7 @@ fn read_file_rejects_invalid_utf8_canonically_and_keeps_a_nul() {
              fn main() -> Int64 {{ \
                  let a = msgOf(readFile(\"{bad}\")) \
                  let b = msgOf(readFile(\"{nul}\")) \
-                 if a != \"`{bad}` is not valid UTF-8\" {{ return 1 }} \
+                 if a != \"byte 1 of `{bad}` is not text in utf-8\" {{ return 1 }} \
                  if b != \"3\" {{ return 2 }} \
                  return 0 }} import {{ FileError, readFile }} from \"std/files\""
     );
