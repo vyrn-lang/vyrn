@@ -82,6 +82,34 @@ test "no order has a tag" ... FAILED: assertion failed at line 9: 1 != 0
 - `assume(from < to)` leaves a run out if its values do not fit the test.
 - `@Cases { count: 1000 }` changes the number of runs.
 
+## Test a sequence of calls {#steps}
+
+Ask for an array of steps. Each step calls your code and a simple model, and the test compares them:
+
+```vyrn
+type Add = { n: Int64 }
+type Take = {}
+type Step = Add | Take
+
+test "a queue gives back what it got, in order" {
+    let mut queue = Queue { items: [], from: 0 }
+    let mut model = Deque<Int64>.of([])
+    for step in anyValue<Array<Step>>() {
+        match step {
+            Add { n } => {
+                add(queue, n)
+                model.pushBack(n)
+            }
+            Take => {
+                assertEq(take(queue), model.popFront())
+            }
+        }
+    }
+}
+```
+
+If the two differ, `vyrn test` prints the shortest list of steps that still fails.
+
 ## Search for failures {#fuzz}
 
 `vyrn test --fuzz 60` spends 60 seconds on each test that asks for values. It changes the values that reached new lines of your code, so it gets past checks that random values fail.
