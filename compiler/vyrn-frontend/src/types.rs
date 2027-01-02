@@ -485,6 +485,138 @@ impl Impls {
         Some(assoc_value(name, t, e))
     }
 
+    /// Returns `ty`, a member type of `imp`, under the type arguments of the receiver `recv`
+    /// ([`Impls::head_args`]). A parameter they leave open stays a parameter.
+    pub fn under_head(
+        &self,
+        protocols: &[crate::ast::ProtocolDecl],
+        imp: &ImplBlock,
+        recv: &Type,
+        ty: &Type,
+        decls: &dyn Decls,
+    ) -> Type {
+        substitute(
+            ty,
+            &self.head_args(protocols, imp, recv, decls, BOUND_DEPTH),
+        )
+    }
+
+    /// The type arguments of `imp` at the receiver `recv`: what the head binds, then what a
+    /// bound fixes, `A` of `impl<S: Pull<Item = A>, A> Pull for Same<S>`.
+    fn head_args(
+        &self,
+        protocols: &[crate::ast::ProtocolDecl],
+        imp: &ImplBlock,
+        recv: &Type,
+        decls: &dyn Decls,
+        depth: usize,
+    ) -> HashMap<String, Bound> {
+        let mut subst = HashMap::new();
+        solve_param(&imp.ty, recv, &mut subst);
+        self.solve_bounds_in(protocols, &imp.type_bounds, &mut subst, decls, depth);
+        subst
+    }
+
+    /// Solves each parameter that only the fixed type of one of `bounds` names from the one
+    /// impl of the bounded parameter's type, `T` of `C: Iterate<Item = T>`.
+    pub fn solve_bounds(
+        &self,
+        protocols: &[crate::ast::ProtocolDecl],
+        bounds: &crate::ast::Bounds,
+        subst: &mut HashMap<String, Bound>,
+        decls: &dyn Decls,
+    ) {
+        self.solve_bounds_in(protocols, bounds, subst, decls, BOUND_DEPTH)
+    }
+
+    fn solve_bounds_in(
+        &self,
+        protocols: &[crate::ast::ProtocolDecl],
+        bounds: &crate::ast::Bounds,
+        subst: &mut HashMap<String, Bound>,
+        decls: &dyn Decls,
+        depth: usize,
+    ) {
+        let fixing = || {
+            (bounds.iter())
+                .flat_map(|(tp, bs)| bs.iter().map(move |b| (tp, b)))
+                .filter(|(_, b)| !b.fixes.is_empty())
+        };
+        // One solution may bind the parameter another bound is on.
+        for _ in fixing() {
+            let solved = subst.len();
+            for (tp, b) in fixing() {
+                let Some(Bound::Type(t)) = subst.get(tp) else {
+                    continue;
+                };
+                let held = self.fixes_in(protocols, &b.protocol, t, decls, depth);
+                let [has] = held.as_slice() else { continue };
+                for (a, want) in &b.fixes {
+                    match (want, has.get(a)) {
+                        (Arg::Type(want), Some(Bound::Type(t))) => solve_param(want, t, subst),
+                        (Arg::Const(want), Some(n @ Bound::Const(_))) => {
+                            if let Some(p) = want.as_param() {
+                                subst.entry(p.clone()).or_insert_with(|| n.clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if subst.len() == solved {
+                return;
+            }
+        }
+    }
+
+    /// What each impl of `protocol` for `ty` fixes its associated types to: the program's
+    /// impls, and std/types/builtins' for a built-in type.
+    pub fn fixes(
+        &self,
+        protocols: &[crate::ast::ProtocolDecl],
+        protocol: &str,
+        ty: &Type,
+        decls: &dyn Decls,
+    ) -> Vec<HashMap<String, Bound>> {
+        self.fixes_in(protocols, protocol, ty, decls, BOUND_DEPTH)
+    }
+
+    fn fixes_in(
+        &self,
+        protocols: &[crate::ast::ProtocolDecl],
+        protocol: &str,
+        ty: &Type,
+        decls: &dyn Decls,
+        depth: usize,
+    ) -> Vec<HashMap<String, Bound>> {
+        let Some(p) = crate::prelude::declared_or(protocols, protocol).filter(|_| depth > 0) else {
+            return Vec::new();
+        };
+        let read = |imp: &ImplBlock, ty: &Type| {
+            let args = self.head_args(protocols, imp, ty, decls, depth - 1);
+            let under = |t| Bound::from(substitute_arg(&t, &args));
+            (assoc_of(p, imp).into_iter())
+                .filter_map(|(a, t)| match t {
+                    Bound::Type(t) => Some((a, under(Arg::Type(t)))),
+                    Bound::Const(n) => Some((a, under(Arg::Const(n)))),
+                    _ => None,
+                })
+                .collect()
+        };
+        let base = resolved(ty, decls);
+        let mut out: Vec<HashMap<String, Bound>> = Vec::new();
+        for t in std::iter::once(ty).chain((*ty != *base).then_some(&*base)) {
+            out.extend(self.all(protocol, t, decls).map(|i| read(i, t)));
+        }
+        if let Some(key) = built_in_key(&base).filter(|_| crate::prelude::built_in(protocol, &base))
+        {
+            let of = |i: &&ImplBlock| i.protocol == protocol && serves(&i.ty, key);
+            let impls = crate::prelude::built_in_impls_of(protocol).iter();
+            out.extend(impls.filter(of).map(|i| read(i, &base)));
+        }
+        out
+    }
+
     /// Whether any impl is of `protocol`.
     pub fn any_of(&self, protocol: &str) -> bool {
         self.blocks.iter().any(|b| b.protocol == protocol)
@@ -788,23 +920,16 @@ pub fn assoc_of(p: &crate::ast::ProtocolDecl, imp: &ImplBlock) -> HashMap<String
     fixed
 }
 
-/// Returns `ty`, a member type of `imp`, under the type arguments of the
+/// How many impls deep a bound is solved through: `Same<Same<One>>` asks two.
+const BOUND_DEPTH: usize = 64;
+
+/// Returns `ty`, a member type of `imp`, under what the head of `imp` binds at the
 /// receiver `recv`: `impl<T> .. for Slots<T>` against `Slots<Person>` makes
-/// `T` `Person`. A parameter the receiver does not bind stays a parameter.
-pub fn under_head(imp: &ImplBlock, recv: &Type, ty: &Type) -> Type {
+/// `T` `Person`. [`Impls::under_head`] also solves what only a bound fixes.
+fn under_head(imp: &ImplBlock, recv: &Type, ty: &Type) -> Type {
     let mut subst = HashMap::new();
     solve_param(&imp.ty, recv, &mut subst);
     substitute(ty, &subst)
-}
-
-/// [`under_head`] of a constant.
-pub fn const_under_head(imp: &ImplBlock, recv: &Type, n: &Norm) -> Norm {
-    let mut subst = HashMap::new();
-    solve_param(&imp.ty, recv, &mut subst);
-    match substitute_arg(&Arg::Const(n.clone()), &subst) {
-        Arg::Const(n) => n,
-        _ => n.clone(),
-    }
 }
 
 /// The inclusive `(min, max)` a `where` predicate implies, from `value OP N`

@@ -526,6 +526,7 @@ fn apply_arg(a: &Bound, chain: &Chain) -> Bound {
 struct Walk<'a, 'r> {
     recorded: &'r checker::Recorded,
     impls: &'a vyrn_frontend::types::Impls,
+    protocols: &'a [vyrn_frontend::ast::ProtocolDecl],
     decls: &'a Vec<vyrn_frontend::ast::TypeDecl>,
     expansions: &'a vyrn_frontend::project::Expansions,
     functions: &'a [Function],
@@ -563,6 +564,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         Walk {
             recorded,
             impls: &program.impls,
+            protocols: &program.protocols,
             decls: &program.type_decls,
             expansions: &program.expansions,
             functions: &program.functions,
@@ -854,7 +856,12 @@ impl<'a, 'r> Walk<'a, 'r> {
             &checked,
             self.decls,
         );
-        solve_consts(target, self.impls, self.decls, &mut solved);
+        solve_rest(
+            target,
+            (self.impls, self.protocols),
+            self.decls,
+            &mut solved,
+        );
         self.calls.push((f, solved));
     }
 
@@ -885,7 +892,12 @@ impl<'a, 'r> Walk<'a, 'r> {
             self.decls,
         );
         solved.extend(on);
-        solve_consts(target, self.impls, self.decls, &mut solved);
+        solve_rest(
+            target,
+            (self.impls, self.protocols),
+            self.decls,
+            &mut solved,
+        );
         self.calls.push((callee, solved));
     }
 
@@ -1849,14 +1861,19 @@ pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Ro
     })
 }
 
-/// Solves each parameter `B.SIZE` of `target` from what `solved` gives `B` ([`const_of`]). No
-/// argument's type names such a parameter.
-pub(crate) fn solve_consts(
+/// Solves the parameters of `target` that no argument's type names: each one a bound fixes
+/// ([`vyrn_frontend::types::Impls::solve_bounds`]), and each `B.SIZE` from what `solved` gives
+/// `B` ([`const_of`]).
+pub(crate) fn solve_rest(
     target: &Function,
-    impls: &vyrn_frontend::types::Impls,
+    (impls, protocols): (
+        &vyrn_frontend::types::Impls,
+        &[vyrn_frontend::ast::ProtocolDecl],
+    ),
     decls: &dyn vyrn_frontend::types::Decls,
     solved: &mut HashMap<String, Bound>,
 ) {
+    impls.solve_bounds(protocols, &target.type_bounds, solved, decls);
     for p in &target.type_params {
         if let Some(size) = const_of(&p.name, |o| solved.get(o), impls, decls) {
             solved.insert(p.name.clone(), size);

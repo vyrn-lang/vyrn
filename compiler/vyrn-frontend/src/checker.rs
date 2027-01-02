@@ -4667,48 +4667,6 @@ impl<'a> Checker<'a> {
         out
     }
 
-    /// What each impl of `protocol` for `ty` fixes its associated types to:
-    /// the program's impls, and std/types/builtins' for a built-in type.
-    fn impl_fixes(&self, ty: &Type, protocol: &str) -> Vec<HashMap<String, Bound>> {
-        let Some(p) = crate::prelude::declared_or(self.protocols, protocol) else {
-            return Vec::new();
-        };
-        let base = self.base(ty);
-        let read = |imp: &ImplBlock, ty: &Type| {
-            (crate::types::assoc_of(p, imp).into_iter())
-                .filter_map(|(a, t)| match t {
-                    Bound::Type(t) => Some((a, Bound::Type(crate::types::under_head(imp, ty, &t)))),
-                    Bound::Const(n) => {
-                        let n = crate::types::const_under_head(imp, ty, &n);
-                        Some((a, Bound::Const(n)))
-                    }
-                    _ => None,
-                })
-                .collect()
-        };
-        let mut out: Vec<HashMap<String, Bound>> = Vec::new();
-        let on = match *ty == base {
-            true => vec![ty],
-            false => vec![ty, &base],
-        };
-        for t in on {
-            let impls = self.impls.all(protocol, t, self);
-            out.extend(
-                impls
-                    .filter(|i| dispatches_on(&i.ty, self.types))
-                    .map(|i| read(i, t)),
-            );
-        }
-        let key =
-            crate::types::built_in_key(&base).filter(|_| crate::prelude::built_in(protocol, &base));
-        if let Some(key) = key {
-            let of = |i: &&ImplBlock| i.protocol == protocol && crate::types::serves(&i.ty, key);
-            let impls = crate::prelude::built_in_impls_of(protocol).iter();
-            out.extend(impls.filter(of).map(|i| read(i, &base)));
-        }
-        out
-    }
-
     /// Whether the constructor `c` implements the constructor protocol
     /// `bound`: by an impl of its head, or by a bound of the constructor
     /// parameter it is.
@@ -4762,7 +4720,7 @@ impl<'a> Checker<'a> {
         let own = match base {
             Type::Param(t) => self.param_fixes(t, bound),
             _ if defaults => Vec::new(),
-            _ => self.impl_fixes(ty, bound),
+            _ => self.impls.fixes(self.protocols, bound, ty, self),
         };
         let agrees = |has: &HashMap<String, Bound>| {
             wanted
@@ -5861,9 +5819,21 @@ impl<'a> Checker<'a> {
                                 None => match self.impls.place(&bty, "atSet", self) {
                                     Some((imp, f)) => (
                                         (f.params.get(1)).map_or(Type::Int, |p| {
-                                            crate::types::under_head(imp, &bty, &p.ty)
+                                            self.impls.under_head(
+                                                self.protocols,
+                                                imp,
+                                                &bty,
+                                                &p.ty,
+                                                self,
+                                            )
                                         }),
-                                        crate::types::under_head(imp, &bty, &f.ret),
+                                        self.impls.under_head(
+                                            self.protocols,
+                                            imp,
+                                            &bty,
+                                            &f.ret,
+                                            self,
+                                        ),
                                         false,
                                     ),
                                     None => return Ok(()),
@@ -5972,7 +5942,10 @@ impl<'a> Checker<'a> {
                         // A user container's element is what its `nth` yields,
                         // looked up by the declared type.
                         match crate::types::iterate_impl(self.impls, &ity, self) {
-                            Some((imp, _, nth)) => crate::types::under_head(imp, &ity, &nth.ret),
+                            Some((imp, _, nth)) => {
+                                self.impls
+                                    .under_head(self.protocols, imp, &ity, &nth.ret, self)
+                            }
                             // The typed judgment refuses the loop.
                             None => Type::Err,
                         }
@@ -6181,7 +6154,9 @@ impl<'a> Checker<'a> {
             return;
         };
         let item = match self.impls.place(&on, "atSet", self) {
-            Some((imp, f)) => crate::types::under_head(imp, &on, &f.ret),
+            Some((imp, f)) => self
+                .impls
+                .under_head(self.protocols, imp, &on, &f.ret, self),
             None => {
                 on = self.base(&on);
                 match crate::prelude::keyed(Role::IndexStore, &on) {
@@ -6359,8 +6334,9 @@ impl<'a> Checker<'a> {
             },
             Step::Index(index) => match self.impls.place(ty, "atSet", self) {
                 Some((imp, f)) => {
-                    let key = (f.params.get(1))
-                        .map_or(Type::Int, |p| crate::types::under_head(imp, ty, &p.ty));
+                    let key = (f.params.get(1)).map_or(Type::Int, |p| {
+                        self.impls.under_head(self.protocols, imp, ty, &p.ty, self)
+                    });
                     let i = self.expr(index, scope, Some(&key), Some(ret))?;
                     if !self.coercible(&i, &key) && self.base(&i) != Type::Err {
                         return Err(cerr!(
@@ -6371,7 +6347,7 @@ impl<'a> Checker<'a> {
                             want = key
                         ));
                     }
-                    unjudged(crate::types::under_head(imp, ty, &f.ret))
+                    unjudged(self.impls.under_head(self.protocols, imp, ty, &f.ret, self))
                 }
                 None => unjudged(self.builtin_at(ty, index, scope, Some(ret), line)?),
             },
@@ -9998,8 +9974,12 @@ impl<'a> Checker<'a> {
         line: usize,
     ) -> Result<Type, Diagnostic> {
         let base = self.base(recv);
-        let under =
-            |t: &Type| crate::types::with_self(crate::types::under_head(imp, &base, t), &base);
+        let under = |t: &Type| {
+            crate::types::with_self(
+                self.impls.under_head(self.protocols, imp, &base, t, self),
+                &base,
+            )
+        };
         let params: Vec<Type> = f.params.iter().map(|p| under(&p.ty)).collect();
         let ret = under(&f.ret);
         let caps: Vec<Capability> = f.params.iter().map(|p| p.capability).collect();
@@ -11965,7 +11945,7 @@ impl<'a> Checker<'a> {
                 };
                 let held = match t {
                     Type::Param(p) => self.param_fixes(p, &b.protocol),
-                    t => self.impl_fixes(t, &b.protocol),
+                    t => self.impls.fixes(self.protocols, &b.protocol, t, self),
                 };
                 let mut fits = held.iter().filter_map(|has| {
                     let mut solved = subst.clone();

@@ -4115,7 +4115,7 @@ impl<'a> Builder<'a> {
                 let rty = self.ty_of(&args[0])?;
                 Ok(Cow::Owned(
                     match self.program.impls.place(&rty, name, self.proto.types()) {
-                        Some((imp, f)) => vyrn_frontend::types::under_head(imp, &rty, &f.ret),
+                        Some((imp, f)) => self.under_head(imp, &rty, &f.ret),
                         None => p.ret.clone(),
                     },
                 ))
@@ -4920,7 +4920,7 @@ impl<'a> Builder<'a> {
                 // ([`Builder::store`]); elsewhere it is judged as the element
                 // place it names.
                 let next = match self.program.impls.place(ty, "atSet", self.proto.types()) {
-                    Some((imp, f)) => vyrn_frontend::types::under_head(imp, ty, &f.ret),
+                    Some((imp, f)) => self.under_head(imp, ty, &f.ret),
                     None => self.elem_ty(ty, line)?,
                 };
                 // A map entry is no place: it reads as the `Option` a lookup
@@ -6365,10 +6365,9 @@ impl<'a> Builder<'a> {
                     Some((kp, ip)) => (kp.take(&mut shape), ip.take(&mut shape)),
                     None => match self.program.impls.place(bty, "atSet", self.proto.types()) {
                         Some((imp, f)) => (
-                            (f.params.get(1)).map_or(Type::Int, |p| {
-                                vyrn_frontend::types::under_head(imp, bty, &p.ty)
-                            }),
-                            vyrn_frontend::types::under_head(imp, bty, &f.ret),
+                            (f.params.get(1))
+                                .map_or(Type::Int, |p| self.under_head(imp, bty, &p.ty)),
+                            self.under_head(imp, bty, &f.ret),
                         ),
                         None => {
                             let ([other], []) = sp.say([&shape], []);
@@ -7114,9 +7113,15 @@ impl<'a> Builder<'a> {
         });
     }
 
+    /// Returns `ty`, a member type of `imp`, at the receiver `recv`.
+    fn under_head(&self, imp: &vyrn_frontend::ast::ImplBlock, recv: &Type, ty: &Type) -> Type {
+        let (impls, protocols) = (&self.program.impls, &self.program.protocols);
+        impls.under_head(protocols, imp, recv, ty, self.proto.types())
+    }
+
     fn projected_elem(&self, ity: &Type) -> Option<Type> {
         let (imp, nth) = self.program.impls.place(ity, "nth", self.proto.types())?;
-        Some(vyrn_frontend::types::under_head(imp, ity, &nth.ret))
+        Some(self.under_head(imp, ity, &nth.ret))
     }
 
     /// Whether a projection answers for `ty`'s element place.
@@ -7162,7 +7167,8 @@ impl<'a> Builder<'a> {
                 .flatten()
                 .map(|(p, b)| (p.clone(), b.clone())),
         );
-        crate::solve_consts(g, &self.program.impls, self.proto.types(), &mut subst);
+        let held = (&self.program.impls, &self.program.protocols[..]);
+        crate::solve_rest(g, held, self.proto.types(), &mut subst);
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
             .collect()

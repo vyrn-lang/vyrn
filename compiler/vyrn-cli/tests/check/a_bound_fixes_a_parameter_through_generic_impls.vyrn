@@ -1,0 +1,61 @@
+// `A` stands in no argument: the impl of the source fixes it, and the source may be one more
+// generic type.
+import { assertEq } from "std/assert"
+
+protocol Pull {
+    type Item
+    fn next(modify self) -> Option<Item>
+}
+
+type One = { at: Int64 }
+
+impl Pull for One {
+    fn next(modify self) -> Option<Int64> {
+        return Some(self.at)
+    }
+}
+
+type Same<S> = { from: S }
+
+impl<S: Pull<Item = A>, A> Pull for Same<S> {
+    fn next(modify self) -> Option<A> {
+        return self.from.next()
+    }
+}
+
+type Flow<S> = { from: S }
+
+impl<S: Pull<Item = A>, A> Flow<S> {
+    fn first(modify self) -> Option<A> {
+        return self.from.next()
+    }
+
+    fn two(modify self) -> Array<A> {
+        let mut out: Array<A> = []
+        while let Some(x) = self.from.next() {
+            out.push(x)
+            if out.length == 2 {
+                return out
+            }
+        }
+        return out
+    }
+}
+
+fn firstOf<S: Pull<Item = A>, A>(s: modify S) -> Option<A> {
+    return s.next()
+}
+
+test "the item is found at any depth" {
+    let mut c = Flow { from: Same { from: One { at: 7 } } }
+    let mut d = Same { from: Same { from: One { at: 8 } } }
+    assertEq(c.first(), Some(7))
+    let two: Array<Int64> = c.two()
+    assertEq(two, [7, 7])
+    assertEq(firstOf(d), Some(8))
+    assertEq(d.next(), Some(8))
+}
+
+fn main() -> Int64 {
+    return 0
+}
