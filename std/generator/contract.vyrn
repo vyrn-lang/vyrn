@@ -78,7 +78,8 @@ fn isTypeParam(b: Array<UInt8>) -> Bool {
 fn inName(c: UInt8) -> Bool {
     return match c {
         'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '.' => true,
-        _ => false,
+        // A byte of a letter outside ASCII, which a name may have.
+        _ => c >= 128,
     }
 }
 
@@ -131,8 +132,8 @@ fn typeEnd(b: Array<UInt8>, from: Int64) -> Int64 {
 }
 
 /// Whether type spelling `actual` satisfies `pattern`: equality, except that a name of
-/// `pattern` that is a member type parameter stands for any one type. A Unit return
-/// spells `""` on both sides.
+/// `pattern` that is a member type parameter stands for any one type. A name before a `:` is
+/// a record's field, and no parameter. A Unit return spells `""` on both sides.
 fn typeMatches(pattern: String, actual: String) -> Bool {
     let p = bytes(pattern)
     let a = bytes(actual)
@@ -141,8 +142,15 @@ fn typeMatches(pattern: String, actual: String) -> Bool {
     while i < p.length {
         let end = pieceEnd(p, i)
         let piece = bytes(pattern, i, end)
-        if isTypeParam(piece) {
-            j = typeEnd(a, j)
+        if isTypeParam(piece) && (end == p.length || p[end] != ':') {
+            let mut to = typeEnd(a, j)
+            while to > j && a[to - 1] == ' ' {
+                to -= 1
+            }
+            if to == j && a.length > 0 {
+                return false
+            }
+            j = to
         } else {
             let to = j + piece.length
             if to > a.length || bytes(actual, j, to) != piece {
@@ -504,6 +512,13 @@ test "a type is compared to its end" {
     assertEq(typeMatches("Array<Int64, 3>", "Array<Int64, 4>"), false)
 }
 
+test "a field's name and a name outside ASCII are themselves" {
+    assertEq(typeMatches("{ A: Int64, b: T }", "{ A: Int64, b: Bool }"), true)
+    assertEq(typeMatches("{ A: Int64 }", "{ B: Int64 }"), false)
+    assertEq(typeMatches("\u{c9}T", "\u{c9}U"), false)
+    assertEq(typeMatches("T\u{c9}", "T\u{c9}"), true)
+}
+
 test "a type parameter stands for one whole type" {
     assertEq(typeMatches("fn(T) -> R", "fn(Int64) -> fn(Bool) -> String"), true)
     assertEq(typeMatches("fn(T) -> R", "fn(Int64, Bool) -> String"), false)
@@ -512,6 +527,9 @@ test "a type parameter stands for one whole type" {
     assertEq(typeMatches("(T, String)", "(\"a, b\" | \"c)\", String)"), true)
     assertEq(typeMatches("Map<T, Int64>", "Map<String, Bool>"), false)
     assertEq(typeMatches("\"T\"", "\"U\""), false)
+    assertEq(typeMatches("fn(T)", "fn()"), false)
+    assertEq(typeMatches("fn(T)", "fn(Int64)"), true)
+    assertEq(typeMatches("R", ""), true)
 }
 
 test "spelling helpers agree with the compiler's notation" {
