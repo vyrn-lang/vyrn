@@ -4333,10 +4333,12 @@ impl<'a> Builder<'a> {
     /// One arm of a returned `if` or `match`: its value, and the return that
     /// carries it out. A nested `if`/`match` carries the exit on down.
     fn arm_returns(&mut self, e: &'a Expr, line: usize, out: &mut Vec<St>) -> Result<(), Gap> {
+        // What this arm holds for its exits is none of the next one's.
+        let held = self.frame.held.len();
         if self.return_through(e, line, out)? {
+            self.frame.held.truncate(held);
             return Ok(());
         }
-        let held = self.frame.held.len();
         let v = self.arm_value(e, line, out)?;
         self.frame.held.truncate(held);
         self.return_exit(Some(v), e.id(), line, out)
