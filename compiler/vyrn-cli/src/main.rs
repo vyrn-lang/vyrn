@@ -5244,11 +5244,11 @@ impl Watch {
                 // The client runs in the browser, which reads no counter.
                 let bytes = loader::unmeasured(|| {
                     let (mut program, world) = p.checked_said(&self.client, &client, |_| {})?;
-                    vyrn_lower::sends::place_in_page(
-                        &mut program,
-                        &p.page_libraries().map_err(said)?,
-                    );
-                    p.compile(&self.client, &program, world).map_err(said)
+                    let given = p.page_libraries().map_err(said)?;
+                    vyrn_lower::sends::place_in_page(&mut program, &given);
+                    let bytes = p.compile(&self.client, &program, world).map_err(said)?;
+                    let only = calls_only(&bytes, &given).map(|()| bytes);
+                    only.map_err(said)
                 })?;
                 place_wasm(&p, &self.client, bytes, &self.out)
                     .map_err(|()| SEE_TERMINAL.to_string())?;
@@ -5898,21 +5898,32 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
         };
         vyrn_lower::sends::place_in_page(&mut program, &given);
         let bytes = failed(p.compile(path, &program, world))?;
-        let c = failed(vyrn_cli::foreign::rows(&bytes))?;
-        if let Some(r) = (c.iter())
-            .find(|r| r.library != vyrn_frontend::foreign::HOST && !given.contains(&r.library))
-        {
-            return failed(Err(format!(
-                "`{}` calls the library `{}`, and a wasm module has none: build it without \
-                 `--target`, or run it with `vyrn run`",
-                vyrn_frontend::foreign::spoken(&r.import),
-                r.library
-            )));
-        }
+        failed(calls_only(&bytes, &given))?;
         place_wasm(p, path, bytes, Path::new(&out_path)).map_err(|()| ExitCode::FAILURE)?;
     }
     println!("wrote {out_path}");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Refuses a wasm module that calls a library its host has not, or has not in this form. `given` are
+/// the libraries of a page.
+fn calls_only(bytes: &[u8], given: &[String]) -> Result<(), String> {
+    for r in vyrn_cli::foreign::rows(bytes)? {
+        let (name, library) = (vyrn_frontend::foreign::spoken(&r.import), &r.library);
+        if library != vyrn_frontend::foreign::HOST && !given.contains(library) {
+            return Err(format!(
+                "`{name}` calls the library `{library}`, and a wasm module has none: build it \
+                 without `--target`, or run it with `vyrn run`"
+            ));
+        }
+        if r.waits {
+            return Err(format!(
+                "`{name}` of the library `{library}` has `effects waits`, which makes its call on \
+                 another thread, and a page has none for it: leave the clause out"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Writes the wasm `bytes` built from `path` to `out` through a stage beside

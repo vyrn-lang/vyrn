@@ -672,3 +672,23 @@ fn a_wasm_build_that_reaches_c_is_refused() {
         (true, String::new())
     );
 }
+
+/// A page answers a call at once, and has no thread for one that waits.
+#[test]
+fn a_page_makes_no_call_on_another_thread() {
+    let dir = scratch("clib-page");
+    let manifest = r#"{"libraries":{"sums":{"by":"std/foreign/c","page":true}}}"#;
+    std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+    let program = "extern \"sums\" fn half(x: Float32) -> Float32 effects waits\n\
+                   fn main() -> Int64 {\n    await half(1.0)\n    return 0\n}\n";
+    std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
+    let out = (vyrn().args(["build", "--target", "wasm", "main.vyrn"]))
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn");
+    assert_eq!(
+        norm(&out.stderr),
+        "error: `half` of the library `sums` has `effects waits`, which makes its call on \
+         another thread, and a page has none for it: leave the clause out\n"
+    );
+}

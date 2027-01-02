@@ -145,6 +145,7 @@ fn main() -> Int64 {
 
 - C code can write outside its memory. Vyrn cannot prevent that.
 - C must not keep a `String` or an array after the call, because Vyrn frees it.
+- A web page has no thread for `effects waits`, so a build for a page refuses it.
 - Calls with `effects waits` can run at the same time. The library must allow it.
 
 A program that calls C needs `clang` to build and to run with `vyrn run`. It cannot be built for WebAssembly.

@@ -158,7 +158,7 @@ class VyrnExit extends Error {
 
 // The imports `vyrn_foreign` of a module. Its section `vyrn:foreign` holds texts, each after its
 // length in bytes: for each function the library's name, the import's, two more, a list of
-// what it calls and a list of how its values cross. A page's library answers
+// what it calls, a list of how its values cross, and one that is empty in a page. A page's library answers
 // its functions by their declared names, from `{ memory, wait, named }`. An array comes as the
 // address of its elements and a BigInt, their count.
 async function foreignLibraries(module, hooks, host) {
@@ -180,7 +180,7 @@ async function foreignLibraries(module, hooks, host) {
       const load = own ?? (await import(`./vyrn-${name}.js`).catch(() => null))?.library;
       libraries[name] = load ? await load({ ...host, named: hooks[name] }) : {};
     }
-    k = past(past(k + 4));
+    k = past(past(k + 4)) + 1;
     out[field] = libraries[name][field.replace(/\$c$/, "")] ?? (() => 0);
   }
   return out;
