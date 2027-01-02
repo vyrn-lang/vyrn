@@ -90,6 +90,12 @@ export type Style = {
     export touchable: Bool,
     export fit: String,
     edges: Array<Color>,
+    /// Which sides have a line, without which a width is nothing.
+    lined: Array<Bool>,
+    /// The line height that a child gets, or -1 if it gets the factor `line`.
+    leading: Float64,
+    /// What a `rem` is.
+    rem: Float64,
     variables: Map<String, String>,
 }
 
@@ -147,6 +153,9 @@ impl Style {
             touchable: true,
             fit: "fill",
             edges: [Color.of(0), Color.of(0), Color.of(0), Color.of(0)],
+            lined: [false, false, false, false],
+            leading: -1.0,
+            rem: 16.0,
             variables: [:],
         }
     }
@@ -172,6 +181,8 @@ impl Style {
         s.weight = self.weight
         s.family = self.family.copy()
         s.line = self.line
+        s.leading = self.leading
+        s.rem = self.rem
         s.align = self.align.copy()
         s.nowrap = self.nowrap
         s.underline = self.underline
@@ -547,6 +558,17 @@ impl Sheet {
             if first {
                 style.paint([0, 1, 2, 3], style.ink)
                 style.outlineColor = style.ink
+                if path.length == 1 {
+                    style.rem = style.size
+                }
+            }
+        }
+        if style.leading >= 0.0 && style.size > 0.0 {
+            style.line = style.leading / style.size
+        }
+        for i in 0..4 {
+            if !style.lined[i] {
+                style.border[i] = 0.0
             }
         }
         return style
@@ -664,7 +686,7 @@ fn judged(query: String, screen: Screen) -> Option<Bool> {
                 all = all && value == "no-preference"
             }
             _ => {
-                let Some(l) = length(value, 16.0, screen) else { return None }
+                let Some(l) = length(value, 16.0, 16.0, screen) else { return None }
                 match name {
                     "min-width" => {
                         all = all && screen.wide >= l.px
@@ -920,18 +942,18 @@ fn number(text: String) -> Option<(Float64, String)> {
     return Some((if under { 0.0 - n } else { n }, part(text, i, raw.length)))
 }
 
-/// The length `text`, where an `em` is `em` units.
-fn length(text: String, em: Float64, screen: Screen) -> Option<Length> {
+/// The length `text`, where an `em` is `em` units and a `rem` is `rem`.
+fn length(text: String, em: Float64, rem: Float64, screen: Screen) -> Option<Length> {
     let t = text.trim()
     for f in ["calc", "min", "max"] {
         if t.startsWith(f + "(") && t.endsWith(")") {
             let inner = part(t, f.byteLength + 1, t.byteLength - 1)
             if f == "calc" {
-                return sum(inner, em, screen)
+                return sum(inner, em, rem, screen)
             }
             let mut best: Option<Length> = None
             for one in pieces(inner, ',') {
-                let Some(l) = sum(one, em, screen) else { return None }
+                let Some(l) = sum(one, em, rem, screen) else { return None }
                 if let Some(b) = best {
                     // Which of two is less is known only if both are measured alike.
                     if l.part != b.part {
@@ -956,7 +978,7 @@ fn length(text: String, em: Float64, screen: Screen) -> Option<Length> {
     }
     let per = match unit {
         "px" | "" => 1.0,
-        "rem" => 16.0,
+        "rem" => rem,
         "em" => em,
         "ch" => em / 2.0,
         "vw" => screen.wide / 100.0,
@@ -969,7 +991,7 @@ fn length(text: String, em: Float64, screen: Screen) -> Option<Length> {
 
 /// The terms of a `calc`, from left to right: `+` and `-` between spaces, `*` and `/` inside
 /// a term.
-fn sum(text: String, em: Float64, screen: Screen) -> Option<Length> {
+fn sum(text: String, em: Float64, rem: Float64, screen: Screen) -> Option<Length> {
     let mut total = none()
     let mut sign = 1.0
     let mut term: Option<Length> = None
@@ -992,9 +1014,9 @@ fn sum(text: String, em: Float64, screen: Screen) -> Option<Length> {
             term = Some(Length { px: t.px * m, part: t.part * m })
             by = ""
         } else if w.startsWith("(") && w.endsWith(")") {
-            term = sum(part(w, 1, w.byteLength - 1), em, screen)
+            term = sum(part(w, 1, w.byteLength - 1), em, rem, screen)
         } else {
-            term = length(w, em, screen)
+            term = length(w, em, rem, screen)
             if term == None {
                 return None
             }
@@ -1305,6 +1327,9 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
                     if end != "-color" {
                         s.border[i] = around.border[i]
                     }
+                    if end == "" {
+                        s.lined[i] = around.lined[i]
+                    }
                     if end != "-width" {
                         s.paint([i], around.edges[i])
                     }
@@ -1374,11 +1399,13 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
         }
         "line-height" => {
             s.line = around.line
+            s.leading = around.leading
         }
         "font" => {
             s.size = around.size
             s.weight = around.weight
             s.line = around.line
+            s.leading = around.leading
             s.family = around.family.copy()
         }
         "text-align" => {
@@ -1469,6 +1496,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         return inherited(s, around, name)
     }
     let em = s.size
+    let rem = s.rem
     let words = pieces(value, ' ')
     let first = if words.length > 0 { words[0].copy() } else { "" }
 
@@ -1481,7 +1509,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                 return false
             }
             for i in 0..sides.length {
-                let l = length(each[i], em, screen)
+                let l = length(each[i], em, rem, screen)
                 let auto = each[i] == "auto" && group != "padding"
                 if l == None && !auto {
                     return false
@@ -1499,17 +1527,17 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
     }
     let at = ["top", "right", "bottom", "left"].indexOf(name) ?? -1
     if at >= 0 {
-        if value != "auto" && length(value, em, screen) == None {
+        if value != "auto" && length(value, em, rem, screen) == None {
             return false
         }
-        s.inset[at] = length(value, em, screen)
+        s.inset[at] = length(value, em, rem, screen)
         return true
     }
     let sizes = [
         "width", "height", "min-width", "min-height", "max-width", "max-height", "flex-basis",
     ].indexOf(name) ?? -1
     if sizes >= 0 {
-        let l = length(value, em, screen)
+        let l = length(value, em, rem, screen)
         if l == None && !oneOf(value, ["auto", "none", "fit-content"]) {
             return false
         }
@@ -1542,16 +1570,13 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
     }
     let edges = sideOf(name, "border")
     if edges.length > 0 {
-        let mut wide = 0.0
+        let mut wide = 3.0
+        let mut line = false
         let mut tint = s.ink
         for w in words {
-            if w == "solid" {
-                if wide == 0.0 {
-                    wide = 3.0
-                }
-            } else if w == "none" {
-                wide = 0.0
-            } else if let Some(l) = length(w, em, screen) {
+            if w =~ "solid|none" {
+                line = w == "solid"
+            } else if let Some(l) = length(w, em, rem, screen) {
                 wide = l.px
             } else {
                 let Some(c) = color(w, s.ink) else { return false }
@@ -1560,6 +1585,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         }
         for i in edges {
             s.border[i] = wide
+            s.lined[i] = line
         }
         s.paint(edges, tint)
         return true
@@ -1583,7 +1609,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             return false
         }
         for i in 0..sides.length {
-            let Some(l) = length(each[i], em, screen) else { return false }
+            let Some(l) = length(each[i], em, rem, screen) else { return false }
             s.border[sides[i]] = l.px
         }
         return true
@@ -1611,28 +1637,29 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
     }
     match name {
         "border-radius" => {
-            let Some(l) = length(first, em, screen) else { return false }
+            let Some(l) = length(first, em, rem, screen) else { return false }
             s.radius = l
             return words.length == 1
         }
         "outline" => {
-            let mut wide = 0.0
+            let mut wide = 3.0
+            let mut line = false
             for w in words {
-                if w == "none" {
-                    wide = 0.0
-                } else if let Some(l) = length(w, em, screen) {
+                if w =~ "solid|none" {
+                    line = w == "solid"
+                } else if let Some(l) = length(w, em, rem, screen) {
                     wide = l.px
                 } else if let Some(c) = color(w, s.ink) {
                     s.outlineColor = c
-                } else if w != "solid" {
+                } else {
                     return false
                 }
             }
-            s.outline = wide
+            s.outline = if line { wide } else { 0.0 }
             return true
         }
         "outline-offset" => {
-            let Some(l) = length(value, em, screen) else { return false }
+            let Some(l) = length(value, em, rem, screen) else { return false }
             s.outlineOffset = l.px
             return true
         }
@@ -1645,7 +1672,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                 let mut at: Array<Float64> = []
                 let mut tint = s.ink
                 for w in pieces(one, ' ') {
-                    if let Some(l) = length(w, em, screen) {
+                    if let Some(l) = length(w, em, rem, screen) {
                         at.push(l.px)
                     } else if let Some(c) = color(w, s.ink) {
                         tint = c
@@ -1668,7 +1695,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         }
         // Text.
         "font-size" => {
-            let Some(l) = length(value, around.size, screen) else { return false }
+            let Some(l) = length(value, around.size, rem, screen) else { return false }
             s.size = l.within(around.size)
             return true
         }
@@ -1694,14 +1721,16 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         "line-height" => {
             if value == "normal" {
                 s.line = 1.25
+                s.leading = -1.0
                 return true
             }
             let Some((n, unit)) = number(value) else { return false }
             if unit == "" {
                 s.line = n
+                s.leading = -1.0
             } else {
-                let Some(l) = length(value, em, screen) else { return false }
-                s.line = if em > 0.0 { l.within(em) / em } else { 1.0 }
+                let Some(l) = length(value, em, rem, screen) else { return false }
+                s.leading = l.within(em)
             }
             return true
         }
@@ -1771,7 +1800,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                     seen += 1
                 } else if w == "auto" {
                     s.basis = None
-                } else if let Some(l) = length(w, em, screen) {
+                } else if let Some(l) = length(w, em, rem, screen) {
                     s.basis = Some(l)
                 } else {
                     return false
@@ -1784,8 +1813,8 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             if each.length == 0 {
                 return false
             }
-            let Some(a) = length(each[0], em, screen) else { return false }
-            let Some(b) = length(each[1], em, screen) else { return false }
+            let Some(a) = length(each[0], em, rem, screen) else { return false }
+            let Some(b) = length(each[1], em, rem, screen) else { return false }
             if name != "column-gap" {
                 s.rowGap = a
             }
@@ -1957,7 +1986,7 @@ test "a value through a variable fits its property or is refused" {
 
 test "any property may be the parent's" {
     let mut sheet = Sheet.read([
-        "main { margin: 1px 2px; border: 3px solid red; width: 4px; flex: 5; top: 6px } p { margin: inherit; border-width: inherit; width: inherit; flex: inherit; inset: inherit } p { width }",
+        "main { margin: 1px 2px; border: 3px solid red; width: 4px; flex: 5; top: 6px } p { margin: inherit; border: solid; border-width: inherit; width: inherit; flex: inherit; inset: inherit } p { width }",
     ])
     assertEq("\{sheet.refused}", "[`width` in `p`]")
     let screen = Screen { wide: 800.0, high: 600.0, dark: false }
@@ -2079,6 +2108,39 @@ top 3.0 255 0 0, right 1.0 0 255 0, bottom 1.0 0 0 255, left 1.0 255 255 255
 
 main { border: 1px solid red; border-right: 2px solid blue } p { border: inherit }
 top 1.0 255 0 0, right 2.0 0 0 255, bottom 1.0 255 0 0, left 1.0 255 0 0
+
+:root { font-size: 20px } p { width: 1rem; font-size: 2rem; height: calc(1rem + 1em) }
+width 20.0, height 60.0, size 40.0
+
+:root { font-size: 2rem } p { width: 1rem }
+width 32.0, size 32.0
+
+main { font-size: 20px; line-height: 1.5em } p { font-size: 10px }
+size 10.0, line 30.0
+
+main { font-size: 20px; line-height: 150% } p { font-size: 10px }
+size 10.0, line 30.0
+
+main { font-size: 20px; line-height: 1.5 } p { font-size: 10px }
+size 10.0, line 15.0
+
+main { font-size: 20px; line-height: 1.5em } p { font-size: 10px; line-height: inherit }
+size 10.0, line 30.0
+
+main { line-height: 30px } p { line-height: normal; width: 1px }
+width 1.0
+
+p { border: 2px red; width: 1px }
+width 1.0
+
+p { border: 2px solid; border-left: 5px; border-top: none }
+right 2.0 0 0 0, bottom 2.0 0 0 0
+
+p { border-width: 2px } p { border-bottom: solid blue }
+bottom 3.0 0 0 255
+
+main { border: 1px solid } p { border: inherit; border-left-width: 4px }
+top 1.0 0 0 0, right 1.0 0 0 0, bottom 1.0 0 0 0, left 4.0 0 0 0
 
 [title="a ] b"], p { width: 1px } [title="a ' b"] { height: 1px }
 width 1.0
