@@ -3,6 +3,7 @@
 
 import { assertEq, panic } from "std/assert"
 import { join } from "std/generator/code"
+import { isSome } from "std/option"
 
 /// SQL's `NULL`.
 export type SqlNull = {}
@@ -446,8 +447,18 @@ impl RowReader {
     fn kept<T>(self, x: consume Option<T>) -> Result<T, SqlError> {
         return match x {
             Some(v) => Ok(v),
-            None => Err(self.refused("the value breaks the rule of its type")),
+            None => self.broken(),
         }
+    }
+
+    /// That the value of the column taken last breaks the rule of its type.
+    fn broken<T>(self) -> Result<T, SqlError> {
+        return Err(self.refused("the value breaks the rule of its type"))
+    }
+
+    /// That the values of the row break a rule of the record, which `why` names.
+    fn brokenRow<T>(self, why: String) -> Result<T, SqlError> {
+        return Err(SqlMismatch("row \{self.at + 1}: \{why}"))
     }
 
     fn refused(self, why: String) -> SqlError {
@@ -482,15 +493,30 @@ gen fn refinedOf(named: String, iface: ModuleInterface) -> Option<Name> {
     return None
 }
 
+/// The type of field `node` of a record without a rule that the field itself states, or `None`
+/// if it states none.
+gen fn ruledOf(t: TypeCode, node: Int64) -> Option<Code> {
+    let shape = t.info.shape[node]
+    let inner = if shape.kind == "option" { shape.args[0] } else { node }
+    if t.info.shape[inner].name != "" || t.info.shape[inner].predicate == "" {
+        return None
+    }
+    let base = name(t.info.shape[inner].kind)
+    return Some(if inner == node { vyrn"\{base}" } else { vyrn"Option<\{base}>" })
+}
+
 /// The expression that takes field `node` of a record from `r`.
 gen fn takeOf(t: TypeCode, node: Int64, iface: ModuleInterface) -> Code {
+    if let Some(base) = ruledOf(t, node) {
+        return vyrn"r.take<\{base}>()?"
+    }
     let shape = t.nodes[node].shape
     let inner = if shape.kind == "option" { shape.args[0] } else { node }
     let named = t.nodes[inner].shape.name
     if let Some(base) = refinedOf(named, iface) {
         let ty = name(named)
         if inner == node {
-            return vyrn"r.kept(\{ty}?(r.take<\{base}>()?))?"
+            return vyrn"match \{ty}?(r.take<\{base}>()?) { Some(x) => x, None => r.broken<\{ty}>()? }"
         }
         return vyrn"match r.take<Option<\{base}>>()? { Some(x) => Some(r.kept(\{ty}?(x))?), None => None }"
     }
@@ -500,7 +526,7 @@ gen fn takeOf(t: TypeCode, node: Int64, iface: ModuleInterface) -> Code {
 /// Reads a row into the record it stands before: each field from the column of
 /// its name, or of the name that a `@Column` before the field gives. A field of
 /// a refinement type takes the values its rule accepts, and `Option` takes
-/// `NULL`.
+/// `NULL`. A row that breaks a `where` of the record is an `SqlMismatch`.
 ///
 /// ```vyrn
 /// import { Column, row } from "std/database/sql"
@@ -521,19 +547,41 @@ export gen fn row(t: TypeCode, iface: ModuleInterface) -> Code {
     }
     let n = name(t.info.name)
     let mut names: Array<Code> = []
-    let mut takes: Array<Code> = []
+    let mut values: Array<Code> = []
+    let mut drafts: Array<Code> = []
+    let mut ruled = t.info.shape[0].predicate != ""
     for f in t.info.shape[0].members {
+        let node = f.args[0]
+        let base = ruledOf(t, node)
         names.push(vyrn"\{columnOf(t.info, f.name)}")
-        takes.push(vyrn"\{name(f.name)}: \{takeOf(t, f.args[0], iface)}")
+        values.push(vyrn"\{name(f.name)}: \{takeOf(t, node, iface)}")
+        drafts.push(vyrn"\{name(f.name)}: \{base ?? t.nodes[node].code}")
+        ruled = ruled || isSome(base)
+    }
+    let draft = name("SqlDraft\{t.info.name}")
+    let fields = join(values, vyrn", ")
+    // A literal of a record with a rule ends the program where the rule fails.
+    let record = if ruled { vyrn"type \{draft} = { \{join(drafts, vyrn", ")} }" } else { vyrn"" }
+    let value = if ruled {
+        vyrn"""
+            let values = \{draft} { \{fields} }
+            return match validate<\{n}>(values) {
+                Valid(x) => Ok(x),
+                Invalid(issues) => r.brokenRow(issues[0].message()),
+            }
+            """
+    } else {
+        vyrn"return Ok(\{n} { \{fields} })"
     }
     return vyrn"""
         import { FromRow, RowReader, SqlError } from "std/database/sql"
+        \{record}
         impl FromRow for \{n} {
             fn columns() -> Array<String> {
                 return [\{join(names, vyrn", ")}]
             }
             fn fromRow(r: modify RowReader) -> Result<\{n}, SqlError> {
-                return Ok(\{n} { \{join(takes, vyrn", ")} })
+                \{value}
             }
         }
         """

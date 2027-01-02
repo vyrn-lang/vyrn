@@ -36,7 +36,8 @@ import { assert, assertEq, panic } from "std/assert"
 import {
     Database, FromRow, RowReader, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat,
     SqlInt,
-    SqlNull, SqlOffline, SqlQuery, SqlRefused, SqlText, SqlValue, answered, listed, misplaced, sql,
+    SqlNull, SqlOffline, SqlQuery, SqlRefused, SqlText, SqlValue, answered, listed, misplaced, row,
+    sql,
     sqlName,
 } from "std/database/sql"
 import { onTrap, settled, sleep } from "std/task"
@@ -378,6 +379,50 @@ test "every kind of value comes back as it went" {
         None => true,
         Some(_) => false,
     })
+}
+
+type Age = Int64 where value >= 18
+
+type Mail = String where value =~ "[^@]+@[^@]+"
+
+@row
+type Member = { age: Age, mail: Mail, other: Option<Mail> }
+
+@row
+type Span = { from: Int64, size: Int64 where value > 0, to: Option<Int64> } where from < 100
+
+/// Why the rows of `q` are no `T`s, or how many there are.
+fn readAs<T: FromRow>(q: SqlQuery) -> Result<String, SqlError> {
+    return Ok(match Sqlite.open(":memory:")?.query(q)?.records<T>() {
+        Ok(rows) => "\{rows.length} rows",
+        Err(e) => e.toString(),
+    })
+}
+
+test "a row that breaks a rule of its type is refused, and the program goes on" {
+    let broken = "the value breaks the rule of its type"
+    assertEq(
+        readAs<Member>(sql"SELECT 18 AS age, 'a@b' AS mail, NULL AS other") ?? "",
+        "1 rows",
+    )
+    assertEq(
+        readAs<Member>(sql"SELECT 17 AS age, 'a@b' AS mail, NULL AS other") ?? "",
+        "column `age`: \{broken}",
+    )
+    assertEq(
+        readAs<Member>(sql"SELECT 18 AS age, 'a@b' AS mail, 'c' AS other") ?? "",
+        "column `other`: \{broken}",
+    )
+    let spans = sql"SELECT 1 AS \{sqlName("from")}, 2 AS size, 3 AS \{sqlName("to")}"
+    assertEq(readAs<Span>(spans) ?? "", "1 rows")
+    assertEq(
+        readAs<Span>(sql"\{spans} UNION ALL SELECT 100, 1, NULL") ?? "",
+        "row 2: validation failed for `Span`",
+    )
+    assertEq(
+        readAs<Span>(sql"\{spans} UNION ALL SELECT 1, 0, NULL") ?? "",
+        "row 2: validation failed for `Span.size`",
+    )
 }
 
 fn refusal(r: Result<Rows, SqlError>) -> String {
