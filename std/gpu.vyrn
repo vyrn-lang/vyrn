@@ -9,9 +9,7 @@ import {
     deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, finished, stayed,
     turnsOf, Turns,
 } from "std/gpu/kernels"
-import { filterThere, scanThere, sortThere } from "std/gpu/rearrange"
 import { unrun } from "std/parallel/turns"
-import { Elem, Order } from "std/sorting"
 
 // `std/gpu/translators` writes `f` as a kernel while the program compiles, or refuses it: a kernel holds
 // integers, `Float32`, `Bool` and `read` arrays of them. `gpu.c` runs a lane of it per element.
@@ -315,18 +313,6 @@ impl<F> Kernels for Gpu<F> {
 
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
         return await reduceThere(self, xs, zero, f)
-    }
-
-    fn scan<T>(self, xs: DeviceArray<T>, f: fn(T, T) -> T) -> DeviceArray<T> {
-        return await scanThere(self, xs, f)
-    }
-
-    fn filter<T>(self, xs: DeviceArray<T>, f: fn(T) -> Bool) -> DeviceArray<T> {
-        return await filterThere(self, xs, f)
-    }
-
-    fn sort<O: Order>(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>> {
-        return await sortThere<O>(self, xs)
     }
 
     fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
