@@ -371,3 +371,26 @@ fn written(text: String) -> Int64 {
         "written(text)",
     );
 }
+
+#[test]
+fn a_loop_of_find_with_an_assertion() {
+    grows_with_its_text(
+        "hostile-regex-loop",
+        r#"import { Regex } from "std/regex"
+
+fn walked(pattern: String, text: String) -> Int64 {
+    let mut found = 0
+    if let Ok(re) = Regex.compile(pattern) {
+        let mut from = 0
+        while let Some(m) = re.find(text, from) {
+            found += 1
+            from = m.end
+        }
+    }
+    return found
+}
+"#,
+        &[("settings", r#""key=value ".repeat(n / 10)"#)],
+        r#"walked("\\b[a-z]+=", text) + walked("(?<=key)=", text) + walked("[a-z]+(?==)", text)"#,
+    );
+}

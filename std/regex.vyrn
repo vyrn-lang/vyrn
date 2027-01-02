@@ -42,9 +42,9 @@
 /// or a final `\n`. `\b` is a word boundary and `\B` any other position, `\<` and
 /// `\b{start}` a word's start, `\>` and `\b{end}` its end, and `\b{start-half}` and
 /// `\b{end-half}` the side of each that is not a word character. A search of a pattern
-/// with an assertion first runs one pass per lookaround body over the text, and then
-/// the NFA, not the lazy DFAs: the time stays linear. A capturing group inside a
-/// lookaround is refused.
+/// with an assertion steps the NFA, not the lazy DFAs, beside one pass per lookaround
+/// body over the text the search reads: the time stays linear. A capturing group inside
+/// a lookaround is refused.
 ///
 /// `captures` gives a match's groups, numbered from 1 in the order of their `(`;
 /// `(?:..)` and `(?i:..)` do not count. `group` and `named` read one.
@@ -125,7 +125,18 @@ export type Regex = {
 /// where its reverse starts in `rev`, which a lookahead's pass reads. A body with no
 /// backreference, atomic group or possessive repeat is `regular`, and a pass gives
 /// its bits; the backtracking search runs any other body at the place that asserts it.
-type Look = { behind: Bool, fwd: Int64, rev: Int64, regular: Bool }
+type Look = {
+    behind: Bool,
+    fwd: Int64,
+    rev: Int64,
+    regular: Bool,
+    // The class and match pcs of the body in the program its pass reads, and the
+    // bodies it asserts.
+    pcs: Array<Int64>,
+    uses: Array<Int64>,
+    // Whether the body is one byte of the class at `fwd`, as an anchor's is.
+    single: Bool,
+}
 
 type Program = {
     op: Array<Int64>,
@@ -1611,11 +1622,21 @@ fn build(pattern: String, tree: rx.RegexAlt) -> Result<Regex, String> {
     let mut looks: Array<Look> = []
     let mut k = 0
     while k < bd.lookKeys.length && k + 1 < starts.length {
+        let behind = bd.lookBehind[k]
+        let at = bd.lookStart[k]
+        let body = if behind {
+            bodyOf(bd.op, bd.a, bd.b, at)
+        } else {
+            bodyOf(rev.op, rev.a, rev.b, starts[k + 1])
+        }
         looks.push(Look {
-            behind: bd.lookBehind[k],
-            fwd: bd.lookStart[k],
+            behind: behind,
+            fwd: at,
             rev: starts[k + 1],
             regular: bd.lookRegular[k],
+            pcs: consume body.pcs,
+            uses: consume body.uses,
+            single: bd.op[at] == opClass && bd.op[bd.b[at]] == opMatch,
         })
         k = k + 1
     }
@@ -1641,6 +1662,37 @@ fn build(pattern: String, tree: rx.RegexAlt) -> Result<Regex, String> {
         looks: consume looks,
         backtrack: backtrack,
     })
+}
+
+/// The class and match pcs a program reaches from one pc, and the lookaround bodies
+/// it asserts on the way.
+type Body = { pcs: Array<Int64>, uses: Array<Int64> }
+
+/// What the program `op`, `a` and `b` reaches from `start`. It reads the edges of each
+/// pc once.
+fn bodyOf(op: Array<Int64>, a: Array<Int64>, b: Array<Int64>, start: Int64) -> Body {
+    let mut seen: Map<Int64, Bool> = [:]
+    let mut body = Body { pcs: [], uses: [] }
+    let mut todo: Array<Int64> = [start]
+    while let Some(pc) = todo.pop() {
+        if seen[pc] != None {
+            continue
+        }
+        seen[pc] = true
+        if op[pc] == opClass || op[pc] == opMatch {
+            body.pcs.push(pc)
+        }
+        if op[pc] == opAssert && !holdsPc(body.uses, a[pc] / 2) {
+            body.uses.push(a[pc] / 2)
+        }
+        if op[pc] != opMatch {
+            todo.push(b[pc])
+        }
+        if op[pc] == opSplit {
+            todo.push(a[pc])
+        }
+    }
+    return body
 }
 
 fn allBytes() -> ByteSet {
@@ -1798,27 +1850,59 @@ fn follow(re: Program, pc: Int64, c: Int64) -> Int64 {
     return re.b[pc]
 }
 
-/// Whether the assertion at `pc` holds at offset `at`: bit `a / 2` of the offset in
-/// `bits`, or its negation for an odd `a` ([`lookBits`]).
-fn holds(re: Program, pc: Int64, bits: Array<Bool>, at: Int64) -> Bool {
-    let k = re.a[pc]
-    return bits[at * re.looks + k / 2] != (k % 2 == 1)
+/// The pcs the closure being built holds: those `pc` with `mark[pc]` equal to `gen`.
+type Marks = { mark: Array<Int64>, gen: Int64 }
+
+/// Marks for the pcs of a program of `n` with none held.
+fn newMarks(n: Int64) -> Marks {
+    let mut mark: Array<Int64> = []
+    while mark.length < n {
+        mark.push(0)
+    }
+    return Marks { mark: mark, gen: 1 }
 }
 
-/// Adds `pc` and everything reachable from it without consuming at offset `sc.at`,
-/// marking each with `sc.gen`.
-fn addThread(re: Program, list: modify Array<Int64>, sc: modify Scan, pc: Int64) {
+/// The offsets at which one lookaround body is known to hold or not: those from `lo` up
+/// to `hi`, each in bit `at - lo` of `bits`. The forward pass of a search, or a
+/// backtracking one, widens a window when it reaches its end ([`cover`]), so a search
+/// pays for the text it reads and not for all of it.
+type Window = {
+    lo: Int64,
+    hi: Int64,
+    bits: Array<UInt8>,
+    // The pcs of a lookbehind at `hi - 1`, where the pass that widens it goes on.
+    tail: Array<Int64>,
+}
+
+/// Whether the assertion at `pc` holds at offset `at`, which its body's window covers:
+/// the body's bit, or its negation for an odd `a`.
+fn holds(re: Program, pc: Int64, win: Array<Window>, at: Int64) -> Bool {
+    let k = re.a[pc] / 2
+    let i = at - win[k].lo
+    return ((win[k].bits[i >> 3] >> UInt8(i & 7)) & 1) != UInt8(re.a[pc] & 1)
+}
+
+/// Adds `pc` and everything reachable from it without consuming at offset `at`,
+/// marking each in `seen`, and reads each assertion in `win`.
+fn addThread(
+    re: Program,
+    list: modify Array<Int64>,
+    seen: modify Marks,
+    win: Array<Window>,
+    at: Int64,
+    pc: Int64,
+) {
     let mut stack: Array<Int64> = [pc]
     while stack.length > 0 {
         let p = stack[stack.length - 1]
         stack.pop()
-        if p < 0 || p >= re.op.length || p >= sc.mark.length {
+        if p < 0 || p >= re.op.length || p >= seen.mark.length {
             continue
         }
-        if sc.mark[p] == sc.gen {
+        if seen.mark[p] == seen.gen {
             continue
         }
-        sc.mark[p] = sc.gen
+        seen.mark[p] = seen.gen
         // A class or a match pc takes two tests, a save three and an assertion four. A
         // backreference ends the thread: only the backtracking search reads it.
         if re.op[p] == opSplit {
@@ -1829,47 +1913,48 @@ fn addThread(re: Program, list: modify Array<Int64>, sc: modify Scan, pc: Int64)
             list.push(p)
         } else if re.op[p] == opSave {
             stack.push(re.b[p])
-        } else if re.op[p] == opAssert && holds(re, p, sc.bits, sc.at) {
+        } else if re.op[p] == opAssert && holds(re, p, win, at) {
             stack.push(re.b[p])
         }
     }
 }
 
-/// The class and match pcs after the pcs `list` take byte `c` into offset `sc.at`,
-/// in order, less what the closure reaches through `barred`, a pc or -1; a
-/// leftmost-first scan drops each pc after the first match.
+/// The class and match pcs after the pcs `list` take byte `c` into offset `at`, in
+/// order. The closure leaves out `barred`, a pc or -1.
 fn stepList(
     re: Program,
     list: Array<Int64>,
     c: Int64,
-    sc: modify Scan,
+    seen: modify Marks,
+    win: Array<Window>,
+    at: Int64,
     barred: Int64,
 ) -> Array<Int64> {
     let mut next: Array<Int64> = []
-    sc.gen = sc.gen + 1
-    if barred >= 0 && barred < sc.mark.length {
-        sc.mark[barred] = sc.gen
+    seen.gen = seen.gen + 1
+    if barred >= 0 && barred < seen.mark.length {
+        seen.mark[barred] = seen.gen
     }
     let mut j = 0
     while j < list.length {
-        addThread(re, next, sc, follow(re, list[j], c))
+        addThread(re, next, seen, win, at, follow(re, list[j], c))
         j = j + 1
-    }
-    if sc.first {
-        dropAfterMatch(re, next)
     }
     return next
 }
 
-/// Drops each pc of `list` after its first match: the leftmost-first rule.
-fn dropAfterMatch(re: Program, list: modify Array<Int64>) {
+/// Drops each pc of `list` after its first match, the leftmost-first rule, and answers
+/// whether there is one.
+fn dropAfterMatch(re: Program, list: modify Array<Int64>) -> Bool {
     let mut k = 0
     while k < list.length && re.op[list[k]] != opMatch {
         k = k + 1
     }
+    let found = k < list.length
     while list.length > k + 1 {
         list.pop()
     }
+    return found
 }
 
 /// Whether the pcs `list` hold a match.
@@ -1915,16 +2000,10 @@ type Scan = {
     held: Int64,
     // The offset the table was last emptied at ([`emptyScan`]).
     emptied: Int64,
-    mark: Array<Int64>,
-    gen: Int64,
+    seen: Marks,
     // Whether a state drops each pc after its first match, the forward pass's
     // leftmost-first rule. The backward pass keeps them all, to reach the start.
     first: Bool,
-    // Each lookaround body's bit at each offset ([`lookBits`]), and the offset a
-    // closure adds pcs at. A pattern with no lookaround has no bits and builds
-    // states, whose closures read none.
-    bits: Array<Bool>,
-    at: Int64,
 }
 
 /// The pcs `list` as a key: each in digits of 64, the lowest first, and the last one
@@ -1997,14 +2076,9 @@ fn intern(re: Program, list: Array<Int64>, sc: modify Scan) -> Int64 {
 }
 
 /// A search with no edges built, which may add `cap` table entries, under the
-/// leftmost-first rule when `first`, its assertions reading `bits`.
-fn newScan(re: Program, cap: Int64, first: Bool, bits: consume Array<Bool>) -> Scan {
-    let mut mark: Array<Int64> = []
-    let mut i = 0
-    while i < re.op.length {
-        mark.push(0)
-        i = i + 1
-    }
+/// leftmost-first rule when `first`. A pattern with an assertion builds no state: the
+/// offset decides its closures, so it steps the pcs and reads `seen` alone.
+fn newScan(re: Program, cap: Int64, first: Bool) -> Scan {
     let mut sc = Scan {
         sets: [],
         ids: [:],
@@ -2014,13 +2088,12 @@ fn newScan(re: Program, cap: Int64, first: Bool, bits: consume Array<Bool>) -> S
         cap: 256 + 2 * re.classCount + cap,
         held: 0,
         emptied: 0,
-        mark: mark,
-        gen: 1,
+        seen: newMarks(re.op.length),
         first: first,
-        bits: bits,
-        at: 0,
     }
-    emptyScan(re, sc)
+    if re.looks == 0 {
+        emptyScan(re, sc)
+    }
     return sc
 }
 
@@ -2032,14 +2105,14 @@ fn emptyScan(re: Program, sc: modify Scan) {
     sc.next = []
     sc.accepts = []
     sc.held = 0
-    sc.gen = sc.gen + 1
+    sc.seen.gen = sc.seen.gen + 1
     // The 256 entries past the start state's row, which `intern` makes first.
     while sc.next.length < 256 {
         sc.next.push(0 - 256)
         sc.accepts.push(false)
     }
     let mut start: Array<Int64> = []
-    addThread(re, start, sc, re.start)
+    addThread(re, start, sc.seen, [], 0, re.start)
     intern(re, start, sc)
     sc.dead = intern(re, [], sc)
 }
@@ -2058,10 +2131,10 @@ fn stepState(re: Program, s: Int64, c: Int64, sc: modify Scan, at: Int64) -> Int
     if t >= 0 {
         return t
     }
-    sc.gen = sc.gen + 1
+    sc.seen.gen = sc.seen.gen + 1
     let mut scratch: Array<Int64> = []
     for pc in pcsOf(sc.sets[s / re.classCount]) {
-        addThread(re, scratch, sc, follow(re, pc, c))
+        addThread(re, scratch, sc.seen, [], 0, follow(re, pc, c))
     }
     let mut u = intern(re, scratch, sc)
     let walked = if at > sc.emptied { at - sc.emptied } else { sc.emptied - at }
@@ -2083,11 +2156,13 @@ fn stepState(re: Program, s: Int64, c: Int64, sc: modify Scan, at: Int64) -> Int
 /// The end of the leftmost-first match that starts at or after `from`, or -1 for
 /// none: the pass stops when the match can grow no more.
 fn matchEnd(
-    re: Program,
+    whole: Regex,
     hay: Array<UInt8>,
     from: Int64 where value >= 0,
     sc: modify Scan,
+    lk: modify Looks,
 ) -> Int64 {
+    let re = whole.fwd
     let dead = sc.dead
     let mut s = 0
     let mut end = if sc.accepts[0] { from } else { 0 - 1 }
@@ -2099,7 +2174,7 @@ fn matchEnd(
             t = stepState(re, s, c, sc, i)
             if t < 0 || t > sc.next.length - 256 {
                 // The table is full: step the state's pcs from here on.
-                return listEnd(re, hay, i, pcsOf(sc.sets[s / re.classCount]), sc, end)
+                return listEnd(whole, hay, i, pcsOf(sc.sets[s / re.classCount]), sc.seen, lk, end)
             }
         }
         if t == dead {
@@ -2140,7 +2215,8 @@ fn matchStart(
                     from,
                     i,
                     pcsOf(sc.sets[s / rev.classCount]),
-                    sc,
+                    sc.seen,
+                    [],
                     at,
                 )
             }
@@ -2158,27 +2234,30 @@ fn matchStart(
 }
 
 /// The end of the match the pcs `list` at offset `from` reach, stepping them to the
-/// end of `hay` or until none is left: the latest offset a pc matches at, or `end`. The
-/// loop `build` puts first stands at every byte, and an assertion can hold inside a
-/// character where it fails at its first byte, as `(?!^)` does, so no match starts
-/// inside one.
+/// end of `hay` or until none is left, each step dropping the pcs after a match: the
+/// latest offset a pc matches at, or `end`. The loop `build` puts first stands at every
+/// byte, and an assertion can hold inside a character where it fails at its first byte,
+/// as `(?!^)` does, so no match starts inside one.
 fn listEnd(
-    re: Program,
+    re: Regex,
     hay: Array<UInt8>,
     from: Int64,
     list: consume Array<Int64>,
-    sc: modify Scan,
+    seen: modify Marks,
+    lk: modify Looks,
     end: Int64,
 ) -> Int64 {
+    let p = re.fwd
+    let start = patternStart(re)
     let mut pcs = list
     let mut last = end
     let mut i = from
     while i >= 0 && i < hay.length && pcs.length > 0 {
-        sc.at = i + 1
-        let barred = if i + 1 < hay.length && isInside(hay[i + 1]) { re.a[re.start] } else { 0 - 1 }
-        pcs = stepList(re, pcs, Int64(hay[i]), sc, barred)
+        coverAll(re, hay, i + 1, lk)
+        let barred = if i + 1 < hay.length && isInside(hay[i + 1]) { start } else { 0 - 1 }
+        pcs = stepList(p, pcs, Int64(hay[i]), seen, lk.win, i + 1, barred)
         i = i + 1
-        if listAccepts(re, pcs) {
+        if dropAfterMatch(p, pcs) {
             last = i
         }
     }
@@ -2187,27 +2266,202 @@ fn listEnd(
 
 /// The start of the match the reverse pcs `list` at offset `from` reach, stepping them
 /// back down to `to` or until none is left: the least offset a pc matches at, or `at`.
+/// The forward pass has covered each offset it steps to.
 fn listStart(
     rev: Program,
     hay: Array<UInt8>,
     to: Int64,
     from: Int64,
     list: consume Array<Int64>,
-    sc: modify Scan,
+    seen: modify Marks,
+    win: Array<Window>,
     at: Int64,
 ) -> Int64 {
     let mut pcs = list
     let mut least = at
     let mut i = from
     while i > to && i <= hay.length && pcs.length > 0 {
-        sc.at = i - 1
-        pcs = stepList(rev, pcs, Int64(hay[i - 1]), sc, 0 - 1)
+        pcs = stepList(rev, pcs, Int64(hay[i - 1]), seen, win, i - 1, 0 - 1)
         i = i - 1
         if listAccepts(rev, pcs) {
             least = i
         }
     }
     return least
+}
+
+/// The windows of a search, the offsets from `lo` up to `hi` that every one of them
+/// covers, and the marks of the passes that widen them.
+type Looks = { win: Array<Window>, lo: Int64, hi: Int64, seen: Marks }
+
+/// The windows of a search of `re` with nothing covered. Every offset is covered for a
+/// pattern with no assertion.
+fn newLooks(re: Regex) -> Looks {
+    let n = re.looks.length
+    let mut win: Array<Window> = []
+    for k in 0..n {
+        win.push(Window { lo: 0, hi: 0, bits: [], tail: [] })
+    }
+    let pcs = if re.fwd.op.length > re.rev.op.length { re.fwd.op.length } else { re.rev.op.length }
+    return Looks {
+        win: win,
+        lo: 0,
+        hi: if n == 0 { 9223372036854775807 } else { 0 },
+        seen: newMarks(if n == 0 { 0 } else { pcs }),
+    }
+}
+
+/// Makes every window cover the offset `at` of `hay`.
+fn coverAll(re: Regex, hay: Array<UInt8>, at: Int64, lk: modify Looks) {
+    if at >= lk.lo && at < lk.hi {
+        return
+    }
+    lk.lo = 0
+    lk.hi = hay.length + 1
+    for k in 0..re.looks.length {
+        if re.looks[k].regular {
+            cover(re, hay, k, at, at + 1, lk)
+            lk.lo = if lk.win[k].lo > lk.lo { lk.win[k].lo } else { lk.lo }
+            lk.hi = if lk.win[k].hi < lk.hi { lk.win[k].hi } else { lk.hi }
+        }
+    }
+}
+
+/// The offsets a window covers at least, and the bytes a pass first reads before it.
+let windowLeast = 64
+let runUpLeast = 16
+
+/// Makes the window of body `k` cover the offsets from `from` up to `to`. A window that
+/// grows at least doubles, so a walk over a text costs its length.
+fn cover(re: Regex, hay: Array<UInt8>, k: Int64, from: Int64, to: Int64, lk: modify Looks) {
+    let lo = lk.win[k].lo
+    let hi = lk.win[k].hi
+    if from >= lo && to <= hi {
+        return
+    }
+    let more = if hi - lo > windowLeast { hi - lo } else { windowLeast }
+    let most = hay.length + 1
+    if from >= lo && from <= hi && hi > lo {
+        // It grows at its end.
+        let end = if to > hi + more { to } else { hi + more }
+        pass(re, hay, k, hi, if end < most { end } else { most }, lk)
+        return
+    }
+    // It starts anew, and keeps what it covered when it grows at its start.
+    let down = if from < lo && to >= lo && hi > lo && lo - more < from { lo - more } else { from }
+    let up = if from < lo && to >= lo && hi > to { hi } else { from + more }
+    lk.win[k].bits = []
+    lk.win[k].lo = if down > 0 { down } else { 0 }
+    lk.win[k].hi = lk.win[k].lo
+    let end = if up > to { up } else { to }
+    pass(re, hay, k, lk.win[k].lo, if end < most { end } else { most }, lk)
+}
+
+/// Appends to the window of body `k` whether it holds at each offset from `from`, the
+/// window's end, up to `to` or past it: whether it matches a span that ends there for
+/// a lookbehind, or one that starts there for a lookahead.
+///
+/// A pass steps the body's pcs towards the window, forward for a lookbehind and
+/// backward over the reverse for a lookahead, and a thread starts at each offset. The
+/// pcs at the text's own end are known. To start nearer, a pass steps two lists from a
+/// run-up before the window: one of no pc, and one of all. The pcs that a pass over
+/// the whole text holds lie between the two, so where the lists meet they are those.
+/// A run-up in which they do not meet is made four times as long.
+fn pass(re: Regex, hay: Array<UInt8>, k: Int64, from: Int64, to: Int64, lk: modify Looks) {
+    let look = re.looks[k]
+    if look.single {
+        for i in from..to {
+            let near = if look.behind { i - 1 } else { i }
+            let found = near >= 0
+                && near < hay.length
+                && hasByte(re.fwd.cls[look.fwd], Int64(hay[near]))
+            addBit(lk.win, k, i, found)
+        }
+        return
+    }
+    let goesOn = look.behind && lk.win[k].hi > lk.win[k].lo
+    let mut runUp = if goesOn { 1 } else { runUpLeast }
+    let mut met = false
+    while !met {
+        let far = if look.behind { from - runUp } else { to - 1 + runUp }
+        let first = if far < 0 { 0 } else if far > hay.length { hay.length } else { far }
+        for u in look.uses {
+            let least = if first < from { first } else { from }
+            cover(re, hay, u, least, if first < to { to } else { first + 1 }, lk)
+        }
+        let known = goesOn || first == (if look.behind { 0 } else { hay.length })
+        met = passFrom(re, hay, k, first, known, from, to, lk)
+        runUp = runUp * 4
+    }
+}
+
+/// The pass of [`pass`] with its run-up from offset `first`, where the pcs are `known`
+/// if it is the text's own end or the end of a lookbehind's window. Answers false if
+/// the lists do not meet before the offsets asked for.
+fn passFrom(
+    re: Regex,
+    hay: Array<UInt8>,
+    k: Int64,
+    first: Int64,
+    known: Bool,
+    from: Int64,
+    to: Int64,
+    lk: modify Looks,
+) -> Bool {
+    let look = re.looks[k]
+    let p = if look.behind { re.fwd } else { re.rev }
+    let start = if look.behind { look.fwd } else { look.rev }
+    let near = if look.behind { from } else { to - 1 }
+    let mut i = first
+    let mut low = if look.behind && i >= lk.win[k].lo && i < lk.win[k].hi {
+        joinHoles(lk.win[k].tail, [])
+    } else {
+        passStep(p, [], 0 - 1, start, lk.seen, lk.win, i)
+    }
+    let mut high = if known { joinHoles(low, []) } else { joinHoles(look.pcs, []) }
+    while low.length < high.length {
+        if i == near {
+            return false
+        }
+        let c = Int64(hay[if look.behind { i } else { i - 1 }])
+        i = if look.behind { i + 1 } else { i - 1 }
+        low = passStep(p, low, c, start, lk.seen, lk.win, i)
+        high = passStep(p, high, c, start, lk.seen, lk.win, i)
+    }
+    // A lookahead's pass goes down from the run-up it knows, so its bits are there first.
+    for j in from..(if look.behind { from } else { i + 1 }) {
+        addBit(lk.win, k, j, false)
+    }
+    let last = if look.behind { to - 1 } else { from }
+    addBit(lk.win, k, i, listAccepts(p, low))
+    while i != last {
+        let c = Int64(hay[if look.behind { i } else { i - 1 }])
+        i = if look.behind { i + 1 } else { i - 1 }
+        low = passStep(p, low, c, start, lk.seen, lk.win, i)
+        addBit(lk.win, k, i, listAccepts(p, low))
+    }
+    if look.behind {
+        lk.win[k].tail = low
+    }
+    return true
+}
+
+/// Notes `bit` for the offset `at` in the window of body `k`: appends it at the window's
+/// end, or sets it over a false one inside. An offset before the window is a run-up's.
+fn addBit(win: modify Array<Window>, k: Int64, at: Int64, bit: Bool) {
+    let i = at - win[k].lo
+    if i < 0 {
+        return
+    }
+    if at == win[k].hi {
+        win[k].hi = at + 1
+        if i & 7 == 0 {
+            win[k].bits.push(0)
+        }
+    }
+    if bit {
+        win[k].bits[i >> 3] = win[k].bits[i >> 3] | (UInt8(1) << UInt8(i & 7))
+    }
 }
 
 /// The pcs `list` after byte `c`, or none before the first byte when `c` is -1, and
@@ -2218,110 +2472,56 @@ fn passStep(
     list: Array<Int64>,
     c: Int64,
     start: Int64,
-    sc: modify Scan,
+    seen: modify Marks,
+    win: Array<Window>,
     at: Int64,
 ) -> Array<Int64> {
     let mut next: Array<Int64> = []
-    sc.at = at
     if c < 0 {
-        sc.gen = sc.gen + 1
+        seen.gen = seen.gen + 1
     } else {
-        next = stepList(re, list, c, sc, 0 - 1)
+        next = stepList(re, list, c, seen, win, at, 0 - 1)
     }
-    addThread(re, next, sc, start)
+    addThread(re, next, seen, win, at, start)
     return next
 }
 
-/// Each lookaround body's bit at each offset of `hay`, at `i * looks + k`: whether
-/// body `k` matches a span that ends at offset `i` for a lookbehind, or one that
-/// starts there for a lookahead. A lookbehind's pass runs forward and a lookahead's
-/// backward over its reverse, each a body from every offset. A body's assertions are
-/// of bodies before it, whose bits are set when its pass reads them.
-fn lookBits(re: Regex, hay: Array<UInt8>) -> Array<Bool> {
-    let n = re.looks.length
-    let mut bits: Array<Bool> = []
-    while bits.length < n * (hay.length + 1) {
-        bits.push(false)
-    }
-    if n == 0 {
-        return bits
-    }
-    // Each pass's scan holds the bits it reads, and each bit goes to both.
-    let mut sf = newScan(re.fwd, 0, false, bits.copy())
-    let mut sr = newScan(re.rev, 0, false, consume bits)
-    let mut k = 0
-    while k < n {
-        let look = re.looks[k]
-        let mut list: Array<Int64> = []
-        let mut j = if look.regular { 0 } else { hay.length + 1 }
-        while j <= hay.length {
-            let i = if look.behind { j } else { hay.length - j }
-            let mut found = false
-            if look.behind {
-                list = passStep(
-                    re.fwd,
-                    list,
-                    if j == 0 { 0 - 1 } else { Int64(hay[j - 1]) },
-                    look.fwd,
-                    sf,
-                    i,
-                )
-                found = listAccepts(re.fwd, list)
-            } else {
-                list = passStep(
-                    re.rev,
-                    list,
-                    if j == 0 { 0 - 1 } else { Int64(hay[i]) },
-                    look.rev,
-                    sr,
-                    i,
-                )
-                found = listAccepts(re.rev, list)
-            }
-            sf.bits[i * n + k] = found
-            sr.bits[i * n + k] = found
-            j = j + 1
-        }
-        k = k + 1
-    }
-    return consume sr.bits
-}
-
 /// [`nextMatch`] for a pattern with a lookaround: both passes step pcs, not states,
-/// and each closure reads the bits at its offset.
+/// and each closure reads the windows at its offset.
 fn lookMatch(re: Regex, hay: Array<UInt8>, from: Int64, se: modify Search) -> Option<Match> {
     if from > hay.length {
         return None
     }
+    coverAll(re, hay, from, se.looks)
     let mut list: Array<Int64> = []
-    se.fwd.gen = se.fwd.gen + 1
-    se.fwd.at = from
-    addThread(re.fwd, list, se.fwd, re.fwd.start)
-    dropAfterMatch(re.fwd, list)
-    let first = if listAccepts(re.fwd, list) { from } else { 0 - 1 }
-    let end = listEnd(re.fwd, hay, from, list, se.fwd, first)
+    se.fwd.seen.gen = se.fwd.seen.gen + 1
+    addThread(re.fwd, list, se.fwd.seen, se.looks.win, from, re.fwd.start)
+    let first = if dropAfterMatch(re.fwd, list) { from } else { 0 - 1 }
+    let end = listEnd(re, hay, from, list, se.fwd.seen, se.looks, first)
     if end < 0 {
         return None
     }
     let mut back: Array<Int64> = []
-    se.rev.gen = se.rev.gen + 1
-    se.rev.at = end
-    addThread(re.rev, back, se.rev, re.rev.start)
-    return Some(Match { at: listStart(re.rev, hay, from, end, back, se.rev, end), end: end })
+    se.rev.seen.gen = se.rev.seen.gen + 1
+    addThread(re.rev, back, se.rev.seen, se.looks.win, end, re.rev.start)
+    return Some(Match {
+        at: listStart(re.rev, hay, from, end, back, se.rev.seen, se.looks.win, end),
+        end: end,
+    })
 }
 
-/// One search over one haystack: the forward and the backward lazy DFA, and for a
-/// pattern with a backreference the backtracking search, which alone runs.
-type Search = { fwd: Scan, rev: Scan, back: Back }
+/// One search over one haystack: the forward and the backward lazy DFA, the windows of
+/// its lookaround bodies, and for a pattern with a backreference the backtracking
+/// search, which alone runs.
+type Search = { fwd: Scan, rev: Scan, looks: Looks, back: Back }
 
-/// A search of `hay`, whose lookaround bits it reads first.
+/// A search of `hay` that has read none of it.
 fn newSearch(re: Regex, hay: Array<UInt8>, cap: Int64) -> Search {
-    let bits = lookBits(re, hay)
-    let back = newBack(re, hay, if re.backtrack { bits.copy() } else { [] })
     return Search {
-        fwd: newScan(re.fwd, cap, true, bits.copy()),
-        rev: newScan(re.rev, cap, false, consume bits),
-        back: back,
+        fwd: newScan(re.fwd, cap, true),
+        rev: newScan(re.rev, cap, false),
+        looks: newLooks(re),
+        back: newBack(re, hay),
     }
 }
 
@@ -2350,8 +2550,6 @@ type Back = {
     kind: Array<Int64>,
     x: Array<Int64>,
     y: Array<Int64>,
-    // The bits of the regular lookaround bodies ([`lookBits`]).
-    bits: Array<Bool>,
 }
 
 /// A trail entry: a choice to resume, the old value of a mark or of a span, or the
@@ -2361,8 +2559,8 @@ let trailMark = 1
 let trailCap = 2
 let trailAtom = 3
 
-/// A backtracking search of `hay` with no step taken, its assertions reading `bits`.
-fn newBack(re: Regex, hay: Array<UInt8>, bits: consume Array<Bool>) -> Back {
+/// A backtracking search of `hay` with no step taken.
+fn newBack(re: Regex, hay: Array<UInt8>) -> Back {
     let mut mark: Array<Int64> = []
     let mut caps: Array<Int64> = []
     if re.backtrack {
@@ -2381,7 +2579,6 @@ fn newBack(re: Regex, hay: Array<UInt8>, bits: consume Array<Bool>) -> Back {
         kind: [],
         x: [],
         y: [],
-        bits: bits,
     }
 }
 
@@ -2436,19 +2633,27 @@ fn lowerAscii(c: Int64) -> Int64 {
 /// Whether the assertion at `pc` holds at offset `i`: a regular body's bit, or else a
 /// backtracking run of the body, from `i` for a lookahead and for a lookbehind from
 /// each offset up to `i` that ends at `i`.
-fn backHolds(re: Regex, pc: Int64, hay: Array<UInt8>, i: Int64, bt: modify Back) -> Bool {
+fn backHolds(
+    re: Regex,
+    pc: Int64,
+    hay: Array<UInt8>,
+    i: Int64,
+    bt: modify Back,
+    lk: modify Looks,
+) -> Bool {
     let k = re.fwd.a[pc]
     let look = re.looks[k / 2]
     let negate = k % 2 == 1
     if look.regular {
-        return holds(re.fwd, pc, bt.bits, i)
+        coverAll(re, hay, i, lk)
+        return holds(re.fwd, pc, lk.win, i)
     }
     if !look.behind {
-        return (backRun(re, look.fwd, hay, i, 0 - 1, bt) >= 0) != negate
+        return (backRun(re, look.fwd, hay, i, 0 - 1, bt, lk) >= 0) != negate
     }
     let mut j = i
     while j >= 0 {
-        if backRun(re, look.fwd, hay, j, i, bt) >= 0 {
+        if backRun(re, look.fwd, hay, j, i, bt, lk) >= 0 {
             return !negate
         }
         j = j - 1
@@ -2468,6 +2673,7 @@ fn backRun(
     at: Int64,
     stop: Int64,
     bt: modify Back,
+    lk: modify Looks,
 ) -> Int64 {
     let p = re.fwd
     let base = bt.kind.length
@@ -2496,7 +2702,7 @@ fn backRun(
             bt.caps[slot] = i
             pc = p.b[pc]
         } else if op == opAssert {
-            on = backHolds(re, pc, hay, i, bt)
+            on = backHolds(re, pc, hay, i, bt, lk)
             pc = p.b[pc]
         } else if op == opBackref {
             let n = refLength(p, pc, hay, i, stop, bt)
@@ -2584,7 +2790,13 @@ fn dropChoices(bt: modify Back) {
 /// [`nextMatch`] for a pattern the NFA cannot match: a backtracking run from each
 /// character in turn, the first that matches. It traps once the search's steps pass
 /// its budget.
-fn backMatch(re: Regex, hay: Array<UInt8>, from: Int64, bt: modify Back) -> Option<Match> {
+fn backMatch(
+    re: Regex,
+    hay: Array<UInt8>,
+    from: Int64,
+    bt: modify Back,
+    lk: modify Looks,
+) -> Option<Match> {
     let start = patternStart(re)
     let mut k = 0
     while k < bt.caps.length {
@@ -2593,7 +2805,7 @@ fn backMatch(re: Regex, hay: Array<UInt8>, from: Int64, bt: modify Back) -> Opti
     }
     let mut at = from
     while at <= hay.length {
-        let end = backRun(re, start, hay, at, 0 - 1, bt)
+        let end = backRun(re, start, hay, at, 0 - 1, bt, lk)
         if end >= 0 {
             return Some(Match { at: at, end: end })
         }
@@ -2623,8 +2835,9 @@ export fn matchesWhole(hay: String, pattern: String) -> Bool {
         Err(why) => panic("`\{pattern}`: \{why}"),
     }
     let raw = bytes(hay)
-    let mut bt = newBack(re, raw, lookBits(re, raw))
-    let end = backRun(re, patternStart(re), raw, 0, raw.length, bt)
+    let mut bt = newBack(re, raw)
+    let mut lk = newLooks(re)
+    let end = backRun(re, patternStart(re), raw, 0, raw.length, bt, lk)
     trapPastBudget(bt)
     return end == raw.length
 }
@@ -2638,12 +2851,12 @@ fn nextMatch(
     se: modify Search,
 ) -> Option<Match> {
     if re.backtrack {
-        return backMatch(re, hay, from, se.back)
+        return backMatch(re, hay, from, se.back, se.looks)
     }
     if re.fwd.looks > 0 {
         return lookMatch(re, hay, from, se)
     }
-    let end = if from > hay.length { 0 - 1 } else { matchEnd(re.fwd, hay, from, se.fwd) }
+    let end = if from > hay.length { 0 - 1 } else { matchEnd(re, hay, from, se.fwd, se.looks) }
     if end < 0 {
         return None
     }
@@ -2708,7 +2921,7 @@ impl Regex {
             let spans = if self.backtrack {
                 se.back.caps.copy()
             } else {
-                spansOf(self, raw, m, se.fwd.bits)
+                spansOf(self, raw, m, se.looks.win)
             }
             return Some(Captures { whole: m, spans: spans, names: self.names.copy() })
         }
@@ -2781,7 +2994,7 @@ fn patternStart(re: Regex) -> Int64 {
 /// The group spans of the match `m` of `re`: a Thompson simulation from its start
 /// to its end whose threads carry their spans, in the order a search prefers them.
 /// A thread that matches drops every thread after it.
-fn spansOf(re: Regex, hay: Array<UInt8>, m: Match, bits: Array<Bool>) -> Array<Int64> {
+fn spansOf(re: Regex, hay: Array<UInt8>, m: Match, win: Array<Window>) -> Array<Int64> {
     let p = re.fwd
     let mut none: Array<Int64> = []
     while none.length < 2 * re.names.length {
@@ -2794,7 +3007,7 @@ fn spansOf(re: Regex, hay: Array<UInt8>, m: Match, bits: Array<Bool>) -> Array<I
     let mut gen = 1
     let mut pcs: Array<Int64> = []
     let mut spans: Array<Array<Int64>> = []
-    addSpans(p, pcs, spans, mark, gen, patternStart(re), none, m.at, bits)
+    addSpans(p, pcs, spans, mark, gen, patternStart(re), none, m.at, win)
     let mut best = joinHoles(none, [])
     let mut i = m.at
     while pcs.length > 0 {
@@ -2819,7 +3032,7 @@ fn spansOf(re: Regex, hay: Array<UInt8>, m: Match, bits: Array<Bool>) -> Array<I
         while j < pcs.length {
             let t = follow(p, pcs[j], Int64(hay[i]))
             if t >= 0 {
-                addSpans(p, nextPcs, nextSpans, mark, gen, t, spans[j], i + 1, bits)
+                addSpans(p, nextPcs, nextSpans, mark, gen, t, spans[j], i + 1, win)
             }
             j = j + 1
         }
@@ -2841,7 +3054,7 @@ fn addSpans(
     pc: Int64,
     held: Array<Int64>,
     i: Int64,
-    bits: Array<Bool>,
+    win: Array<Window>,
 ) {
     let mut todo: Array<Int64> = [pc]
     let mut with: Array<Array<Int64>> = [joinHoles(held, [])]
@@ -2867,7 +3080,7 @@ fn addSpans(
             todo.push(p.b[q])
             with.push(sp)
         } else if p.op[q] == opAssert {
-            if holds(p, q, bits, i) {
+            if holds(p, q, win, i) {
                 todo.push(p.b[q])
                 with.push(sp)
             }
@@ -3614,6 +3827,63 @@ test "a search finds the match a backtracking search finds from each offset" {
     }
 }
 
+/// The bit of offset `at` in the window of body `k`.
+fn bitOf(win: Array<Window>, k: Int64, at: Int64) -> Bool {
+    let i = at - win[k].lo
+    return (win[k].bits[i >> 3] >> UInt8(i & 7)) & 1 == 1
+}
+
+test "a window holds what a pass over the whole text finds" {
+    let runs = [
+        "a",
+        "b",
+        "c",
+        "\u{e9}",
+        "|",
+        "\n",
+        "aaaaaaaa",
+        "ababababab",
+        "cccccccccccccccccccccccc",
+    ]
+    let mut seed = 23
+    for round in 0..200 {
+        let body = genPattern(seed, 2, true)
+        let re = rxOf("(?<=" + body + ")(?!" + genPattern(seed, 2, true) + ")\\b")
+        let mut hay = ""
+        while hay.byteLength < 400 {
+            hay = hay + runs[draw(seed, runs.length)]
+        }
+        let raw = bytes(hay)
+        let mut whole = newLooks(re)
+        for k in 0..re.looks.length {
+            cover(re, raw, k, 0, raw.length + 1, whole)
+        }
+        let mut lk = newLooks(re)
+        for turn in 0..5 {
+            let at = draw(seed, raw.length + 1)
+            coverAll(re, raw, at, lk)
+            for k in 0..re.looks.length {
+                assert(lk.win[k].lo <= at && at < lk.win[k].hi)
+                for i in lk.win[k].lo..lk.win[k].hi {
+                    assertEq(bitOf(lk.win, k, i), bitOf(whole.win, k, i))
+                }
+            }
+        }
+    }
+}
+
+test "a search reads the text it searches and not all of it" {
+    let raw = bytes(String.repeat("key=value ", 1000))
+    for p in ["\\b[a-z]+=", "(?m)^[a-z]+=", "(?<=key)=", "[a-z]+(?==)", "\\b(\\w+)=(?>v)"] {
+        let re = rxOf(p)
+        let mut se = newSearch(re, raw, dfaCap)
+        assert(nextMatch(re, raw, 0, se) != None)
+        for k in 0..re.looks.length {
+            assert(se.looks.win[k].hi <= 2 * (windowLeast + runUpLeast))
+        }
+    }
+}
+
 test "the states of a search take a bounded memory" {
     // A state of this pattern holds about 4,000 pcs, and each byte makes a new one.
     let re = rxOf("[ab]*a(?:[ab]{200}){40}c")
@@ -3715,9 +3985,10 @@ test "a backtracking search runs out of steps, not of time" {
         Err(w) => panic("compile: \{w}"),
     }
     assert(re.backtrack)
-    let mut bt = newBack(re, raw, lookBits(re, raw))
+    let mut bt = newBack(re, raw)
     assertEq(bt.budget, stepBase + stepPerByte * 30)
-    assertEq(backRun(re, patternStart(re), raw, 0, 0 - 1, bt), 0 - 1)
+    let mut lk = newLooks(re)
+    assertEq(backRun(re, patternStart(re), raw, 0, 0 - 1, bt, lk), 0 - 1)
     assert(bt.steps > bt.budget)
 }
 
@@ -3728,8 +3999,9 @@ test "a backtracking search counts what a backreference and a close read" {
     let closes = String.repeat("(?>", 40) + "a*" + String.repeat(")", 40) + "b"
     for read in [("(a*)\\1b", 1000 * 1000 / 2), (closes, 40 * 2000)] {
         let re = rxOf(read.0)
-        let mut bt = newBack(re, raw, lookBits(re, raw))
-        assertEq(backRun(re, patternStart(re), raw, 0, 0 - 1, bt), 0 - 1)
+        let mut bt = newBack(re, raw)
+        let mut lk = newLooks(re)
+        assertEq(backRun(re, patternStart(re), raw, 0, 0 - 1, bt, lk), 0 - 1)
         assert(bt.steps > (read.1 >> stepReads))
     }
 }
@@ -3872,7 +4144,8 @@ fn genAtomPattern(seed: modify Int64) -> String {
 /// oracle finds it and as the backtracking search finds it, in turn.
 fn backVerdicts(re: Regex, hay: String) -> Array<String> {
     let raw = bytes(hay)
-    let mut bt = newBack(re, raw, lookBits(re, raw))
+    let mut bt = newBack(re, raw)
+    let mut lk = newLooks(re)
     let mut out: Array<String> = []
     let mut from = 0
     while from <= raw.length {
@@ -3890,7 +4163,7 @@ fn backVerdicts(re: Regex, hay: String) -> Array<String> {
             }
             at = charFrom(raw, at + 1)
         }
-        let got = match backMatch(re, raw, from, bt) {
+        let got = match backMatch(re, raw, from, bt, lk) {
             Some(m) => "\{m.at}..\{m.end} \{spansText(bt.caps)}",
             None => "none",
         }
