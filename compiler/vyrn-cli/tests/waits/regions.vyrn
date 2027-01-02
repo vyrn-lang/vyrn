@@ -1,0 +1,35 @@
+import { print } from "std/io"
+import { sleep, join } from "std/task"
+import { Duration } from "std/time/duration"
+
+/// Turns in which a text made before a wait changed while another task ran.
+fn lane(id: Int64) -> Int64 {
+    let mut bad = 0
+    for k in 0..30 {
+        region {
+            let a = "task \{id} turn \{k} a aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            await sleep(Duration.millis((id * 7 + k * 5) % 11))
+            let b = "task \{id} turn \{k} b bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            await sleep(Duration.millis((id * 3 + k * 7) % 13))
+            let c = "task \{id} turn \{k} c cccccccccccccccccccccccccccccccc"
+            let kept = a.startsWith("task \{id} turn \{k} a")
+                && b.startsWith("task \{id} turn \{k} b")
+                && c.startsWith("task \{id} turn \{k} c")
+            if !kept { bad += 1 }
+        }
+    }
+    return bad
+}
+
+fn main() -> Int64 {
+    let a = fork lane(1)
+    let b = fork lane(2)
+    let c = fork lane(3)
+    let d = fork lane(4)
+    let w = await join(a)
+    let x = await join(b)
+    let y = await join(c)
+    let z = await join(d)
+    print("strings changed by another task: \{w + x + y + z} of 120 turns")
+    return 0
+}

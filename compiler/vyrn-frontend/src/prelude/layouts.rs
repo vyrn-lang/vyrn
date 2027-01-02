@@ -39,9 +39,11 @@ pub mod bounded_array {
 /// `Chunk`.
 pub mod chunk {
     use super::LayoutPart;
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr];
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr];
     pub const OLDER: usize = 0;
     pub const END: usize = 1;
+    pub const NEXT: usize = 2;
+    pub const SPARE: usize = 3;
 }
 
 /// `Heap`.
@@ -139,7 +141,7 @@ pub const NAMED: &[(&str, &[&str], &[LayoutPart])] = &[
     ("Array", &["len", "cap"], array::PARTS),
     ("Audit", &["live", "bytes", "pre", "mid", "post", "twice", "table"], audit::PARTS),
     ("BoundedArray", &["len", "inline"], bounded_array::PARTS),
-    ("Chunk", &["older", "end"], chunk::PARTS),
+    ("Chunk", &["older", "end", "next", "spare"], chunk::PARTS),
     ("Heap", &["audit", "env", "envs", "heads", "top", "chunk", "next", "routed", "out", "outLen", "input", "inLen", "inPos", "slurped", "moved", "newline", "exiting", "scratch", "ticks", "memory", "digits", "blocks"], heap::PARTS),
     ("Map", &["keys", "vals", "len", "cap", "idx", "used"], map::PARTS),
     ("Region", &["outer", "of", "ask", "room", "high", "blocks", "open", "units", "block", "orElse", "end"], region::PARTS),

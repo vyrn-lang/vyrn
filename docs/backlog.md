@@ -126,7 +126,6 @@ Steps 1, 2 and 4 have landed: `std-names.tsv` and `postulates.tsv` pin the count
 
 Prep tracks 3 to 7 have landed: `free` tells a literal and an arena block by the class word (`std/runtime.vyrn`); layout lives in `compiler/vyrn-frontend/src/layout.rs`; builtin rows state length effects (`prelude/resizes.rs`); the heap starts at `STATICS_LIMIT` (`compiler/vyrn-codegen/src/wasm.rs`); Winch was measured and declined (`docs/decisions.md`, "No Winch for `vyrn run` or `vyrn test`").
 
-- The awaiting arena as two words (prep track 2). `arenaSwap` packs the chunk in the low half of an `Int64` and the next free byte in the high half (`std/runtime.vyrn`). Licence: manifest rows explained, residue, fuel.
 - Arenas from Goose (section 3, stages 2 to 4). `arrGrow` grows by copying into a new block with no arena-top test (`std/runtime.vyrn`), and `arena_route` serves only a written `region` (`direct.rs`). Arena-top growth, placer-assigned scope arenas, then destination arenas, each licensed by allocs, fuel, the residue ratchet on both engines, shapesweep and the bench table.
 - The native route and the pointer-width `Addr` type (prep track 1). No `type Addr` in std (`git grep -n 'type Addr' std` prints nothing). Max decided on 2026-12-09: LLVM textual IR through clang, replacing wasm2c when it wins, and no LLVM work yet. Track 1 waits for that work to start.
 - Live reload for `vyrn dev` (section 4). Append-only data addresses and a layout fingerprint; today a rebuild restarts the instance (`docs/decisions.md`, "A `vyrn dev` rebuild restarts the server instance").
