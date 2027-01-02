@@ -528,3 +528,16 @@ fn main() -> Int64 {
     assert!(out.status.success(), "{errs}");
     assert_eq!(said, "", "these grow faster than their answer");
 }
+
+#[test]
+fn a_query_with_a_name_and_a_list_of_any_text() {
+    grows_with_its_text(
+        "hostile-sql",
+        r#"import { listed, sql, sqlName } from "std/database/sql""#,
+        &[
+            ("quotes", r#""\"".repeat(n)"#),
+            ("items", r#""a,".repeat(n / 2)"#),
+        ],
+        r#"sql"SELECT \{sqlName(text)} IN (\{listed(text.split(","))})".values.length"#,
+    );
+}

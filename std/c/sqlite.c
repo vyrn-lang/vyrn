@@ -1,49 +1,79 @@
 #include "sqlite.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* The statements a connection keeps at rest. */
 enum { KEPT = 64 };
 
-int vyrn_sqlite_open(const char *path, int flags, sqlite3 **db) {
+/* The one used last stands last. SQLite's own list of a connection holds the statements of
+ * its full-text and other virtual tables too, which are not ours to free. */
+struct vyrn_statements {
+    int count;
+    sqlite3_stmt *at[KEPT];
+};
+
+int vyrn_sqlite_open(const char *path, int flags, sqlite3 **db, vyrn_statements **kept) {
+    *kept = calloc(1, sizeof **kept);
+    if (!*kept) return SQLITE_NOMEM;
     int code = sqlite3_open_v2(path, db, flags, NULL);
-    if (*db) sqlite3_extended_result_codes(*db, 1);
+    if (*db) {
+        sqlite3_extended_result_codes(*db, 1);
+    } else {
+        free(*kept);
+        *kept = NULL;
+    }
     return code;
 }
 
-void vyrn_sqlite_close(sqlite3 *db) {
-    sqlite3_stmt *st;
-    while ((st = sqlite3_next_stmt(db, NULL))) sqlite3_finalize(st);
+void vyrn_sqlite_close(sqlite3 *db, vyrn_statements *kept) {
+    for (int i = 0; i < kept->count; i++) sqlite3_finalize(kept->at[i]);
+    free(kept);
     sqlite3_close(db);
 }
 
-int vyrn_sqlite_prepare(sqlite3 *db, const uint8_t *sql, int64_t length,
-                        int64_t *used, sqlite3_stmt **st) {
-    for (*st = sqlite3_next_stmt(db, NULL); *st; *st = sqlite3_next_stmt(db, *st)) {
-        const char *text = sqlite3_sql(*st);
-        size_t n = strlen(text);
-        if (n == (size_t)length && !memcmp(text, sql, n) && !sqlite3_stmt_busy(*st)) {
-            *used = length;
+/* Takes statement `i` out of `kept`. */
+static sqlite3_stmt *taken(vyrn_statements *kept, int i) {
+    sqlite3_stmt *st = kept->at[i];
+    kept->count--;
+    memmove(kept->at + i, kept->at + i + 1, (size_t)(kept->count - i) * sizeof *kept->at);
+    return st;
+}
+
+int vyrn_sqlite_prepare(sqlite3 *db, vyrn_statements *kept, const uint8_t *sql, int64_t length,
+                        int32_t *several, sqlite3_stmt **st) {
+    for (int i = kept->count - 1; i >= 0; i--) {
+        const char *text = sqlite3_sql(kept->at[i]);
+        if (strlen(text) == (size_t)length && !memcmp(text, sql, (size_t)length)) {
+            *st = taken(kept, i);
             return SQLITE_OK;
         }
     }
     if (length > INT32_MAX) return SQLITE_TOOBIG;
-    const char *rest = NULL;
-    int code = sqlite3_prepare_v3(db, (const char *)sql, (int)length,
-                                  SQLITE_PREPARE_PERSISTENT, st, &rest);
-    *used = rest ? (const uint8_t *)rest - sql : length;
-    return code;
+    const char *at = (const char *)sql, *end = at + length;
+    while (at < end) {
+        sqlite3_stmt *next = NULL;
+        const char *rest = at;
+        int code = sqlite3_prepare_v3(db, at, (int)(end - at), SQLITE_PREPARE_PERSISTENT,
+                                      &next, &rest);
+        if (code && !*st) return code;
+        /* SQLite reads up to a NUL and leaves what follows it. */
+        if (code || (next && *st) || rest == at) {
+            sqlite3_finalize(next);
+            *several = 1;
+            return SQLITE_OK;
+        }
+        if (next) *st = next;
+        at = rest;
+    }
+    return SQLITE_OK;
 }
 
-void vyrn_sqlite_done(sqlite3 *db, sqlite3_stmt *st) {
-    int kept = 0;
-    for (sqlite3_stmt *s = sqlite3_next_stmt(db, NULL); s; s = sqlite3_next_stmt(db, s)) kept++;
-    if (kept > KEPT) {
-        sqlite3_finalize(st);
-        return;
-    }
+void vyrn_sqlite_done(vyrn_statements *kept, sqlite3_stmt *st) {
     sqlite3_reset(st);
     sqlite3_clear_bindings(st);
+    if (kept->count == KEPT) sqlite3_finalize(taken(kept, 0));
+    kept->at[kept->count++] = st;
 }
 
 int vyrn_sqlite_text(sqlite3_stmt *st, int at, const uint8_t *text, int64_t length) {

@@ -19,15 +19,19 @@
 /// }
 /// ```
 
-import { assertEq } from "std/assert"
-import { Bell, cancel, join, sleep } from "std/task"
+import { assertEq, panic } from "std/assert"
+import { Deque } from "std/collections/deque"
+import { isSome } from "std/option"
+import { Bell, Undo, cancel, join, onTrap, settled, sleep } from "std/task"
+import { Duration } from "std/time/duration"
 
-/// A task that waits for a permit.
-type Turn = { number: Int64, bell: Bell }
+/// A task that waits for a permit, or that gave up the wait: then `left` is true.
+type Turn = { number: Int64, bell: Bell, left: Bool }
 
 /// The permits nobody holds, and who waits, the first one first. `newest` gives a permit to
-/// the task that came last.
-type Gate = { free: Int64, turns: Array<Turn>, newest: Bool }
+/// the task that came last. The numbers of `turns` ascend, and a task that waits stands at
+/// each end.
+type Gate = { free: Int64, turns: Deque<Turn>, newest: Bool }
 
 let mut gates: Array<Gate> = []
 let mut turnsGiven: Int64 = 0
@@ -36,37 +40,73 @@ let mut turnsGiven: Int64 = 0
 /// and a forked task may hold it.
 export type Permits = { gate: Int64 }
 
-/// One permit. Its release gives it back.
-export type Permit = { gate: Int64 }
+/// One permit. Its release gives it back, and so does a trap of the task that took it.
+export type Permit = { gate: Int64, undo: Undo }
 
 /// `n` permits.
 export fn permits(n: Int64 where value >= 1) -> Permits {
-    gates.push(Gate { free: n, turns: [], newest: false })
+    gates.push(Gate { free: n, turns: Deque.of([]), newest: false })
     return Permits { gate: gates.length - 1 }
 }
 
 /// `n` permits, which go to the task that came last. Requests whose clients left still
 /// wait, and they do not hold up one that comes after them.
 export to "std/password" fn permitsNewestFirst(n: Int64 where value >= 1) -> Permits {
-    gates.push(Gate { free: n, turns: [], newest: true })
+    gates.push(Gate { free: n, turns: Deque.of([]), newest: true })
     return Permits { gate: gates.length - 1 }
+}
+
+/// A permit of `gate` for the running task, which is free or was handed to it.
+fn granted(gate: Int64) -> Permit {
+    return Permit { gate: gate, undo: onTrap(_ -> giveBack(gate)) }
 }
 
 /// Hands a permit of `gate` to the task whose turn it is, or keeps it.
 fn giveBack(gate: Int64) {
-    if gates[gate].turns.length == 0 {
-        gates[gate].free = gates[gate].free + 1
-        return
+    let newest = gates[gate].newest
+    let next = if newest { gates[gate].turns.popBack() } else { gates[gate].turns.popFront() }
+    match next {
+        Some(turn) => turn.bell.ring(),
+        None => {
+            gates[gate].free = gates[gate].free + 1
+        }
     }
-    let left = gates[gate].turns.copy()
-    let next = if gates[gate].newest { left.length - 1 } else { 0 }
-    left[next].bell.ring()
-    gates[gate].turns = left.filter(t -> t.number != left[next].number)
+    trim(gate)
+}
+
+/// Takes the tasks that gave up off both ends of the queue.
+fn trim(gate: Int64) {
+    while gates[gate].turns.length > 0 && gates[gate].turns[0].left {
+        let _ = gates[gate].turns.popFront()
+    }
+    while gates[gate].turns.length > 0
+            && gates[gate].turns[gates[gate].turns.length - 1].left {
+        let _ = gates[gate].turns.popBack()
+    }
+}
+
+/// Where turn `number` stands in the queue of `gate`, or -1 once it was called.
+fn turnAt(gate: Int64, number: Int64) -> Int64 {
+    let mut from = 0
+    let mut to = gates[gate].turns.length
+    while from < to {
+        let mid = (from + to) / 2
+        if gates[gate].turns[mid].number < number {
+            from = mid + 1
+        } else {
+            to = mid
+        }
+    }
+    let here = from < gates[gate].turns.length && gates[gate].turns[from].number == number
+    return if here { from } else { -1 }
 }
 
 impl Owned for Permit {
     fn release(consume self) {
-        giveBack(self.gate)
+        // The task that took it may have passed it on before it trapped.
+        if self.undo.waits() {
+            giveBack(self.gate)
+        }
     }
 }
 
@@ -79,13 +119,13 @@ impl Owned for Waiting {
         if self.over {
             return
         }
-        let turns = gates[self.gate].turns.copy()
-        let rest = turns.filter(t -> t.number != self.number)
-        let handed = rest.length == turns.length
-        gates[self.gate].turns = rest
-        if handed {
+        let at = turnAt(self.gate, self.number)
+        if at < 0 {
             giveBack(self.gate)
+            return
         }
+        gates[self.gate].turns[at].left = true
+        trim(self.gate)
     }
 }
 
@@ -95,16 +135,53 @@ impl Permits {
         let gate = self.gate
         if gates[gate].free > 0 {
             gates[gate].free = gates[gate].free - 1
-            return Permit { gate: gate }
+            return granted(gate)
         }
         let bell = Bell.new()
-        turnsGiven = turnsGiven + 1
-        let mut turn = Waiting { gate: gate, number: turnsGiven, over: false }
-        gates[gate].turns.push(Turn { number: turn.number, bell: bell })
+        let mut turn = lineUp(gate, bell)
         await bell.wait()
         turn.over = true
-        return Permit { gate: gate }
+        return granted(gate)
     }
+}
+
+/// A place at the end of the queue of `gate`, whose turn rings `bell`.
+fn lineUp(gate: Int64, bell: Bell) -> Waiting {
+    turnsGiven = turnsGiven + 1
+    gates[gate].turns.pushBack(Turn { number: turnsGiven, bell: bell, left: false })
+    return Waiting { gate: gate, number: turnsGiven, over: false }
+}
+
+/// Rings `bell` after `limit`, unless this is released before.
+type Alarm = { task: Task<Bool> }
+
+impl Owned for Alarm {
+    fn release(consume self) {
+        cancel(consume self.task)
+    }
+}
+
+fn ringAfter(bell: Bell, limit: Duration) -> Bool {
+    await sleep(limit)
+    bell.ring()
+    return true
+}
+
+/// Waits for a permit of `p` as `take` does, or answers `None` after `limit`. The permit is
+/// the running task's, which `timeout` around a `fork` of `take` would make another's.
+export to "std/database/connection" fn takeWithin(p: Permits, limit: Duration) -> Option<Permit> {
+    if gates[p.gate].free > 0 {
+        return Some(await p.take())
+    }
+    let bell = Bell.new()
+    let mut turn = lineUp(p.gate, bell)
+    let alarm = Alarm { task: fork ringAfter(bell, limit) }
+    await bell.wait()
+    if turnAt(p.gate, turn.number) >= 0 {
+        return None
+    }
+    turn.over = true
+    return Some(granted(p.gate))
 }
 
 let mut busy: Int64 = 0
@@ -150,5 +227,72 @@ test "the newest task is the next one" {
         let _ = await join(t)
     }
     assertEq(order, "021")
+    assertEq(gates[p.gate].free, 1)
+}
+
+test "a task in the middle of the queue gives up its turn" {
+    order = ""
+    let p = permits(1)
+    let mut ts: Array<Task<Int64>> = []
+    for n in 0..5 {
+        ts.push(fork worked(p, n))
+    }
+    // The second of those that wait, then the first.
+    cancel(ts.swapRemove(2))
+    cancel(ts.swapRemove(1))
+    let mut sum = 0
+    for t in consume ts {
+        sum = sum + await join(t)
+    }
+    assertEq(order, "034")
+    assertEq(sum, 7)
+    assertEq(gates[p.gate].free, 1)
+    assertEq(gates[p.gate].turns.length, 0)
+}
+
+/// Traps while it holds a permit of `p`.
+fn trapping(p: Permits) -> Int64 {
+    let held = await p.take()
+    await sleep(Duration.millis(1))
+    panic("the task ends here")
+}
+
+test "a task that traps gives its permit back" {
+    order = ""
+    let p = permits(1)
+    let first = fork trapping(p)
+    let next = fork worked(p, 1)
+    assertEq(await settled(first) ?? -1, -1)
+    assertEq(await join(next), 1)
+    assertEq(gates[p.gate].free, 1)
+}
+
+let mut passed: Array<Permit> = []
+
+/// Takes a permit of `p`, leaves it to others, and traps.
+fn passing(p: Permits) -> Int64 {
+    passed.push(await p.take())
+    await sleep(Duration.millis(1))
+    panic("the task ends here")
+}
+
+test "a permit whose first task trapped is given back once" {
+    let p = permits(1)
+    let _ = await settled(fork passing(p))
+    passed.clear()
+    assertEq(gates[p.gate].free, 1)
+}
+
+test "a wait for a permit ends after its limit" {
+    let p = permits(1)
+    let held = await p.take()
+    let waiting = fork takeWithin(p, Duration.seconds(60))
+    let none = await takeWithin(p, Duration.millis(2))
+    assertEq(isSome(none), false)
+    drop held
+    let got = await join(waiting)
+    assertEq(isSome(got), true)
+    assertEq(gates[p.gate].turns.length, 0)
+    drop got
     assertEq(gates[p.gate].free, 1)
 }
