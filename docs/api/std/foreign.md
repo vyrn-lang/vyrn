@@ -18,9 +18,9 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
 
 Each call becomes one function with the name `ForeignCall.entry` and the C signature
 `const char* entry(unsigned char* memory, uint64_t* slots)`. `slots` holds the arguments, as
-many as `slots` of this module says, and takes the result in the first. An address in a slot
-counts from `memory`, except that of a `ForeignPointer`. The function answers NULL, or why the call
-cannot be made, which ends the program.
+many as `slots` of this module says, and after them the addresses that `Answer` asks for. An
+address in a slot counts from `memory`, except that of a `ForeignPointer`. The function answers
+NULL, or why the call cannot be made, which ends the program.
 
 ## FloatKind
 
@@ -74,8 +74,7 @@ type Scalar = { kind: ScalarKind }
 type LentText = {  }
 ```
 
-A String: its address and its length. It holds no NUL, and none stands after it. As a result
-it is the address in the process of a text that ends in a NUL, or 0.
+A String: its address and its length. Nothing says where it ends but the length.
 
 ## MaybeText
 
@@ -83,8 +82,15 @@ it is the address in the process of a text that ends in a NUL, or 0.
 type MaybeText = {  }
 ```
 
-An `Option<String>`: an address and a length. The text ends in a NUL, which the length
-counts, and `None` has the length 0.
+An `Option<String>`: 1 or 0 for `None`, then the address and the length.
+
+## MaybeScalar
+
+```vyrn
+type MaybeScalar = { kind: ScalarKind }
+```
+
+An `Option` of a scalar: 1 or 0 for `None`, then the scalar.
 
 ## Elements
 
@@ -108,46 +114,143 @@ A scalar or a record the function may change: its address.
 type Whole = { of: String }
 ```
 
-The library's record `of` by value: its address. As a result, it is written to the address in
-the slot after the arguments.
+The library's record `of` by value: its address.
 
 ## ForeignPointer
 
 ```vyrn
-type ForeignPointer = { of: String }
+type ForeignPointer = { of: String, maybe: Bool, written: Bool, given: Bool }
 ```
 
-A pointer to the library's type `of`, which takes one slot.
+A pointer to the library's type `of`, which takes one slot. With `maybe` it may be NULL. With
+`written` the function may change the value behind it, and with `given` the value is the
+library's from now on.
 
 ## PointerPlace
 
 ```vyrn
-type PointerPlace = { of: String }
+type PointerPlace = { of: String, maybe: Bool }
 ```
 
-A pointer to the library's type `of` that the function may change: the address of 8 bytes that
-hold it.
+A pointer to the library's type `of` that the function may replace by another: the address of
+8 bytes that hold it. With `maybe` it may be NULL, before the call and after.
 
 ## Argument
 
 ```vyrn
-type Argument = Scalar | LentText | MaybeText | Elements | Place | Whole | ForeignPointer | PointerPlace
+type Argument = Scalar | LentText | MaybeText | MaybeScalar | Elements | Place | Whole | ForeignPointer | PointerPlace
 ```
 
 How an argument crosses.
 
+## ReturnedPointer
+
+```vyrn
+type ReturnedPointer = { of: String, owned: Bool }
+```
+
+A pointer to the library's type `of`, never NULL. With `owned` it is the program's, which ends
+it with a `Release`.
+
+## KeptText
+
+```vyrn
+type KeptText = {  }
+```
+
+A text in the library's memory, written as `KeptElements` is.
+
+## KeptElements
+
+```vyrn
+type KeptElements = { kind: PlaceKind }
+```
+
+An array in the library's memory, as five numbers of 64 bits: the address of its elements, how
+many they are, how many bytes they take, the address of the function that gives the memory back
+to the library, and a number for it. The program copies the elements and then calls
+`void give(void* address, uint64_t count, uint64_t number)`, unless its address is 0.
+
+## Returned
+
+```vyrn
+type Returned = Nothing | Scalar | Whole | ReturnedPointer | KeptText | KeptElements
+```
+
+A value that a library hands back.
+
+## Always
+
+```vyrn
+type Always = { of: Returned }
+```
+
+A result of one kind. A `Scalar` and a `ReturnedPointer` go in slot 0. The slot after the
+arguments holds the address to write any other to.
+
+## Maybe
+
+```vyrn
+type Maybe = { of: Returned }
+```
+
+An `Option`: slot 0 takes 1, or 0 for `None`. The slot after the arguments holds the address to
+write `of` to, if it is not `Nothing`.
+
+## Either
+
+```vyrn
+type Either = { ok: Returned, err: Returned }
+```
+
+A `Result`: slot 0 takes 1 for `Ok`, or 0 for `Err`. The slots after the arguments hold the
+address to write `ok` to and then the one for `err`, each if it is not `Nothing`.
+
 ## Answer
 
 ```vyrn
-type Answer = Nothing | Scalar | LentText | Whole | ForeignPointer
+type Answer = Always | Maybe | Either
 ```
 
 How a result crosses.
 
+## FreeFunction
+
+```vyrn
+type FreeFunction = { name: String }
+```
+
+A function of the library.
+
+## MemberFunction
+
+```vyrn
+type MemberFunction = { name: String, of: String }
+```
+
+The function `name` of the library's type `of`. If it takes a value of it, that is the first
+argument.
+
+## Release
+
+```vyrn
+type Release = { of: String }
+```
+
+What ends a value of the library's type `of`, the one argument.
+
+## Callee
+
+```vyrn
+type Callee = FreeFunction | MemberFunction | Release
+```
+
+What a call reaches.
+
 ## ForeignCall
 
 ```vyrn
-type ForeignCall = { name: String, entry: String, file: String, line: Int64, args: Array<Argument>, result: Answer }
+type ForeignCall = { callee: Callee, entry: String, file: String, line: Int64, args: Array<Argument>, result: Answer }
 ```
 
 A function the program calls, declared at `line` of `file`.
@@ -155,11 +258,11 @@ A function the program calls, declared at `line` of `file`.
 ## Member
 
 ```vyrn
-type Member = { path: String, kind: ScalarKind, at: Int64, count: Int64 }
+type Member = { name: String, kind: PlaceKind, at: Int64, count: Int64 }
 ```
 
-A scalar in a record, `at` bytes after its start: `count` of them one after the other, or one.
-`path` leads to it, as in `body.mass`.
+The field `name` of a record, `at` bytes after its start: a fixed array of `count`, or no array
+if that is 0.
 
 ## Shape
 
@@ -167,7 +270,7 @@ A scalar in a record, `at` bytes after its start: `count` of them one after the 
 type Shape = { name: String, file: String, line: Int64, size: Int64, members: Array<Member> }
 ```
 
-A record the program declares at `line` of `file` and a library takes: where its parts stand
+A record the program declares at `line` of `file` and a library takes: where its fields stand
 in the program's memory. The module that builds the library has to check that the library
 puts them there too.
 
@@ -182,23 +285,46 @@ A key of the library in `vyrn.json` with its strings. A relative path in it star
 ## ForeignLibrary
 
 ```vyrn
-type ForeignLibrary = { name: String, host: String, settings: Array<Setting>, records: Array<Shape>, calls: Array<ForeignCall> }
+type ForeignLibrary = { name: String, host: String, project: String, settings: Array<Setting>, records: Array<Shape>, calls: Array<ForeignCall> }
 ```
 
-A library and the functions of it that the program calls. `host` is the system the program is
-built for: `linux`, `macos` or `windows`.
+A library and the functions of it that the program calls. A record stands after those that its
+fields hold. `host` is the system the program is
+built for: `linux`, `macos` or `windows`. `project` is the folder of the project that is built.
+
+## WrittenFile
+
+```vyrn
+type WrittenFile = { name: String, text: String }
+```
+
+A file that stands in `inputFolder` when the tool runs, such as `src/lib.rs`.
+
+A line of `text` that starts with `//@ ` and goes on with a file and a line, as in
+`//@ main.vyrn:12`, says what the lines after it were written for. What the tool says of them
+is then said of that line.
+
+## KeptFile
+
+```vyrn
+type KeptFile = { name: String, path: String }
+```
+
+A file that the tool writes to `inputFolder` and the project keeps at `path`. A later build
+finds it there again, also on another machine.
 
 ## BuildStep
 
 ```vyrn
-type BuildStep = { tool: String, args: Array<String>, kind: String, text: String }
+type BuildStep = { tool: String, args: Array<String>, offline: Array<String>, files: Array<WrittenFile>, kept: Array<KeptFile> }
 ```
 
 One run of the program `tool` with `args`, which writes an object file or a static library.
 
-In `args`, `outputFile` stands for the path to write. `inputFile` stands for a file that holds
-`text`, its name ending in `.` and `kind`. `usedFiles` stands for a file to list what the tool
-read, as `make` takes it: with it, the step runs again only if one of those files changed.
+In `args`, `outputFile` stands for the path to write, `inputFolder` for the folder of `files`
+and `sharedFolder` for one that all steps of the tool share. `usedFiles` stands for a file to
+list what the tool read, as `make` takes it: with it, the step runs again only if one of those
+files changed. `offline` are more arguments for a build that may not use the network.
 
 ## outputFile
 
@@ -206,15 +332,15 @@ read, as `make` takes it: with it, the step runs again only if one of those file
 fn outputFile() -> String
 ```
 
-The word of `BuildStep.args` for the file the step writes.
+What stands in `BuildStep.args` for the file the step writes.
 
-## inputFile
+## inputFolder
 
 ```vyrn
-fn inputFile() -> String
+fn inputFolder() -> String
 ```
 
-The word of `BuildStep.args` for the file that holds `BuildStep.text`.
+What stands in `BuildStep.args` for the folder that holds `BuildStep.files`.
 
 ## usedFiles
 
@@ -222,7 +348,15 @@ The word of `BuildStep.args` for the file that holds `BuildStep.text`.
 fn usedFiles() -> String
 ```
 
-The word of `BuildStep.args` for the file that lists what the tool read.
+What stands in `BuildStep.args` for the file that lists what the tool read.
+
+## sharedFolder
+
+```vyrn
+fn sharedFolder() -> String
+```
+
+What stands in `BuildStep.args` for a folder that every step of the tool shares and that stays.
 
 ## slots
 
@@ -240,6 +374,14 @@ fn under(folder: String, path: String) -> String
 
 The path `path` of a setting whose folder is `folder`.
 
+## named
+
+```vyrn
+fn named(c: Callee) -> String
+```
+
+The name of what `c` reaches, as the program spells it.
+
 ## built
 
 ```vyrn
@@ -256,3 +398,11 @@ fn refusedLibrary(why: String) -> Translation
 ```
 
 Refuses the library because of `why`, a sentence with no full stop.
+
+## refusedAt
+
+```vyrn
+fn refusedAt(file: String, line: Int64, why: String) -> Translation
+```
+
+Refuses the declaration at `line` of `file` because of `why`, a sentence with no full stop.

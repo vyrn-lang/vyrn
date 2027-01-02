@@ -21,7 +21,7 @@ import {
     ForeignLibrary,
     ForeignPointer,
     FreeFunction,
-    inputFile,
+    inputFolder,
     KeptElements,
     KeptText,
     LentText,
@@ -48,6 +48,7 @@ import {
     under,
     usedFiles,
     Whole,
+    WrittenFile,
 } from "std/foreign"
 import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
 
@@ -124,7 +125,7 @@ fn steps(
     }
     let calls = String.join(lib.records.map(checked)) + String.join(lib.calls.map(written))
     let mut each = [
-        compiled(lib.host, joined(search, strict()), inputFile(), "\{head}\{calls}"),
+        compiled(lib.host, joined(search, strict()), inputFolder() + "/calls.c", "\{head}\{calls}"),
     ]
     for s in sources {
         each.push(compiled(lib.host, search, s, ""))
@@ -157,7 +158,7 @@ fn foreign(c: ForeignCall) -> Option<String> {
     let plain = "`\{name}` returns an Option of a value that is no pointer, and C has none"
     return match back {
         KeptText => None,
-        ReturnedPointer(_) => None,
+        ReturnedPointer(_, _) => None,
         KeptElements(kind) => if isByte(kind) { None } else { Some(array) },
         Nothing => if maybe { Some(plain) } else { None },
         Scalar(_) => if maybe { Some(plain) } else { None },
@@ -188,7 +189,7 @@ fn paths(s: Setting) -> Array<String> {
     return s.values.map(p -> under(s.folder, p))
 }
 
-/// The step that compiles `input`, or `text` if that is `inputFile`.
+/// The step that compiles `input`, or `text` if that is not empty.
 ///
 /// The object is position-independent, so one serves the program and the library `vyrn run` loads.
 fn compiled(host: String, flags: Array<String>, input: String, text: String) -> BuildStep {
@@ -197,8 +198,9 @@ fn compiled(host: String, flags: Array<String>, input: String, text: String) -> 
     return BuildStep {
         tool: "clang",
         args: joined(joined(["-O2", "-ffp-contract=off"], here), joined(flags, files)),
-        kind: "c",
-        text: text.copy(),
+        offline: [],
+        files: if text == "" { [] } else { [WrittenFile { name: "calls.c", text: text.copy() }] },
+        kept: [],
     }
 }
 
@@ -290,7 +292,7 @@ fn answered(c: ForeignCall, call: String, copied: Bool, slot: Int64) -> (String,
             ""
         ),
         Whole(of) => ("*(\{of}*)(m + (size_t)s[\{slot}]) = \{call}", "", ""),
-        ReturnedPointer(of) => (
+        ReturnedPointer(of, _) => (
             "const \{of}* r = \{call}",
             "",
             if maybe {

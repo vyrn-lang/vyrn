@@ -12,10 +12,9 @@
 //! that `vyrn.json` names for the library (`std/foreign`), and adds its answers
 //! as the section [`BUILT`].
 
-use std::collections::HashSet;
 use std::fmt::Write;
 
-use vyrn_frontend::ast::{Arg, Expr, Function, Id, Param, Type};
+use vyrn_frontend::ast::{Arg, Expr, Function, Id, Param, Program, Type};
 use vyrn_frontend::foreign::{Answer, Back, Callee, Foreign, Form};
 use vyrn_frontend::layout;
 use vyrn_frontend::manifest::Library;
@@ -47,8 +46,6 @@ pub struct Row {
     callee: Vec<String>,
     /// How each argument crosses, and then the result ([`word`]).
     forms: Vec<String>,
-    /// The records it takes and answers ([`lay_out`]).
-    records: Vec<Vec<String>>,
 }
 
 /// The name of the function at `k` of the rows.
@@ -105,6 +102,21 @@ fn lay_out(out: &mut Vec<Vec<String>>, name: &str, ty: &Type, types: &dyn Decls)
     out.push(words);
 }
 
+/// The records of `library` that the modules of `program` that `of` takes declare, each after those its fields hold, in the words
+/// of [`lay_out`]. Code of the library that no call names may use one too.
+pub fn records(library: &str, program: &Program, of: impl Fn(&str) -> bool) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    let types = &program.type_decls;
+    for t in (types.iter()).filter(|t| t.library.as_deref() == Some(library)) {
+        if !of(t.module.as_deref().unwrap_or_default()) {
+            continue;
+        }
+        let ty = Type::Named(t.name.as_str().into());
+        lay_out(&mut out, t.written(), &ty, types);
+    }
+    out
+}
+
 /// The `Shape` of `std/foreign` that [`lay_out`] wrote.
 fn shape_expr(words: &[String], root: &str) -> Expr {
     let number = |w: &str| Expr::int(w.parse().unwrap_or_default());
@@ -149,7 +161,10 @@ fn word(ty: &Type, form: &Form) -> Option<String> {
         Form::Out(of) => format!("Place {}", kind(ty, of)),
         Form::Record(r) => format!("Whole {r}"),
         Form::Pointer(p) => {
-            format!("ForeignPointer {} {} {} {}", p.of, p.maybe, p.writes, p.given)
+            format!(
+                "ForeignPointer {} {} {} {}",
+                p.of, p.maybe, p.writes, p.given
+            )
         }
         Form::PointerOut { of, maybe } => format!("PointerPlace {of} {maybe}"),
     })
@@ -178,7 +193,7 @@ fn back_word(back: &Back, ty: &Type) -> String {
     match back {
         Back::Nothing => "Nothing".into(),
         Back::Value => format!("Scalar {}", scalar(ty)),
-        Back::Pointer(t) => format!("ReturnedPointer {t}"),
+        Back::Pointer { of, owned } => format!("ReturnedPointer {of} {owned}"),
         Back::Record(r) => format!("Whole {r}"),
         Back::Text => "KeptText".into(),
         Back::Elements(Some(r)) => format!("KeptElements record:{r}"),
@@ -191,7 +206,7 @@ fn back_word(back: &Back, ty: &Type) -> String {
 fn answer_words(answer: &Answer, ret: &Type, places: &[Param]) -> String {
     let mut places = places.iter();
     let mut part = |b: &Back| {
-        let direct = matches!(answer, Answer::Always(Back::Value | Back::Pointer(_)));
+        let direct = matches!(answer, Answer::Always(Back::Value | Back::Pointer { .. }));
         let ty = match direct || *b == Back::Nothing {
             true => ret,
             false => back_of(b, &places.next().expect("each part has a place").ty),
@@ -212,7 +227,11 @@ fn form_expr(word: &str) -> Expr {
     let head = parts.next().unwrap_or_default();
     let of: Vec<Expr> = parts.map(form_expr).collect();
     if !of.is_empty() {
-        let names = if of.len() == 1 { &["of"][..] } else { &["ok", "err"] };
+        let names = if of.len() == 1 {
+            &["of"][..]
+        } else {
+            &["ok", "err"]
+        };
         return record(head, names.iter().copied().zip(of).collect());
     }
     let mut words = head.split(' ');
@@ -220,7 +239,8 @@ fn form_expr(word: &str) -> Expr {
     let fields: &[&str] = match name {
         "ForeignPointer" => &["of", "maybe", "written", "given"],
         "PointerPlace" => &["of", "maybe"],
-        "ReturnedPointer" | "Whole" => &["of"],
+        "ReturnedPointer" => &["of", "owned"],
+        "Whole" => &["of"],
         _ => &["kind", "written"],
     };
     let value = |(f, w): (&&'static str, &str)| {
@@ -269,7 +289,7 @@ fn file<'a>(module: &'a str, root: &'a str) -> &'a str {
 }
 
 /// The part of [`SECTION`] that says what the import of `f` calls.
-pub fn row(f: &Function, c: &Foreign, types: &dyn Decls) -> Vec<u8> {
+pub fn row(f: &Function, c: &Foreign) -> Vec<u8> {
     let module = f.module.as_ref().map(|m| m.to_string()).unwrap_or_default();
     let args = f.params.iter().zip(&c.args);
     let mut words: Vec<String> = (args.clone().enumerate())
@@ -286,17 +306,6 @@ pub fn row(f: &Function, c: &Foreign, types: &dyn Decls) -> Vec<u8> {
         Callee::Member { of, name } => vec!["MemberFunction".into(), name.clone(), of.clone()],
         Callee::Release(of) => vec!["Release".into(), of.clone()],
     };
-    let mut records: Vec<Vec<String>> = Vec::new();
-    for (p, form) in args {
-        if let Form::Elements { of: Some(r), .. } | Form::Out(Some(r)) | Form::Record(r) = form {
-            lay_out(&mut records, r, element(&p.ty).unwrap_or(&p.ty), types);
-        }
-    }
-    for (p, back) in places.iter().zip(c.ret.places()) {
-        if let Back::Record(r) | Back::Elements(Some(r)) = back {
-            lay_out(&mut records, r, back_of(back, &p.ty), types);
-        }
-    }
     let mut out = String::new();
     for p in [
         &c.library,
@@ -308,8 +317,6 @@ pub fn row(f: &Function, c: &Foreign, types: &dyn Decls) -> Vec<u8> {
     }
     parts(&mut out, &callee);
     parts(&mut out, &words);
-    part(&mut out, &records.len().to_string());
-    records.iter().for_each(|r| parts(&mut out, r));
     out.into_bytes()
 }
 
@@ -358,16 +365,19 @@ pub fn rows(payload: &str) -> Option<Vec<Row>> {
             line: p.one()?.parse().ok()?,
             callee: p.many()?,
             forms: p.many()?,
-            records: (0..p.one()?.parse().ok()?)
-                .map(|_| p.many())
-                .collect::<Option<_>>()?,
         })
     })
 }
 
 /// The `ForeignLibrary` of `std/foreign` for `lib` and the functions of it in `calls`, each with
-/// its place in the module's rows. `root` is the program's root file.
-pub fn library_expr(lib: &Library, calls: &[(usize, &Row)], root: &str) -> Expr {
+/// its place in the module's rows. `root` is the program's root file, and `project` the folder of
+/// its project.
+pub fn library_expr(
+    lib: &Library,
+    calls: &[(usize, &Row)],
+    records: &[Vec<String>],
+    (root, project): (&str, &str),
+) -> Expr {
     let text = |s: &str| Expr::Str(s.into(), Id::NEW);
     let settings = lib.settings.iter().map(|s| {
         record(
@@ -379,10 +389,6 @@ pub fn library_expr(lib: &Library, calls: &[(usize, &Row)], root: &str) -> Expr 
             ],
         )
     });
-    let mut records: Vec<&Vec<String>> = calls.iter().flat_map(|(_, r)| &r.records).collect();
-    // A record stands after those its fields hold, and each once.
-    let mut seen = HashSet::new();
-    records.retain(|r| seen.insert(r.as_slice()));
     let calls = calls.iter().map(|(k, r)| {
         let (result, args) = r.forms.split_last().expect("a row ends with its result");
         record(
@@ -402,11 +408,9 @@ pub fn library_expr(lib: &Library, calls: &[(usize, &Row)], root: &str) -> Expr 
         vec![
             ("name", text(&lib.name)),
             ("host", text(std::env::consts::OS)),
+            ("project", text(project)),
             ("settings", list(settings)),
-            (
-                "records",
-                list(records.into_iter().map(|r| shape_expr(r, root))),
-            ),
+            ("records", list(records.iter().map(|r| shape_expr(r, root)))),
             ("calls", list(calls)),
         ],
     )
@@ -416,9 +420,13 @@ pub fn library_expr(lib: &Library, calls: &[(usize, &Row)], root: &str) -> Expr 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     pub tool: String,
-    pub kind: String,
-    pub text: String,
     pub args: Vec<String>,
+    /// More arguments for a build that may not use the network.
+    pub offline: Vec<String>,
+    /// The files written for the tool, each a name and the text.
+    pub files: Vec<(String, String)>,
+    /// The files that the tool writes and the project keeps, each a name and the path there.
+    pub kept: Vec<(String, String)>,
 }
 
 /// How a library is built: its steps, and what the linker takes.
@@ -447,6 +455,12 @@ pub fn built_part(library: &str, answer: &str) -> Result<String, String> {
     }
 }
 
+/// The names and values of a list that holds one after the other.
+fn pairs(items: Vec<String>) -> Vec<(String, String)> {
+    let mut items = items.into_iter();
+    std::iter::from_fn(|| Some((items.next()?, items.next()?))).collect()
+}
+
 /// The libraries of a [`BUILT`] payload; `None` when it is none.
 pub fn built(payload: &str) -> Option<Vec<Built>> {
     Parts(payload).all(|p| {
@@ -459,9 +473,10 @@ pub fn built(payload: &str) -> Option<Vec<Built>> {
             }
             steps.push(Step {
                 tool,
-                kind: p.one()?.into(),
-                text: p.one()?.into(),
                 args: p.many()?,
+                offline: p.many()?,
+                files: pairs(p.many()?),
+                kept: pairs(p.many()?),
             });
         }
         let link = p.many()?;

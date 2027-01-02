@@ -1,0 +1,523 @@
+/// Builds the Rust crates that `vyrn.json` names, and calls their functions.
+///
+/// It writes one Rust function per call and a package that holds them, and Cargo fetches the crate
+/// and builds both. So rustc holds each declaration to the crate, at the declaration's line.
+///
+/// A name follows the style of each language: `isMatch` calls `is_match`, and the field `maxSpeed`
+/// of a record is `max_speed`. A type keeps its name.
+
+import { readFile } from "std/files"
+import {
+    Always,
+    Argument,
+    BuildStep,
+    built,
+    Either,
+    Elements,
+    FloatKind,
+    ForeignCall,
+    ForeignLibrary,
+    ForeignPointer,
+    FreeFunction,
+    inputFolder,
+    KeptElements,
+    KeptFile,
+    KeptText,
+    LentText,
+    Maybe,
+    MaybeScalar,
+    MaybeText,
+    Member,
+    MemberFunction,
+    named,
+    Nothing,
+    outputFile,
+    Place,
+    PlaceKind,
+    PointerPlace,
+    RecordKind,
+    refusedAt,
+    refusedLibrary,
+    Release,
+    Returned,
+    ReturnedPointer,
+    Scalar,
+    ScalarKind,
+    Shape,
+    sharedFolder,
+    slots,
+    under,
+    usedFiles,
+    Whole,
+    WrittenFile,
+} from "std/foreign"
+import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
+import { stringFromBytes } from "std/text"
+
+/// The crates and files of a library, as the code and the package name them.
+type Parts = {
+    crates: String,
+    /// The `use` lines of the calls.
+    uses: String,
+    /// The `use` lines of the key `use`, which also hold for the records.
+    named: String,
+    modules: String,
+    features: Array<String>,
+    link: Array<String>,
+    /// Whether a crate is a folder, whose files only Cargo knows.
+    local: Bool,
+}
+
+/// Writes the Rust that calls `lib` and builds it with its crates.
+///
+/// The keys it reads, each a string or an array of strings:
+///
+/// - `crate`: the crates, each as `regex@1.13` or, for a folder, as `mine@./rust`
+/// - `sources`: Rust files of the project, whose public items the program can call too
+/// - `use`: more paths to use, such as `regex::bytes::Regex`; the public items at the top of each
+///   crate are there without one
+/// - `features`: features of the first crate, or of another one as in `tokio/net`
+/// - `link`: the system's libraries, as `-l` takes them
+export gen fn library(lib: ForeignLibrary) -> Translation {
+    let mut p = Parts {
+        crates: "",
+        uses: "",
+        named: "",
+        modules: "",
+        features: [],
+        link: [],
+        local: false,
+    }
+    let mut first = ""
+    for s in lib.settings {
+        match s.name {
+            "crate" => {
+                for c in s.values {
+                    let words = c.split("@")
+                    let name = words[0].copy()
+                    let of = if words.length == 2 { words[1].copy() } else { "" }
+                    if of == "" {
+                        return refusedLibrary(
+                            "`crate` names `\{c}` with no version: write `\{name}@1.0`, or `\{name}@./folder`",
+                        )
+                    }
+                    if first == "" { first = name.copy() }
+                    let folder = of.startsWith(".") || of.startsWith("/")
+                    p.local = p.local || folder
+                    let from = if folder { "path = \{quoted(under(s.folder, of))}" } else {
+                        "version = \{quoted(of)}"
+                    }
+                    p.crates = "\{p.crates}\{name} = { \{from} }\n"
+                    p.uses = "\{p.uses}use ::\{name.replace("-", "_")}::*;\n"
+                }
+            }
+            "sources" => {
+                for f in s.values {
+                    let name = moduleOf(f)
+                    p.modules =
+                        "\{p.modules}#[path = \{quoted(under(s.folder, f))}]\npub mod \{name};\n"
+                    p.uses = "\{p.uses}use crate::\{name}::*;\n"
+                }
+            }
+            "use" => {
+                for u in s.values { p.named = "\{p.named}#[allow(unused_imports)] use \{u};\n" }
+            }
+            "features" => { p.features = s.values.copy() }
+            "link" => { p.link = s.values.map(l -> "-l\{l}") }
+            _ => {
+                return refusedLibrary(
+                    "`\{s.name}` is no key of a Rust library (crate, sources, use, features, link)",
+                )
+            }
+        }
+    }
+    let mut on: Array<String> = []
+    for f in p.features {
+        on.push(quoted(if f.contains("/") { f.copy() } else { "\{first}/\{f}" }))
+    }
+    for c in lib.calls {
+        if let Some(why) = refused(c) {
+            return refusedAt(c.file, c.line, why)
+        }
+    }
+    return match readFile("std/foreign/rust.rs") {
+        Ok(helpers) => steps(lib, p, String.join(on, ", "), helpers),
+        Err(e) => refusedLibrary("its helpers cannot be read: \{e}"),
+    }
+}
+
+/// The step that builds the package of `lib`, whose features are `on`.
+fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String) -> Translation {
+    let package = """
+        [package]
+        name = "vyrn-\{lib.name}"
+        version = "0.0.0"
+        edition = "2024"
+
+        [lib]
+        crate-type = ["staticlib"]
+
+        [features]
+        default = [\{on}]
+
+        [dependencies]
+        \{p.crates}
+        [profile.release]
+        panic = "unwind"
+
+        [workspace]
+        """
+    // A name in the inner block hides one in the outer: a record is the crate's if it has one of
+    // that name, and otherwise the one written here. In another record it is the crate's only if
+    // `use` names it.
+    let mut theirs = ""
+    let mut own = ""
+    for r in lib.records {
+        let of = names(p.named, r.name)
+        let plain = !r.members.any(m -> names(theirs, placed(m.kind)))
+        if of || !plain { theirs = "\{theirs} \{r.name}" }
+        if !of { own = own + declared(r, plain) }
+    }
+    let code = """
+        mod vyrn;
+        \{p.modules}\{p.named}\{own}
+        #[allow(warnings)]
+        const _: () = {
+        use crate::*;
+        const _: () = {
+        \{p.uses}\{p.named}
+        \{String.join(lib.records.map(checked))}\{String.join(lib.calls.map(written))}
+        };
+        };
+
+        """
+    let mut args = [
+        "rustc",
+        "--release",
+        "--quiet",
+        "--message-format",
+        "short",
+        "--manifest-path",
+        inputFolder() + "/Cargo.toml",
+        "--target-dir",
+        sharedFolder(),
+        "--",
+        "--emit",
+        "link=\{outputFile()}",
+    ]
+    if !p.local {
+        args.push("--emit")
+        args.push("dep-info=\{usedFiles()}")
+    }
+    let step = BuildStep {
+        tool: "cargo",
+        args: args,
+        offline: ["--offline"],
+        files: [
+            WrittenFile { name: "Cargo.toml", text: package },
+            WrittenFile { name: "src/vyrn.rs", text: helpers.copy() },
+            WrittenFile { name: "src/lib.rs", text: code },
+        ],
+        kept: if p.crates == "" { [] } else {
+            [KeptFile { name: "Cargo.lock", path: "\{lib.project}/\{lib.name}.cargo.lock" }]
+        },
+    }
+    let mut link = p.link.copy()
+    for l in system(lib.host) {
+        link.push(l.copy())
+    }
+    return built([step], link)
+}
+
+/// Whether `name` stands in `code` as a word.
+fn names(code: String, name: String) -> Bool {
+    let mut plain = code.copy()
+    for mark in ["::", "{", "}", ",", ";", "\n"] { plain = plain.replace(mark, " ") }
+    return plain.split(" ").any(w -> w == name)
+}
+
+/// What the standard library of Rust needs from the system `host`, and what leaves the code out
+/// that no call reaches.
+fn system(host: String) -> Array<String> {
+    return match host {
+        "windows" => [
+            "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-ladvapi32", "-lbcrypt",
+        ],
+        "macos" => [
+            "-Wl,-dead_strip",
+            "-lSystem",
+            "-liconv",
+            "-framework",
+            "CoreFoundation",
+            "-framework",
+            "Security",
+        ],
+        _ => ["-Wl,--gc-sections", "-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"],
+    }
+}
+
+fn last(words: Array<String>) -> String {
+    return if words.length == 0 { "" } else { words[words.length - 1].copy() }
+}
+
+/// The module that the file `path` becomes: its name without the ending.
+fn moduleOf(path: String) -> String {
+    let file = last(path.replace("\\", "/").split("/"))
+    return file.split(".")[0].replace("-", "_")
+}
+
+/// Why no Rust function is such as `c` declares, if none is.
+fn refused(c: ForeignCall) -> Option<String> {
+    for a in c.args {
+        if let PointerPlace(of, _) = a {
+            return Some(
+                "`\{named(c.callee)}` may replace a `\{of}`, and Rust changes it in place: declare `extern \"..\" impl \{of}`, and take `modify \{of}`",
+            )
+        }
+    }
+    return match c.result {
+        Always(of) => unowned(of),
+        Maybe(of) => unowned(of),
+        Either(ok, err) => if unowned(ok) == None { unowned(err) } else { unowned(ok) },
+    }
+}
+
+fn unowned(r: Returned) -> Option<String> {
+    if let ReturnedPointer(of, owned) = r {
+        if !owned {
+            return Some(
+                "nothing releases the `\{of}` that Rust returns: declare its functions in `extern \"..\" impl \{of} { .. }`, which may be empty",
+            )
+        }
+    }
+    return None
+}
+
+/// The record `r` as a struct of Rust, which is copied and compared if it is `plain`: if it
+/// holds no struct of a crate.
+fn declared(r: Shape, plain: Bool) -> String {
+    let derived = if plain { "#[derive(Clone, Copy, Debug, PartialEq)] " } else { "" }
+    let fields = String.join(r.members.map(m -> "pub \{snake(m.name)}: \{typed(m)}, "))
+    return """
+        //@ \{r.file}:\{r.line}
+        #[repr(C)] \{derived}pub struct \{r.name} { \{fields}}
+
+        """
+}
+
+fn typed(m: Member) -> String {
+    let one = placed(m.kind)
+    return if m.count == 0 { one } else { "[\{one}; \{m.count}]" }
+}
+
+/// The code that compiles only if the struct of the name of `r` has the fields of `r`, where `r`
+/// has them.
+fn checked(r: Shape) -> String {
+    let mut types = ""
+    let mut checks = ""
+    let mut all = ""
+    for m in r.members {
+        let name = snake(m.name)
+        let ty = typed(m)
+        all = "\{all}\{name}: _, "
+        types = "\{types}let _: &\{ty} = &r.\{name}; "
+        checks = "\{checks}assert!(::core::mem::offset_of!(\{r.name}, \{name}) == \{m.at}, \"Rust puts the field \{name} of \{r.name} in another place: give the struct #[repr(C)], or declare its fields in Rust's order\"); "
+    }
+    return """
+        //@ \{r.file}:\{r.line}
+        const _: () = { const fn same(r: &\{r.name}) { let \{r.name} { \{all}} = r; \{types}} let _ = same as fn(&\{r.name}); \{checks}assert!(::core::mem::size_of::<\{r.name}>() == \{r.size}, "\{r.name} has another size in Rust"); assert!(!::core::mem::needs_drop::<\{r.name}>(), "Rust ends a \{r.name}, and Vyrn copies a record: declare it as a type, with its functions in an impl"); };
+
+        """
+}
+
+/// A call as its arguments are read: the lines before it and the arguments.
+type Body = { before: String, args: Array<String> }
+
+/// The function of the call `c`.
+fn written(c: ForeignCall) -> String {
+    let mut b = Body { before: "", args: [] }
+    let mut slot = 0
+    for a in c.args {
+        b.arg(a, slot)
+        slot = slot + slots(a)
+    }
+    let args = String.join(b.args, ", ")
+    let call = match c.callee {
+        FreeFunction(name) => "\{snake(name)}(\{args})",
+        MemberFunction(name, of) => "\{of}::\{snake(name)}(\{args})",
+        Release(_) => "::core::mem::drop(\{args})",
+    }
+    return """
+        //@ \{c.file}:\{c.line}
+        #[unsafe(no_mangle)] pub unsafe extern "C" fn \{c.entry}(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { crate::vyrn::guard(\{quoted(named(c.callee))}, || unsafe { let call = crate::vyrn::Call;
+        \{b.before}\{answered(c, call, slot)}
+        }) }
+
+        """
+}
+
+/// The statements that make the `call` of `c` and hand its result back. `slot` follows those of
+/// the arguments.
+fn answered(c: ForeignCall, call: String, slot: Int64) -> String {
+    return match c.result {
+        Always(of) => match of {
+            Scalar(kind) => "let r: \{spelled(kind)} = crate::vyrn::Fits::fit(\{call}); *s = \{bits(kind, "r")};",
+            ReturnedPointer(t, _) => "let r: \{t} = \{call}; *s = crate::vyrn::hold(r);",
+            Nothing => "let r: () = \{call};",
+            Whole(_) => put(of, call, slot, false),
+            KeptText => put(of, call, slot, false),
+            KeptElements(_) => put(of, call, slot, false),
+        },
+        Maybe(of) => "let r: ::core::option::Option<_> = \{call}; if let ::core::option::Option::Some(v) = r { \{put(of, "v", slot, false)} *s = 1; } else { *s = 0; }",
+        Either(ok, err) => "let r: ::core::result::Result<_, _> = \{call}; match r { ::core::result::Result::Ok(v) => { \{put(ok, "v", slot, false)} *s = 1; } ::core::result::Result::Err(v) => { \{put(err, "v", slot + if isNothing(ok) { 0 } else { 1 }, true)} *s = 0; } }",
+    }
+}
+
+fn isNothing(r: Returned) -> Bool {
+    return match r {
+        Nothing => true,
+        Scalar(_) => false,
+        ReturnedPointer(_, _) => false,
+        Whole(_) => false,
+        KeptText => false,
+        KeptElements(_) => false,
+    }
+}
+
+/// Writes the value `v` of Rust to the place that slot `k` names. Any `error` has a text, and
+/// another value only if it is one.
+fn put(r: Returned, v: String, k: Int64, error: Bool) -> String {
+    let (ty, value) = match r {
+        Nothing => ("", ""),
+        Scalar(kind) => (spelled(kind), "crate::vyrn::Fits::fit(\{v})"),
+        ReturnedPointer(t, _) => ("u64", "{ let t: \{t} = \{v}; crate::vyrn::hold(t) }"),
+        Whole(t) => (t.copy(), v.copy()),
+        KeptText => (
+            "crate::vyrn::Kept",
+            "crate::vyrn::\{if error { "shown" } else { "said" }}(\{v})"
+        ),
+        KeptElements(kind) => (
+            "crate::vyrn::Kept",
+            "crate::vyrn::list::<\{placed(kind)}, _>(\{v})"
+        ),
+    }
+    return if ty == "" {
+        "let _: () = \{v};"
+    } else {
+        "crate::vyrn::at::<\{ty}>(m, s, \{k}).write(\{value});"
+    }
+}
+
+impl Body {
+    /// Adds the argument `a`, which begins at slot `s`.
+    fn arg(modify self, a: Argument, s: Int64) {
+        let i = self.args.length
+        let value = match a {
+            Scalar(kind) => scalar(kind, s),
+            LentText => "crate::vyrn::text(&call, m, s, \{s})",
+            MaybeText => "if crate::vyrn::slot(s, \{s}) == 1 { ::core::option::Option::Some(crate::vyrn::text(&call, m, s, \{s + 1})) } else { ::core::option::Option::None }",
+            MaybeScalar(kind) => "if crate::vyrn::slot(s, \{s}) == 1 { ::core::option::Option::Some(\{scalar(kind, s + 1)}) } else { ::core::option::Option::None }",
+            Elements(kind, writes) => "crate::vyrn::\{if writes { "lent_mut" } else { "lent" }}::<\{placed(kind)}>(&call, m, s, \{s})",
+            Place(kind) => "crate::vyrn::place::<\{placed(kind)}>(&call, m, s, \{s})",
+            Whole(of) => "crate::vyrn::at::<\{of}>(m, s, \{s}).read()",
+            ForeignPointer(of, maybe, writes, given) =>
+                pointer(of, maybe, writes, given, "crate::vyrn::slot(s, \{s})"),
+            PointerPlace(_, _) => "()",
+        }
+        self.before = "\{self.before}let p\{i} = \{value};\n"
+        self.args.push(match a {
+            Scalar(_) => "crate::vyrn::Fits::fit(p\{i})",
+            MaybeScalar(_) => "p\{i}.map(crate::vyrn::Fits::fit)",
+            LentText => "p\{i}",
+            MaybeText => "p\{i}",
+            Elements(_, _) => "p\{i}",
+            Place(_) => "p\{i}",
+            Whole(_) => "p\{i}",
+            ForeignPointer(_, _, _, _) => "p\{i}",
+            PointerPlace(_, _) => "p\{i}",
+        })
+    }
+}
+
+/// The value of the type `of` at the address `at`, as Rust takes it.
+fn pointer(of: String, maybe: Bool, writes: Bool, given: Bool, at: String) -> String {
+    let one = if given {
+        "crate::vyrn::given::<\{of}>(\{at})"
+    } else if writes {
+        "crate::vyrn::held::<\{of}>(&call, \{at})"
+    } else {
+        "&*crate::vyrn::held::<\{of}>(&call, \{at})"
+    }
+    return if maybe {
+        "if \{at} == 0 { ::core::option::Option::None } else { ::core::option::Option::Some(\{one}) }"
+    } else {
+        one
+    }
+}
+
+/// The scalar in slot `s`.
+fn scalar(kind: ScalarKind, s: Int64) -> String {
+    let at = "crate::vyrn::slot(s, \{s})"
+    return match kind {
+        BoolKind => "\{at} != 0",
+        IntKind(_, _) => "\{at} as \{spelled(kind)}",
+        FloatKind(bits) => "f\{bits}::from_bits(\{at} as u\{bits})",
+    }
+}
+
+/// The slot of `v`, a scalar.
+fn bits(kind: ScalarKind, v: String) -> String {
+    return match kind {
+        FloatKind(_) => "\{v}.to_bits() as u64",
+        IntKind(_, _) => "\{v} as u64",
+        BoolKind => "\{v} as u64",
+    }
+}
+
+/// The Rust type of a scalar.
+fn spelled(kind: ScalarKind) -> String {
+    return match kind {
+        IntKind(bits, signed) => "\{if signed { "i" } else { "u" }}\{bits}",
+        FloatKind(bits) => "f\{bits}",
+        BoolKind => "bool",
+    }
+}
+
+fn placed(kind: PlaceKind) -> String {
+    return match kind {
+        RecordKind(of) => of.copy(),
+        IntKind(bits, signed) => spelled(IntKind { bits: bits, signed: signed }),
+        FloatKind(bits) => spelled(FloatKind { bits: bits }),
+        BoolKind => "bool",
+    }
+}
+
+/// `name` as Rust writes the name of a function or a field: `isMatch` is `is_match`, `toHTML` is
+/// `to_html`.
+fn snake(name: String) -> String {
+    let mut out: Array<UInt8> = []
+    let from = bytes(name)
+    for i in 0..from.length {
+        let c = from[i]
+        if c < 'A' || c > 'Z' {
+            out.push(c)
+            continue
+        }
+        let before = if i > 0 { from[i - 1] } else { '_' }
+        let after = if i + 1 < from.length { from[i + 1] } else { '_' }
+        let starts = before >= 'a' && before <= 'z'
+            || before >= '0' && before <= '9'
+            || before >= 'A' && before <= 'Z' && after >= 'a' && after <= 'z'
+        if starts { out.push('_') }
+        out.push(c + 32)
+    }
+    return match stringFromBytes(out) {
+        Ok(s) => s,
+        Err(_) => name.copy(),
+    }
+}
+
+/// `s` as a string literal of Rust and of TOML.
+fn quoted(s: String) -> String {
+    return "\"\{s.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+}

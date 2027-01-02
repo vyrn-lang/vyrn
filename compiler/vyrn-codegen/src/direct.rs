@@ -444,11 +444,7 @@ fn compile_linked(
         };
         let index = imports.import(from, &f.name, &params, &results);
         if let Some(c) = &f.foreign {
-            imports.describe(
-                index,
-                crate::foreign::SECTION,
-                crate::foreign::row(f, c, types),
-            );
+            imports.describe(index, crate::foreign::SECTION, crate::foreign::row(f, c));
         }
         externs.insert(
             f.name.to_string(),

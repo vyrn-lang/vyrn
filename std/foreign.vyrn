@@ -82,8 +82,9 @@ export type Argument = Scalar
     | ForeignPointer
     | PointerPlace
 
-/// A pointer to the library's type `of`, never NULL.
-export type ReturnedPointer = { export of: String }
+/// A pointer to the library's type `of`, never NULL. With `owned` it is the program's, which ends
+/// it with a `Release`.
+export type ReturnedPointer = { export of: String, export owned: Bool }
 
 /// A text in the library's memory, written as `KeptElements` is.
 export type KeptText = {}
@@ -164,40 +165,59 @@ export type Setting = {
 
 /// A library and the functions of it that the program calls. A record stands after those that its
 /// fields hold. `host` is the system the program is
-/// built for: `linux`, `macos` or `windows`.
+/// built for: `linux`, `macos` or `windows`. `project` is the folder of the project that is built.
 export type ForeignLibrary = {
     export name: String,
     export host: String,
+    export project: String,
     export settings: Array<Setting>,
     export records: Array<Shape>,
     export calls: Array<ForeignCall>,
 }
 
+/// A file that stands in `inputFolder` when the tool runs, such as `src/lib.rs`.
+///
+/// A line of `text` that starts with `//@ ` and goes on with a file and a line, as in
+/// `//@ main.vyrn:12`, says what the lines after it were written for. What the tool says of them
+/// is then said of that line.
+export type WrittenFile = { export name: String, export text: String }
+
+/// A file that the tool writes to `inputFolder` and the project keeps at `path`. A later build
+/// finds it there again, also on another machine.
+export type KeptFile = { export name: String, export path: String }
+
 /// One run of the program `tool` with `args`, which writes an object file or a static library.
 ///
-/// In `args`, `outputFile` stands for the path to write. `inputFile` stands for a file that holds
-/// `text`, its name ending in `.` and `kind`. `usedFiles` stands for a file to list what the tool
-/// read, as `make` takes it: with it, the step runs again only if one of those files changed.
+/// In `args`, `outputFile` stands for the path to write, `inputFolder` for the folder of `files`
+/// and `sharedFolder` for one that all steps of the tool share. `usedFiles` stands for a file to
+/// list what the tool read, as `make` takes it: with it, the step runs again only if one of those
+/// files changed. `offline` are more arguments for a build that may not use the network.
 export type BuildStep = {
     export tool: String,
     export args: Array<String>,
-    export kind: String,
-    export text: String,
+    export offline: Array<String>,
+    export files: Array<WrittenFile>,
+    export kept: Array<KeptFile>,
 }
 
-/// The word of `BuildStep.args` for the file the step writes.
+/// What stands in `BuildStep.args` for the file the step writes.
 export fn outputFile() -> String {
-    return "$out"
+    return "<<out>>"
 }
 
-/// The word of `BuildStep.args` for the file that holds `BuildStep.text`.
-export fn inputFile() -> String {
-    return "$in"
+/// What stands in `BuildStep.args` for the folder that holds `BuildStep.files`.
+export fn inputFolder() -> String {
+    return "<<in>>"
 }
 
-/// The word of `BuildStep.args` for the file that lists what the tool read.
+/// What stands in `BuildStep.args` for the file that lists what the tool read.
 export fn usedFiles() -> String {
-    return "$used"
+    return "<<used>>"
+}
+
+/// What stands in `BuildStep.args` for a folder that every step of the tool shares and that stays.
+export fn sharedFolder() -> String {
+    return "<<shared>>"
 }
 
 /// How many slots the argument `a` takes.
@@ -239,7 +259,17 @@ export fn named(c: Callee) -> String {
 export fn built(steps: Array<BuildStep>, link: Array<String>) -> Translation {
     let mut out = "+"
     for s in steps {
-        out = "\{out}\{part(s.tool)}\{part(s.kind)}\{part(s.text)}\{list(s.args)}"
+        let mut files: Array<String> = []
+        for f in s.files {
+            files.push(f.name.copy())
+            files.push(f.text.copy())
+        }
+        let mut kept: Array<String> = []
+        for f in s.kept {
+            kept.push(f.name.copy())
+            kept.push(f.path.copy())
+        }
+        out = "\{out}\{part(s.tool)}\{list(s.args)}\{list(s.offline)}\{list(files)}\{list(kept)}"
     }
     return Translation { text: "\{out}\{part("")}\{list(link)}" }
 }

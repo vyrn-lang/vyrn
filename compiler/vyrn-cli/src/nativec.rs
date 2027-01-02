@@ -617,8 +617,8 @@ pub fn ready(module: &[u8], foreign: &[vyrn_codegen::foreign::Row]) -> Result<Ve
         include_bytes!(env!("VYRN_READY_HOST")),
         include_bytes!(env!("VYRN_READY_FULL")),
     ];
-    if let Some(row) = foreign.iter().find(|r| !vyrn_cli::foreign::is_built_in(r)) {
-        return Err(format!("the library `{}`", row.library));
+    if let Some(library) = vyrn_cli::foreign::to_link(foreign) {
+        return Err(format!("the library `{library}`"));
     }
     // The host holds the Mozilla roots alone. A name in the module follows its length.
     let sends = || module.windows(14).any(|w| w == b"\x09vyrn_wait\x03tls");

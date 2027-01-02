@@ -14,9 +14,10 @@
 
 use std::fmt::Write;
 
-use crate::ast::{Capability, Field, Function, Param, Program, Type, TypeDecl};
+use crate::ast::{Capability, Field, Function, ImplBlock, Param, Program, Type, TypeDecl};
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{lex, Spelling, Tok};
+use crate::prelude::Role;
 use crate::rules::refuse;
 
 /// The field of a foreign type: the pointer, never 0.
@@ -30,7 +31,7 @@ pub const HOST: &str = "vyrn";
 pub const SPEC: &str = "std/runtime/foreign";
 
 /// The type of [`SPEC`] that says where a text or an array of a library stands.
-const KEPT: &str = "Kept";
+const KEPT: &str = "Handed";
 
 /// What ends the name of the function that crosses. The one around it has the
 /// name the program wrote.
@@ -118,12 +119,27 @@ pub enum Answer {
 pub enum Back {
     Nothing,
     Value,
-    /// A pointer to this foreign type.
-    Pointer(String),
+    /// A pointer to the foreign type `of`. With `owned` the program ends the value ([`release`]).
+    Pointer {
+        of: String,
+        owned: bool,
+    },
     Record(String),
     Text,
     /// An array of scalars, or of this record.
     Elements(Option<String>),
+}
+
+impl Pointer {
+    /// A pointer to a value of `of`, which the library only reads.
+    fn to(of: &str) -> Pointer {
+        Pointer {
+            of: of.to_string(),
+            maybe: false,
+            writes: false,
+            given: false,
+        }
+    }
 }
 
 impl Answer {
@@ -131,7 +147,7 @@ impl Answer {
     pub fn places(&self) -> Vec<&Back> {
         let some = |b: &&Back| **b != Back::Nothing;
         match self {
-            Answer::Always(Back::Value | Back::Pointer(_)) => vec![],
+            Answer::Always(Back::Value | Back::Pointer { .. }) => vec![],
             Answer::Always(b) | Answer::Maybe(b) => [b].into_iter().filter(some).collect(),
             Answer::Either(a, b) => [a, b].into_iter().filter(some).collect(),
         }
@@ -178,13 +194,46 @@ pub fn type_decl(name: String, line: usize) -> TypeDecl {
         sum: None,
         limit: None,
         released: false,
+        library: None,
         line,
+    }
+}
+
+/// The release of a value of the foreign type `of`, whose functions `extern "library" impl` declares
+/// at `line` and `col`: the library ends it.
+pub fn release(library: String, of: String, (line, col): (usize, usize)) -> ImplBlock {
+    let ty = Type::Named(of.as_str().into());
+    let mut this = Param::synth("self", ty.clone());
+    (this.capability, this.line, this.col) = (Capability::Consume, line, col);
+    let callee = Callee::Release(of);
+    ImplBlock {
+        protocol: Role::Owned.name().into(),
+        type_params: Vec::new(),
+        type_bounds: Default::default(),
+        ty,
+        assoc: Vec::new(),
+        consts: Vec::new(),
+        methods: vec![Function {
+            line,
+            col,
+            is_extern: true,
+            foreign: Some(Box::new(Foreign::new(library, callee))),
+            ..Function::synth(Role::Owned.member(0), vec![this], Type::Unit, Vec::new())
+        }],
+        places: Vec::new(),
+        proofs: Vec::new(),
+        derived: false,
+        implied: false,
+        module: None,
+        line,
+        col,
     }
 }
 
 /// Makes `t`, declared as `extern "library" type T = { .. }`, a record whose fields stand in
 /// memory as they are written.
-pub fn place(t: &mut TypeDecl) {
+pub fn place(t: &mut TypeDecl, library: String) {
+    t.library = Some(library);
     if let Type::Record(fields) = &mut t.base {
         fields.iter_mut().for_each(|f| f.placed = true);
     }
@@ -214,6 +263,8 @@ enum Shape {
 struct Declared {
     pointers: Vec<String>,
     records: Vec<(String, Vec<Field>)>,
+    /// The pointers whose values a library ends: those with an `extern impl` ([`release`]).
+    owned: Vec<String>,
 }
 
 impl Declared {
@@ -221,11 +272,20 @@ impl Declared {
         let mut out = Declared {
             pointers: Vec::new(),
             records: Vec::new(),
+            owned: (program.impls.iter().filter(|i| ends(i)))
+                .map(|i| i.ty.to_string())
+                .collect(),
         };
         // A field's record stands before the record, so none holds itself.
         for t in &program.type_decls {
             match &t.base {
-                b if is_pointer(b) => out.pointers.push(t.name.clone()),
+                b if is_pointer(b) => {
+                    // The address of a value that nothing ends is the module's own matter.
+                    if t.exported && !out.owned.contains(&t.name) {
+                        errors.push(refuse!("check", t.line, 0, ForeignExport));
+                    }
+                    out.pointers.push(t.name.clone())
+                }
                 Type::Record(fields) if is_placed(fields) => {
                     for f in fields.iter().filter(|f| !out.holds(&f.ty)) {
                         let (record, field) = (&t.name, &f.name);
@@ -305,12 +365,18 @@ fn shape(ty: &Type, types: &Declared) -> Option<Shape> {
     })
 }
 
+/// Whether `i` is a [`release`] that [`expand`] has not written yet.
+fn ends(i: &ImplBlock) -> bool {
+    i.methods.first().is_some_and(|m| m.foreign.is_some())
+}
+
 /// Rewrites each foreign function `program` declares: the one that crosses, and the
 /// function around it, which is as good a function value as any.
 pub fn expand(program: &mut Program) -> Vec<Diagnostic> {
     let placed = |t: &TypeDecl| matches!(&t.base, Type::Record(fields) if is_placed(fields));
     if !program.functions.iter().any(|f| f.foreign.is_some())
-        && !program.type_decls.iter().any(placed)
+        && !(program.type_decls.iter()).any(|t| placed(t) || is_pointer(&t.base))
+        && !program.impls.iter().any(ends)
     {
         return Vec::new();
     }
@@ -326,6 +392,22 @@ pub fn expand(program: &mut Program) -> Vec<Diagnostic> {
             Ok(a) => around.push(a.finish(f, &mut used)),
             Err(d) => errors.push(d),
         }
+    }
+    for i in program.impls.iter().filter(|i| ends(i)) {
+        let of = i.ty.to_string();
+        if !types.pointers.contains(&of) && !types.records.iter().any(|(r, _)| *r == of) {
+            errors.push(refuse!("check", i.line, i.col, ForeignImpl, of));
+        }
+    }
+    // The program holds a record itself, so nothing ends one.
+    (program.impls).retain(|i| !ends(i) || types.pointers.contains(&i.ty.to_string()));
+    for m in (program.impls.iter_mut())
+        .filter(|i| ends(i))
+        .map(|i| &mut i.methods[0])
+    {
+        let (mut raw, of) = (m.clone(), m.params[0].ty.to_string());
+        *m = Around::release(&of).finish(&mut raw, &mut used);
+        program.functions.push(raw);
     }
     program.functions.extend(around);
     if !used.is_empty() {
@@ -379,8 +461,28 @@ impl Around {
         Ok(a)
     }
 
+    /// The release of `self`. A value that was given away has the address 0.
+    fn release(of: &str) -> Around {
+        let mut a = Around::default();
+        a.local(
+            0,
+            Type::Int,
+            false,
+            "self.c_address",
+            Form::Pointer(Pointer {
+                given: true,
+                ..Pointer::to(of)
+            }),
+        );
+        a.before.push_str("if c_a0 == 0 { return }\n");
+        a
+    }
+
     /// How the text writes the program's name `w`.
     fn word(&mut self, w: &str) -> String {
+        if w == "self" {
+            return w.to_string();
+        }
         self.words.push(w.to_string());
         format!("{WORD}{}", self.words.len() - 1)
     }
@@ -485,18 +587,43 @@ impl Around {
             }
             (Shape::Elements(of), false, writes) => self.as_is(p, Form::Elements { writes, of }),
             (Shape::Pointer(t), _, _) => {
+                let owned = types.owned.contains(&t);
+                // The value that a library ends is replaced in place, or not at all.
+                if owned && option && modify {
+                    return Err(no_form());
+                }
+                let given = owned && p.capability == Capability::Consume;
                 let address = match option {
+                    _ if given => "0".to_string(),
                     true => format!("match {word} {{ Some(c_v) => c_v.c_address, None => 0 }}"),
                     false => format!("{word}.c_address"),
                 };
-                if !modify {
+                if owned || !modify {
                     let form = Form::Pointer(Pointer {
-                        of: t,
                         maybe: option,
-                        writes: false,
-                        given: false,
+                        writes: modify,
+                        given,
+                        ..Pointer::to(&t)
                     });
                     self.local(i, Type::Int, false, &address, form);
+                }
+                if given {
+                    // The release of a value with the address 0 does nothing.
+                    let take = |v: &str| {
+                        format!(
+                            "let mut c_o{i} = {v}\nc_a{i} = c_o{i}.c_address\nc_o{i}.c_address = 0"
+                        )
+                    };
+                    let _ = match option {
+                        true => writeln!(
+                            self.before,
+                            "if let Some(c_v) = {word} {{\n{}\n}}",
+                            take("c_v")
+                        ),
+                        false => writeln!(self.before, "{}", take(word)),
+                    };
+                }
+                if owned || !modify {
                     return Ok(());
                 }
                 let form = Form::PointerOut {
@@ -566,7 +693,8 @@ impl Around {
             (_, Some(Shape::Scalar)) => (Back::Value, ty.clone(), scalar_zero(ty).into(), there),
             (_, Some(Shape::Pointer(t))) => {
                 let value = self.made(&t, false, &there);
-                (Back::Pointer(t), Type::Int, "0".into(), value)
+                let owned = types.owned.contains(&t);
+                (Back::Pointer { of: t, owned }, Type::Int, "0".into(), value)
             }
             (_, Some(Shape::Record(r))) => {
                 (Back::Record(r), ty.clone(), self.zero(ty, types), there)
@@ -631,7 +759,11 @@ impl Around {
             c.args = self.args;
             c.ret = self.answer.unwrap_or(Answer::Always(Back::Nothing));
         }
-        let raw = format!("{}{RAW}", f.name);
+        let raw = match &f.foreign.as_ref().map(|c| &c.callee) {
+            Some(Callee::Member { of, name }) => format!("{of}${name}{RAW}"),
+            Some(Callee::Release(of)) => format!("{of}$release{RAW}"),
+            _ => format!("{}{RAW}", f.name),
+        };
         let call = format!("c_call({})", self.call.join(", "));
         let first = match ret {
             Type::Unit => call,

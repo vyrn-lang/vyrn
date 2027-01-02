@@ -652,7 +652,7 @@ pub(crate) fn head(h: &mut impl std::fmt::Write, f: &Function) {
 }
 
 /// Writes what a reader of `t` reads: all of it but its docs, its positions and
-/// its `sum`, which its `base` and the declarations of its members give. The
+/// its library, which only a build reads, and its `sum`, which its `base` and the declarations of its members give. The
 /// pattern names every field, as [`head`]'s does.
 fn type_head(h: &mut impl std::fmt::Write, t: &TypeDecl) {
     let TypeDecl {
@@ -673,6 +673,7 @@ fn type_head(h: &mut impl std::fmt::Write, t: &TypeDecl) {
         written,
         released,
         sum: _,
+        library: _,
         doc: _,
         member_docs: _,
         line: _,

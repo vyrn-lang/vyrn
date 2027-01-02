@@ -11,16 +11,10 @@ import { Addr } from "std/runtime/address"
 import { adopt, store64At } from "std/runtime/memory"
 import { stringFromBytes } from "std/text"
 
-/// A text or an array of `T` that stands in the library's own memory: `count` elements in the
-/// `bytes` bytes at `at`. The library gets them back through `release`, which takes `at`, `count`
-/// and `with`; 0 says that nothing is to be given back.
-export type Kept<T> = {
-    at: Int64,
-    count: Int64,
-    bytes: Int64,
-    release: Int64,
-    with: Int64,
-}
+/// A text or an array of `T` that stands in the library's own memory, in the five numbers that
+/// `KeptElements` of `std/foreign` lists: the address, the count of elements, their bytes, the
+/// function that gives them back or 0, and a number for it.
+export type Handed<T> = { words: Array<Int64, 5> }
 
 /// Moves `x` into the block at `at`.
 intrinsic fn blockPut<T>(at: Addr, x: consume T)
@@ -30,33 +24,34 @@ extern "vyrn" fn vyrn_take(
     at: Int64,
     count: Int64,
     release: Int64,
-    with: Int64,
+    number: Int64,
     to: modify Array<UInt8>,
 )
 
 /// The place where the library says what it keeps.
-export fn nothingKept<T>() -> Kept<T> {
-    return Kept { at: 0, count: 0, bytes: 0, release: 0, with: 0 }
+export fn nothingKept<T>() -> Handed<T> {
+    return Handed { words: [0, 0, 0, 0, 0] }
 }
 
 /// An array of the program's own with the elements of `kept`, which goes back to the library.
-export fn taken<T>(kept: Kept<T>) -> Array<T> {
-    let block = malloc(16 + kept.bytes)
-    store64At(block, "Array.len", UInt64(kept.bytes))
-    store64At(block, "Array.cap", UInt64(kept.bytes))
+export fn taken<T>(kept: Handed<T>) -> Array<T> {
+    let (at, count, size) = (kept.words[0], kept.words[1], kept.words[2])
+    let block = malloc(16 + size)
+    store64At(block, "Array.len", UInt64(size))
+    store64At(block, "Array.cap", UInt64(size))
     let mut bytes: Array<UInt8> = adopt(block)
-    vyrn_take(kept.at, kept.count, kept.release, kept.with, bytes)
+    vyrn_take(at, count, kept.words[3], kept.words[4], bytes)
     // The block goes on as the result's, so `bytes` must not free it: its address goes where the
     // length is written next.
     blockPut(block, bytes)
-    store64At(block, "Array.len", UInt64(kept.count))
-    store64At(block, "Array.cap", UInt64(kept.count))
+    store64At(block, "Array.len", UInt64(count))
+    store64At(block, "Array.cap", UInt64(count))
     return adopt(block)
 }
 
 /// `taken` as text. Bytes that are not UTF-8 end the program, and the message names the function
 /// `name` that gave them: a declaration that says `Array<UInt8>` takes them as they are.
-export fn takenText(kept: Kept<UInt8>, name: String) -> String {
+export fn takenText(kept: Handed<UInt8>, name: String) -> String {
     return match stringFromBytes(taken(kept)) {
         Ok(s) => s,
         Err(e) => panic("the text that \{name} gives is not UTF-8: \{e}"),

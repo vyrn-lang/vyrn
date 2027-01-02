@@ -194,8 +194,8 @@ the playground serves an embedded `std/`. The loader:
   imports it, and `std/json` and similar modules when a builtin that lives in
   one is mentioned;
 - refuses an import that the module's own `export module to` or `export to` leaves out
-  (`loader::admits`). `std/runtime/memory`, `std/runtime` and `std/runtime/c` each name their importers this
-  way; `foreign::expand` writes the import of `std/runtime/c`, at no line, and it is not judged.
+  (`loader::admits`). `std/runtime/memory`, `std/runtime` and `std/runtime/foreign` each name their importers this
+  way; `foreign::expand` writes the import of `std/runtime/foreign`, at no line, and it is not judged.
   The audience (`audience.rs`) and the floor (`floor.rs`) fence the rest.
 
 A thread's later loads reuse what one text alone decides: a module's parse and
@@ -1365,14 +1365,26 @@ The emitter imports the bodiless one from `vyrn_foreign`, and writes a row into 
 custom section `vyrn:foreign` for each import the sweep keeps
 (`vyrn_codegen::foreign`): the library, the declaration's place and how each value
 crosses. Every function has one shape: the module's memory and an array of 64-bit
-slots in, the result in slot 0, and an error text or `NULL` out.
+slots in, and an error text or `NULL` out. A number or a pointer comes back in slot 0. An
+`Option` or a `Result` has its case there. Every other value goes to a place whose address is in a
+slot after the arguments. A text or an array comes back as its address, its length and the
+function that frees it: `std/runtime/foreign` allocates, copies and then calls that function.
+
+`extern "x" impl T` is an impl whose methods are bodiless, and `foreign::release` adds an `impl
+Owned` beside it, whose `release` is one more call to the library. An argument given away with
+`consume` leaves address 0 behind, for which `release` does nothing.
 
 The compiler knows no other language. `vyrn_cli::foreign::with_built` hands the rows
 of a library and its keys in `vyrn.json` to the module that `by` names, as the value
 `ForeignLibrary` of `std/foreign`. That module runs as a generator does, sandboxed and
 cached. It answers the code between the two languages and the commands that build it,
-which become the section `vyrn:built`. `std/foreign/c` is the one std has: its flags
-make clang hold a declaration to the library's header.
+which become the section `vyrn:built`. std has two. The flags of `std/foreign/c`
+make clang hold a declaration to the library's header. `std/foreign/rust` writes a Cargo package
+whose functions call the crate. A line `//@ file:line` in what it writes says which declaration
+the lines after it are for, and `vyrn` puts that place in front of rustc's message.
+
+The library of TLS is Rust too. `build.rs` gives the names that every Rust library has, such as
+`rust_eh_personality`, another last letter in it, so that a program can hold both.
 
 `foreign::build` runs those commands. A native build links the objects, and
 `wasi_host_c` writes each import's call; `vyrn run` links them into a shared library

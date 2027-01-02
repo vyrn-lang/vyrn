@@ -1,0 +1,102 @@
+/// What the crate `kinds` and `rust/extra.rs` have, as a program sees it.
+
+export extern "kinds" type Point = { export x: Float32, export y: Float32 }
+export extern "kinds" type Line = { export from: Point, export to: Point }
+export extern "kinds" type Mark = { export line: Line, export codePoint: UInt32, export on: Array<Bool, 3> }
+
+/// Counts numbers, and ends in Rust.
+export extern "kinds" type Tally
+
+extern "kinds" impl Tally {
+    /// An empty one.
+    fn new(name: String) -> Tally
+    fn fromCounts(counts: Array<Int64>) -> Option<Tally>
+    fn add(modify self, n: Int64) -> Int64
+    fn total(self) -> Int64
+    fn merge(consume self, other: consume Tally) -> Tally
+    fn larger(self, other: Option<Tally>) -> String
+    fn intoCounts(consume self) -> Array<Int64>
+}
+
+extern "kinds" impl Point {
+    fn moved(self, by: Point) -> Point
+    fn scale(modify self, by: Float32)
+}
+
+extern "kinds" fn alive() -> Int64
+extern "kinds" fn narrow(a: Int8, b: UInt8, c: Int16, d: UInt16, e: Int32, f: UInt32, g: UInt64) -> Int64
+extern "kinds" fn half(x: Float32) -> Float32
+extern "kinds" fn flip(on: Bool) -> Bool
+extern "kinds" fn nth(items: Array<Int64>, k: Int64) -> Option<Int64>
+extern "kinds" fn doubleAll(items: modify Array<Float64>)
+extern "kinds" fn addTo(total: modify Int64, n: Int64)
+extern "kinds" fn trimmed(text: String) -> String
+extern "kinds" fn shout(text: String) -> String
+extern "kinds" fn greeting(name: Option<String>, times: Option<UInt8>) -> String
+extern "kinds" fn words(text: String) -> Array<Int64>
+extern "kinds" fn firstWord(text: String) -> Option<String>
+extern "kinds" fn pairs(data: Array<UInt8>) -> Result<Array<UInt16>, String>
+extern "kinds" fn check(n: Int32) -> Result<Bool, Int32>
+extern "kinds" fn boom(text: String)
+extern "kinds" fn areaOf(points: Array<Point>) -> Float32
+extern "kinds" fn corners(size: Float32) -> Array<Point>
+extern "kinds" fn marked(line: Line, mark: Option<UInt32>) -> Option<Mark>
+extern "kinds" fn turn(mark: modify Mark)
+
+/// How many of them Rust has not ended.
+export fn tallies() -> Int64 {
+    return alive()
+}
+
+export fn numbers() {
+    print(narrow(-1, 255, -2, 65535, -3, 4294967295, 1099511627776))
+    print("\{half(3.0)} \{flip(true)} \{nth([4, 5], 1) ?? -1} \{nth([4, 5], 2) ?? -1}")
+    let mut xs = [1.5, 2.5]
+    doubleAll(xs)
+    let mut n = 40
+    addTo(n, 2)
+    print("\{xs[0]} \{xs[1]} \{n}")
+}
+
+export fn texts() {
+    print("[\{trimmed("  été \u{0} ")}] [\{trimmed("")}] \{shout("straße")}")
+    print("\{greeting(None, None)}, \{greeting(Some("you"), Some(2))}")
+    print("\{words("a bcd ef").map(n -> "\{n}")[1]} \{firstWord(" one two") ?? "none"} \{firstWord("") ?? "none"}")
+}
+
+export fn results() {
+    for data in [[1, 2, 3, 4], [1], []] {
+        let bytes: Array<UInt8> = data.map(x -> UInt8(x))
+        match pairs(bytes) {
+            Ok(p) => print("\{p.length} \{p[0]}"),
+            Err(why) => print(why),
+        }
+    }
+    for n in [1, -7] {
+        match check(Int32(n)) {
+            Ok(_) => print("fine"),
+            Err(code) => print(code),
+        }
+    }
+}
+
+export fn records() {
+    let square = corners(3.0)
+    print("\{square.length} \{areaOf(square)}")
+    let mut p = square[1].moved(square[2])
+    p.scale(0.5)
+    print("\{p.x} \{p.y}")
+    let line = Line { from: p, to: square[2] }
+    if let Some(m) = marked(line, Some(955)) {
+        let mut turned = m
+        turn(turned)
+        print("\{turned.line.from.y} \{turned.line.to.y} \{turned.codePoint} \{turned.on[2]}")
+    }
+    print(if marked(line, None) == None { "none" } else { "a mark" })
+}
+
+export fn panics() {
+    boom("way")
+}
+
+import { print } from "std/io"

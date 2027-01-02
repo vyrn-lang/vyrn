@@ -261,6 +261,7 @@ Site {
                         "files",
                         "foreign",
                         "foreign/c",
+                        "foreign/rust",
                         "generator/checked-code",
                         "generator/code",
                         "generator/contract",
