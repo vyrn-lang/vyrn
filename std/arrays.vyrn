@@ -73,22 +73,48 @@ impl Traverse for Array<_> {
     /// Applies `f` to every element and collects the results inside `G`:
     /// `G.zipWith` decides how two results combine, so a traverse into
     /// `Option` yields `None` if any result is `None`, and one into
-    /// `Validation` gathers every `Issue`. A lambda reads its arguments, so
-    /// each step copies the results so far: quadratic in the length.
+    /// `Validation` gathers every `Issue`. `f` runs once for each element, in
+    /// order. The results are copied about `log2 n` times.
     fn traverse<G<_>: Zip, A, B>(self: Array<A>, f: fn(A) -> G<B>) -> G<Array<B>> {
-        let empty: Array<B> = []
-        let mut acc = G.wrap(empty)
-        for x in self {
-            acc = acc.zipWith(f(x), (ys, y) -> pushed(ys.copy(), y.copy()))
-        }
-        return acc
+        return traversed(self, 0, self.length, f)
     }
+}
+
+/// The elements of `xs` from `from` up to `to`, traversed by halves. A lambda reads its
+/// arguments, so each step copies what it joins: steps of one element take the square of
+/// the length, and are faster for a few.
+fn traversed<G<_>: Zip, A, B>(
+    xs: Array<A>,
+    from: Int64,
+    to: Int64,
+    f: fn(A) -> G<B>,
+) -> G<Array<B>> {
+    if to - from > 8 {
+        let mid = from + (to - from) / 2
+        let front = traversed(xs, from, mid, f)
+        return front.zipWith(traversed(xs, mid, to, f), (a, b) -> joined(a, b))
+    }
+    let empty: Array<B> = []
+    let mut acc = G.wrap(empty)
+    for i in from..to {
+        acc = acc.zipWith(f(xs[i]), (ys, y) -> pushed(ys.copy(), y.copy()))
+    }
+    return acc
 }
 
 /// `ys` followed by `y`.
 fn pushed<T>(ys: consume Array<T>, y: consume T) -> Array<T> {
     let mut out = ys
     out.push(y)
+    return out
+}
+
+/// Copies of the elements of `a`, then of those of `b`.
+fn joined<T>(a: Array<T>, b: Array<T>) -> Array<T> {
+    let mut out: Array<T> = []
+    out.reserve(a.length + b.length)
+    out.append(a.copy())
+    out.append(b.copy())
     return out
 }
 
@@ -457,6 +483,38 @@ test "groupBy keeps the order of the keys and of each group" {
         said = "\{said}\{e.key}:\{String.join(e.value, ",")} "
     }
     assertEq(said, "4:pear,kiwi,plum 3:fig,nut ")
+}
+
+test "traverse keeps the order of the results and of the issues" {
+    for n in 0..20 {
+        let mut xs: Array<Int64> = []
+        for i in 0..n {
+            xs.push(i + 0)
+        }
+        let all: Option<Array<String>> = xs.traverse(x -> Some("n\{x}"))
+        assertEq(all, Some(xs.map(x -> "n\{x}")))
+        let some = xs.traverse(x -> notSeven(x))
+        assertEq(some ?? [-1], if n > 7 { [-1] } else { xs.copy() })
+        let first: Result<Array<Int64>, String> = xs.traverse(x -> bad("\{x}"))
+        assertEq(first, if n > 0 { Err("0") } else { Ok([]) })
+        if let Invalid(issues) = xs.traverse(x -> broken("\{x}")) {
+            assertEq(issues.map(i -> i.path.copy()), xs.map(x -> "\{x}"))
+        } else {
+            assertEq(n, 0)
+        }
+    }
+}
+
+fn bad(text: String) -> Result<Int64, String> {
+    return Err(text.copy())
+}
+
+fn notSeven(x: Int64) -> Option<Int64> {
+    return if x == 7 { None } else { Some(x) }
+}
+
+fn broken(path: String) -> Validation<Int64> {
+    return Invalid([Issue { path: path.copy(), rule: "", values: [:], text: None }])
 }
 
 test "a sort agrees with itself at every length" {
