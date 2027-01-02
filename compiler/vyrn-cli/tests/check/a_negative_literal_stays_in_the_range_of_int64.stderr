@@ -1,0 +1,4 @@
+a_negative_literal_stays_in_the_range_of_int64.vyrn:6:26: integer literal -9223372036854775809 does not fit Int64 (its range is -9223372036854775808..=9223372036854775807)
+a_negative_literal_stays_in_the_range_of_int64.vyrn:7:16: integer literal -18446744073709551615 does not fit Int64 (its range is -9223372036854775808..=9223372036854775807)
+a_negative_literal_stays_in_the_range_of_int64.vyrn:8:24: integer literal -9223372036854775809 does not fit Int64 (its range is -9223372036854775808..=9223372036854775807)
+a_negative_literal_stays_in_the_range_of_int64.vyrn:9:23: integer literal -9223372036854775809 does not fit Int64 (its range is -9223372036854775808..=9223372036854775807)

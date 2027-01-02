@@ -1,0 +1,11 @@
+// A literal below the smallest `Int64` is refused, with its type written or not.
+type Point = { x: Int64 }
+
+fn main() -> Int64 {
+    let least: Int64 = -9223372036854775808
+    let written: Int64 = -9223372036854775809
+    let bare = -18446744073709551615
+    let p = Point { x: -9223372036854775809 }
+    let sum = least + -9223372036854775809
+    return written + bare + p.x + sum
+}

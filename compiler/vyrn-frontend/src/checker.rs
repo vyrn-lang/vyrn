@@ -6726,10 +6726,13 @@ impl<'a> Checker<'a> {
                 // although `128` does not, and `-1` fits no unsigned type. It
                 // takes the expected sized type, and the typed judgment checks
                 // its value whole (`checker::misfit`).
-                if *op == UnOp::Neg && matches!(**expr, Expr::Int(_, _)) {
-                    return Ok(expected
-                        .and_then(|t| self.literal_int(t))
-                        .unwrap_or(Type::Int));
+                if let (UnOp::Neg, Expr::Int(n, _)) = (op, &**expr) {
+                    let ty = (expected.and_then(|t| self.literal_int(t))).unwrap_or(Type::Int);
+                    let wide = || misfit("integer", -literal_value(*n), 64, true);
+                    return match (ty == Type::Int).then(wide).flatten() {
+                        Some(rule) => Err(cerr!((*line).max(*self.stmt_line.borrow()); rule)),
+                        None => Ok(ty),
+                    };
                 }
                 // Every unary operator preserves its type, so the expectation
                 // flows through: `let a: Float32 = -0.5`.
