@@ -622,7 +622,7 @@ fn a_message_with_an_argument_or_a_tag_named_locale_is_refused() {
         )
         .unwrap_err();
         assert!(
-            err.contains(&format!("en.json:1:1: key `a.b` has {said}, and `locale` is the argument that says the language of a message: give it another name")),
+            err.contains(&format!("en.json:1:15: key `a.b` has {said}, and `locale` is the argument that says the language of a message: give it another name")),
             "{err}"
         );
     }
@@ -645,6 +645,109 @@ fn a_key_whose_message_takes_a_value_is_no_key_of_t() {
     )
     .unwrap_err();
     assert!(err.contains("\"hi\" does not satisfy"), "{err}");
+}
+
+/// What a translation file names is refused at its message, and never in the written code.
+#[test]
+fn a_name_the_module_cannot_have_is_refused_at_its_message() {
+    for (tag, json, said) in [
+        (
+            "dash",
+            r#""my-key": "a""#,
+            "3:11: key `my-key` makes no name of a function",
+        ),
+        (
+            "dashpart",
+            r#""a": { "b c": "a" }"#,
+            "3:15: key `a.b c` makes no name of a function",
+        ),
+        (
+            "word",
+            r#""a": "{$type}""#,
+            "3:6: key `a` has `{$type :string}`, and `type` is a word of Vyrn",
+        ),
+        (
+            "wordtag",
+            r#""a": "{#self/}""#,
+            "3:6: key `a` has `{#self/}`, and `self` is a word of Vyrn",
+        ),
+        (
+            "none",
+            r#""a": "{$None}""#,
+            "3:6: key `a` has `{$None :string}`, and `None` is a word of Vyrn",
+        ),
+        (
+            "own",
+            r#""a": "{$tA}""#,
+            "3:6: key `a` has `{$tA :string}`, and `tA` is a function of the key",
+        ),
+        (
+            "text",
+            r#""a": "x", "a__En": "y""#,
+            "3:20: key `a__En` takes the name of the text of key `a` in the locale `en`",
+        ),
+        (
+            "types",
+            r#""a": ".input {$bC :string} .match $bC x {{}} * {{}}", "a.b": ".input {$c :string} .match $c x {{}} * {{}}""#,
+            "3:62: `{$c}` of key `a.b` has the type `TABC`, and so has `a`",
+        ),
+        (
+            "kind",
+            r#""a": [1]"#,
+            "3:6: locale `en` is not a usable locale file \u{2014} `a` is no message",
+        ),
+        (
+            "json",
+            r#""a": "b" "c""#,
+            "3:10: locale `en` is not a usable locale file",
+        ),
+    ] {
+        let json = format!("{{\n  \"ok\": \"Ok\",\n{json} }}");
+        let err = printed(tag, &[("en", &json)], "fn main() -> Int64 { return 0 }\n").unwrap_err();
+        assert!(err.contains(&format!("en.json:{said}")), "{err}");
+        assert!(!err.contains("expected identifier"), "{err}");
+    }
+}
+
+/// A key that is a word of the language, or a number, keeps its function with the `t`.
+#[test]
+fn a_key_that_is_a_word_or_a_number_has_its_function() {
+    let out = printed(
+        "wordkey",
+        &[("en", r#"{ "continue": "Go on", "type": "Type {$n :integer}", "404": "Lost", "__note": "x" }"#)],
+        "fn main() -> Int64 { print(t.tContinue()) print(t.tType(3)) print(t.t404()) print(t.t(\"404\")) return 0 }\n",
+    );
+    assert_eq!(out.unwrap(), "Go on\nType 3\nLost\nLost\n");
+}
+
+#[test]
+fn a_locale_file_that_names_no_type_of_its_own_is_refused() {
+    for (tag, files, said) in [
+        (
+            "filetype",
+            vec!["en", "locale"],
+            "locale.json:1:1: `locale.json` makes the type `Locale`",
+        ),
+        (
+            "filestring",
+            vec!["string"],
+            "string.json:1:1: `string.json` makes the type `String`",
+        ),
+        (
+            "filenumber",
+            vec!["12"],
+            "12.json:1:1: `12.json` makes no name of a type",
+        ),
+        (
+            "filetwice",
+            vec!["pt-BR", "pt_BR"],
+            "pt_BR.json:1:1: `pt-BR.json` and `pt_BR.json` both make the type `PtBR`",
+        ),
+    ] {
+        let locales: Vec<_> = files.iter().map(|f| (*f, r#"{ "a": "x" }"#)).collect();
+        let err = printed(tag, &locales, "fn main() -> Int64 { return 0 }\n").unwrap_err();
+        assert!(err.contains(said), "{err}");
+    }
 }
 
 #[test]
@@ -791,7 +894,7 @@ fn a_message_of_a_rule_is_checked_against_the_rule() {
     refused(
         "rulevalue",
         |s| s.replace("$max", "$most"),
-        "locales/uk.json:1:1: `{$most}` is no value of `SignUp.seats.available`, which has `min`, `max`\n",
+        "locales/uk.json:2:41: `{$most}` is no value of `SignUp.seats.available`, which has `min`, `max`\n",
     );
     refused(
         "rulekind",
