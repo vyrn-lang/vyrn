@@ -133,12 +133,13 @@ export fn writeFile<B: Bytes>(p: String, b: B) -> Result<Bool, FileError> {
 
 /// Creates the file at `p`, which only its owner may read, and writes `text`. A
 /// file that is there is an `Err`. `renameFile` then gives it the mode of the file
-/// it replaces, or the usual one.
+/// it replaces, or the usual one. An error names that file, `target`.
 export to "std/files/safe-writes" fn createPrivate(
     p: String,
+    target: String,
     text: String,
 ) -> Result<Bool, FileError> {
-    return said(writeBytes(p, text.bytes(), 5, 0), "create", p)
+    return said(writeBytes(p, text.bytes(), 5, 0), "write", target)
 }
 
 /// Writes `b`, text or bytes, at the end of the file at `p`, which is created if

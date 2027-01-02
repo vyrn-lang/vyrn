@@ -71,7 +71,7 @@ export fn writeAtomic(path: String, content: String) -> Result<Bool, FileError> 
 /// `writeAtomic` with the temp named by the caller, so a test can reach the
 /// rename failure.
 fn writeAtomicTemp(tmp: String, path: String, content: String) -> Result<Bool, FileError> {
-    let done = match createPrivate(tmp, content) {
+    let done = match createPrivate(tmp, path, content) {
         Ok(written) => renameFile(tmp, path),
         Err(why) => Err(why),
     }
@@ -126,6 +126,16 @@ test "a name as long as a name can be is saved" {
         Err(_) => false,
     })
     let _ = removeFile(name)
+}
+
+test "a failed save names the file and not its temp" {
+    assertEq(
+        match writeAtomic("no/such/dir/state.json", "{}") {
+            Ok(_) => "saved",
+            Err(why) => "\{why}",
+        },
+        "cannot find `no/such/dir/state.json`",
+    )
 }
 
 fn wordOf(path: String) -> String {
