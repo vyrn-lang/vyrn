@@ -19,6 +19,14 @@ fn corner(page: Page, i: Int64) -> Corner {
 
 fn color(page: Page, c: Corner, pixel: Pixel) -> Ink { return ink([page.shade, 1.0, 1.0]) }
 
+type Long = { numbers: Array<Float32> }
+
+fn cornerOf(long: Long, i: Int64) -> Corner {
+    return Corner { at: flat(long.numbers[i], if i % 3 == 2 { 3.0 } else { -1.0 }) }
+}
+
+fn colorOf(long: Long, c: Corner, pixel: Pixel) -> Ink { return ink([1.0, 1.0, 1.0]) }
+
 fn main() -> Int64 {
     let Some(gpu) = Gpu.open() else { return 1 }
     for (wide, high) in [(4294967297, 8), (8, 4294967304), (1000000, 1)] {
@@ -33,6 +41,21 @@ fn main() -> Int64 {
     let Ok(own) = renderer.target(8, 8) else { return 1 }
     let Ok(all) = renderer.pipeline(corner, color) else { return 1 }
     let how = if args().length > 0 { args()[0] } else { "" }
+    if how == "array" {
+        let Ok(each) = renderer.pipeline(cornerOf, colorOf) else { return 1 }
+        let Some(frame) = renderer.next() else { return 1 }
+        let zero: Float32 = 0.0
+        frame.draw(each, 3, Long { numbers: Array.filled(gpu.info().largestArray / 4 + 1, zero) })
+        return 0
+    }
+    if how == "read" {
+        if true {
+            let Some(frame) = renderer.next() else { return 1 }
+            frame.background([1.0, 1.0, 1.0])
+        }
+        print(if renderer.pixels() == None { renderer.failure() } else { "a picture" })
+        return 0
+    }
     for turn in 0..40 {
         let Some(frame) = renderer.next() else { return 1 }
         frame.into(if how == "picture" { target } else { own }, [0.0, 0.0, 0.0])
