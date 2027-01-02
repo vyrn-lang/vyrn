@@ -917,6 +917,29 @@ fn fits(picks: Array<Compound>, k: Int64, path: Array<Styled>, at: Int64) -> Boo
     return false
 }
 
+/// `x`, or the largest size of Chrome, which is that of a layout without rounding, if it is beyond.
+fn most(x: Float64) -> Float64 {
+    return if x > 33554428.0 {
+        33554428.0
+    } else if x < -33554428.0 {
+        -33554428.0
+    } else {
+        x
+    }
+}
+
+/// The length `text` of a size, which is not below 0: a sum below it is 0, as in CSS.
+fn sized(text: String, em: Float64, rem: Float64, screen: Screen) -> Option<Length> {
+    let Some(l) = length(text, em, rem, screen) else { return None }
+    if l.px >= 0.0 && l.part >= 0.0 {
+        return Some(l)
+    }
+    if !text.trim().endsWith(")") {
+        return None
+    }
+    return Some(if l.part == 0.0 { none() } else { l })
+}
+
 /// A number and where its unit starts.
 fn number(text: String) -> Option<(Float64, String)> {
     let raw = text.bytes()
@@ -939,7 +962,7 @@ fn number(text: String) -> Option<(Float64, String)> {
         digits = "0" + digits
     }
     let Some(n) = Float64.parse(digits) else { return None }
-    return Some((if under { 0.0 - n } else { n }, part(text, i, raw.length)))
+    return Some((most(if under { 0.0 - n } else { n }), part(text, i, raw.length)))
 }
 
 /// The length `text`, where an `em` is `em` units and a `rem` is `rem`.
@@ -986,7 +1009,7 @@ fn length(text: String, em: Float64, rem: Float64, screen: Screen) -> Option<Len
         "pt" => 4.0 / 3.0,
         _ => -1.0,
     }
-    return if per < 0.0 { None } else { Some(Length { px: n * per, part: 0.0 }) }
+    return if per < 0.0 { None } else { Some(Length { px: most(n * per), part: 0.0 }) }
 }
 
 /// The terms of a `calc`, from left to right: `+` and `-` between spaces, `*` and `/` inside
@@ -1011,8 +1034,10 @@ fn sum(text: String, em: Float64, rem: Float64, screen: Screen) -> Option<Length
                 return None
             }
             let m = if by == "/" { 1.0 / n } else { n }
-            term = Some(Length { px: t.px * m, part: t.part * m })
+            term = Some(Length { px: most(t.px * m), part: most(t.part * m) })
             by = ""
+        } else if term != None {
+            return None
         } else if w.startsWith("(") && w.endsWith(")") {
             term = sum(part(w, 1, w.byteLength - 1), em, rem, screen)
         } else {
@@ -1023,6 +1048,9 @@ fn sum(text: String, em: Float64, rem: Float64, screen: Screen) -> Option<Length
         }
     }
     let Some(t) = term else { return None }
+    if by != "" {
+        return None
+    }
     return Some(Length { px: total.px + sign * t.px, part: total.part + sign * t.part })
 }
 
@@ -1509,7 +1537,11 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                 return false
             }
             for i in 0..sides.length {
-                let l = length(each[i], em, rem, screen)
+                let l = if group == "padding" {
+                    sized(each[i], em, rem, screen)
+                } else {
+                    length(each[i], em, rem, screen)
+                }
                 let auto = each[i] == "auto" && group != "padding"
                 if l == None && !auto {
                     return false
@@ -1537,7 +1569,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         "width", "height", "min-width", "min-height", "max-width", "max-height", "flex-basis",
     ].indexOf(name) ?? -1
     if sizes >= 0 {
-        let l = length(value, em, rem, screen)
+        let l = sized(value, em, rem, screen)
         if l == None && !oneOf(value, ["auto", "none", "fit-content"]) {
             return false
         }
@@ -1576,7 +1608,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         for w in words {
             if w =~ "solid|none" {
                 line = w == "solid"
-            } else if let Some(l) = length(w, em, rem, screen) {
+            } else if let Some(l) = sized(w, em, rem, screen) {
                 wide = l.px
             } else {
                 let Some(c) = color(w, s.ink) else { return false }
@@ -1609,7 +1641,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             return false
         }
         for i in 0..sides.length {
-            let Some(l) = length(each[i], em, rem, screen) else { return false }
+            let Some(l) = sized(each[i], em, rem, screen) else { return false }
             s.border[sides[i]] = l.px
         }
         return true
@@ -1637,7 +1669,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
     }
     match name {
         "border-radius" => {
-            let Some(l) = length(first, em, rem, screen) else { return false }
+            let Some(l) = sized(first, em, rem, screen) else { return false }
             s.radius = l
             return words.length == 1
         }
@@ -1647,7 +1679,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             for w in words {
                 if w =~ "solid|none" {
                     line = w == "solid"
-                } else if let Some(l) = length(w, em, rem, screen) {
+                } else if let Some(l) = sized(w, em, rem, screen) {
                     wide = l.px
                 } else if let Some(c) = color(w, s.ink) {
                     s.outlineColor = c
@@ -1680,7 +1712,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                         return false
                     }
                 }
-                if at.length < 2 || at.length > 4 {
+                if at.length < 2 || at.length > 4 || (at.length > 2 && at[2] < 0.0) {
                     return false
                 }
                 s.shadows.push(Shadow {
@@ -1695,7 +1727,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         }
         // Text.
         "font-size" => {
-            let Some(l) = length(value, around.size, rem, screen) else { return false }
+            let Some(l) = sized(value, around.size, rem, screen) else { return false }
             s.size = l.within(around.size)
             return true
         }
@@ -1708,7 +1740,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                 Int64.parse(value)
             }
             s.weight = w ?? s.weight
-            return w != None
+            return w != None && s.weight >= 1 && s.weight <= 1000
         }
         "font-family" => {
             let all = pieces(value, ',')
@@ -1725,11 +1757,14 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                 return true
             }
             let Some((n, unit)) = number(value) else { return false }
+            if unit == "" && n < 0.0 {
+                return false
+            }
             if unit == "" {
                 s.line = n
                 s.leading = -1.0
             } else {
-                let Some(l) = length(value, em, rem, screen) else { return false }
+                let Some(l) = sized(value, em, rem, screen) else { return false }
                 s.leading = l.within(em)
             }
             return true
@@ -1767,7 +1802,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             } else {
                 s.shrink = n
             }
-            return unit == ""
+            return unit == "" && n >= 0.0
         }
         "flex" => {
             s.grow = 0.0
@@ -1792,6 +1827,9 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                         Some((v, _)) => v,
                         None => 0.0,
                     }
+                    if n < 0.0 {
+                        return false
+                    }
                     if seen == 0 {
                         s.grow = n
                     } else {
@@ -1800,7 +1838,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                     seen += 1
                 } else if w == "auto" {
                     s.basis = None
-                } else if let Some(l) = length(w, em, rem, screen) {
+                } else if let Some(l) = sized(w, em, rem, screen) {
                     s.basis = Some(l)
                 } else {
                     return false
@@ -1813,8 +1851,8 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             if each.length == 0 {
                 return false
             }
-            let Some(a) = length(each[0], em, rem, screen) else { return false }
-            let Some(b) = length(each[1], em, rem, screen) else { return false }
+            let Some(a) = sized(each[0], em, rem, screen) else { return false }
+            let Some(b) = sized(each[1], em, rem, screen) else { return false }
             if name != "column-gap" {
                 s.rowGap = a
             }
@@ -1853,7 +1891,8 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         }
         "opacity" => {
             let Some((n, unit)) = number(value) else { return false }
-            s.opacity = if unit == "%" { n / 100.0 } else { n }
+            let part = if unit == "%" { n / 100.0 } else { n }
+            s.opacity = if part < 0.0 { 0.0 } else if part > 1.0 { 1.0 } else { part }
             return unit == "" || unit == "%"
         }
         "visibility" => {
@@ -2142,6 +2181,12 @@ bottom 3.0 0 0 255
 main { border: 1px solid } p { border: inherit; border-left-width: 4px }
 top 1.0 0 0 0, right 1.0 0 0 0, bottom 1.0 0 0 0, left 4.0 0 0 0
 
+p { opacity: 2; width: calc(1px - 3px); padding: calc(0px - 1px) }
+width 0.0
+
+p { width: 1px; height: calc(2px * 3 / 2 - (1px + 1px)) }
+width 1.0, height 1.0
+
 [title="a ] b"], p { width: 1px } [title="a ' b"] { height: 1px }
 width 1.0
 """
@@ -2164,4 +2209,40 @@ test "a string ends where CSS ends it" {
         looks("[title=\"a > b\" i] { width: 1px } p[title=a\\ b] { width: 2px }"),
         " refused: [the selector `[title=\"a > b\" i]`, the selector `p[title=a\\ b]`]",
     )
+}
+
+test "a value that CSS does not take is refused" {
+    for value in [
+        "width: -5px",
+        "height: -1%",
+        "padding: 1px -3px",
+        "gap: -1px",
+        "border: -1px solid",
+        "border-width: -1px",
+        "outline: solid -1px",
+        "border-radius: -1px",
+        "font-size: -1px",
+        "line-height: -1",
+        "line-height: -1px",
+        "flex: -1",
+        "flex-grow: -1",
+        "flex-shrink: -0.5",
+        "flex-basis: -1px",
+        "font-weight: 0",
+        "font-weight: 1001",
+        "font-weight: 99999",
+        "box-shadow: 0 0 -1px red",
+        "width: calc(1px 2px)",
+        "width: calc(1px *)",
+        "width: calc(1px +)",
+        "width: calc()",
+        "width: calc(1px * 2px)",
+        "width: calc(1px / 0)",
+        "width: NaNpx",
+        "width: infinitypx",
+    ] {
+        assertEq(looks("p { \{value} }"), " refused: [`\{value}` in `p`]")
+    }
+    let far = "p { width: 99999999999px; height: calc(99999999px * 99999999 * 9) }"
+    assertEq(looks(far), "width 33554428.0, height 33554428.0")
 }
