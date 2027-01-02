@@ -180,12 +180,12 @@ fn emit_gen_connect_server_shows_the_router_and_dispatchers() {
         "unimplemented:\n{src}"
     );
     assert!(
-        src.contains("fn connectDispatchGetUser(body: String) -> Response"),
+        src.contains("fn connectDispatchGetUser(body: String) -> ConnectHttpResponse"),
         "{src}"
     );
     assert!(
         src.contains(
-            "Valid(input) => Response.text(200, \"application/json\", toJson(getUser(input)))"
+            "Valid(input) => ConnectHttpResponse.text(200, \"application/json\", toJson(getUser(input)))"
         ),
         "{src}"
     );
@@ -194,7 +194,9 @@ fn emit_gen_connect_server_shows_the_router_and_dispatchers() {
         "{src}"
     );
     assert!(
-        src.contains("export fn connectHandle(req: Request) -> Option<Response>"),
+        src.contains(
+            "export fn connectHandle(req: ConnectHttpRequest) -> Option<ConnectHttpResponse>"
+        ),
         "{src}"
     );
     assert!(
@@ -213,7 +215,7 @@ fn emit_gen_connect_server_shows_the_router_and_dispatchers() {
         "unknown-proc prefix:\n{src}"
     );
     assert!(
-        src.contains("fn connectDispatchListTally(body: String) -> Response"),
+        src.contains("fn connectDispatchListTally(body: String) -> ConnectHttpResponse"),
         "{src}"
     );
 }

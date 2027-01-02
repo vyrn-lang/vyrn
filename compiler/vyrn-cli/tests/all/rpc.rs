@@ -309,3 +309,90 @@ fn in_process_flavor_runs_green_under_vyrn_test() {
         "expected 3 green tests:\n{combined}"
     );
 }
+
+/// What `vyrn run` prints for `app` beside the files `files`, or its report.
+fn run_beside(tag: &str, files: &[(&str, &str)], app: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("vyrn_rpc_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (path, body) in files.iter().chain([&("app.vyrn", app)]) {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
+        std::fs::write(path, body).expect("a file");
+    }
+    let out = vyrn()
+        .arg("run")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("vyrn run");
+    String::from_utf8_lossy(if out.status.success() {
+        &out.stdout
+    } else {
+        &out.stderr
+    })
+    .replace(
+        &format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR),
+        "",
+    )
+}
+
+/// A server of an api calls no type of its own by a name that the api may use, and a
+/// client says which names are its own at the type that takes one.
+#[test]
+fn an_api_may_name_a_type_as_the_generated_code_does() {
+    let api = "export type Response = { export n: Int64 }\n\
+         export type Request = { export n: Int64 }\n\
+         export fn get(req: Request) -> Response {\n    return Response { n: req.n + 1 }\n}\n\
+         export fn reset() {}\n";
+    let app = r#"import { rpc } from "std/web/rpc"
+import { connectServer } from "std/web/connect-rpc"
+import { graphqlServer } from "std/web/graphql"
+import { POST, http, mount } from "std/web/routes"
+import { get } from http("./api/n")
+import { rpcHandle } from rpc("./api")
+import { connectHandle } from connectServer("./api/n")
+import { graphqlHandle } from graphqlServer("./api/n")
+import { Request, Response } from "std/http"
+import { print } from "std/io"
+
+fn ask(path: String) -> Request {
+    return Request {
+        method: "POST",
+        path: path.copy(),
+        query: "",
+        headers: [:],
+        body: bytes("{\"n\":1}"),
+    }
+}
+
+fn said(r: Option<Response>) -> String {
+    return match r {
+        Some(a) => "\{a.status} \{a.bodyText() ?? ""}",
+        None => "none",
+    }
+}
+
+fn main() -> Int64 {
+    print(said(rpcHandle(ask("/_/n/get"))))
+    print(said(connectHandle(ask("/n.get"))))
+    print(said(mount(ask("/n/get"), [[POST(get("/get"))]], [], [])))
+    print(said(graphqlHandle(ask("/graphql"))))
+    return 0
+}
+"#;
+    let out = run_beside("names", &[("api/n.vyrn", api)], app);
+    assert_eq!(out, "200 {\"n\":2}\n200 {\"n\":2}\n200 {\"n\":2}\n200 {\"errors\":[{\"message\":\"expected a field name in a selection set\"}]}\n");
+
+    let failed = "export type Failed = { export n: Int64 }\nexport fn get() -> Failed {\n    return Failed { n: 1 }\n}\n";
+    for form in ["client", "clientInProcess"] {
+        let app = format!(
+            "import {{ {form} }} from \"std/web/rpc\"\nimport {{ nGet }} from {form}(\"./api\")\n\
+             fn main() -> Int64 {{ return 0 }}\n"
+        );
+        let out = run_beside("taken", &[("api/n.vyrn", failed)], &app);
+        assert!(
+            out.contains("api/n.vyrn:1:13")
+                && out.contains("a client of this api exports its own `Failed`"),
+            "{out}"
+        );
+    }
+}

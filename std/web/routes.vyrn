@@ -1155,29 +1155,29 @@ gen fn httpAdapter(f: FnCode, fields: Array<HttpField>, cap: String) -> Code {
     let run = name("httpRun" + cap)
     let unit = name("httpRun" + cap + "Unit")
     let call = name(f.info.name + "__real")
-    let unprocessable = vyrn"""Some(Response.text(422, "application/json", toJson(HttpIssues { issues: issues })))"""
+    let unprocessable = vyrn"""Some(HttpWireResponse.text(422, "application/json", toJson(HttpIssues { issues: issues })))"""
     if f.params.length == 1 {
         let req = f.params[0].ty
         return match f.ret {
             Some(_) => vyrn"""
-                fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
+                fn \{run}(req: HttpWireRequest, ps: Map<String, String>) -> Option<HttpWireResponse> {
                     return match fromJson<\{req}>(httpInput(ps, req, \{httpBareLit(fields)})) {
-                        Valid(input) => Some(Response.text(200, "application/json", toJson(\{call}(input)))),
+                        Valid(input) => Some(HttpWireResponse.text(200, "application/json", toJson(\{call}(input)))),
                         Invalid(issues) => \{unprocessable},
                     }
                 }
 
                 """,
             None => vyrn"""
-                fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
+                fn \{run}(req: HttpWireRequest, ps: Map<String, String>) -> Option<HttpWireResponse> {
                     return match fromJson<\{req}>(httpInput(ps, req, \{httpBareLit(fields)})) {
                         Valid(input) => \{unit}(input),
                         Invalid(issues) => \{unprocessable},
                     }
                 }
-                fn \{unit}(input: \{req}) -> Option<Response> {
+                fn \{unit}(input: \{req}) -> Option<HttpWireResponse> {
                     \{call}(input)
-                    return Some(Response.text(204, "application/json", ""))
+                    return Some(HttpWireResponse.text(204, "application/json", ""))
                 }
 
                 """,
@@ -1185,15 +1185,15 @@ gen fn httpAdapter(f: FnCode, fields: Array<HttpField>, cap: String) -> Code {
     }
     return match f.ret {
         Some(_) => vyrn"""
-            fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
-                return Some(Response.text(200, "application/json", toJson(\{call}())))
+            fn \{run}(req: HttpWireRequest, ps: Map<String, String>) -> Option<HttpWireResponse> {
+                return Some(HttpWireResponse.text(200, "application/json", toJson(\{call}())))
             }
 
             """,
         None => vyrn"""
-            fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
+            fn \{run}(req: HttpWireRequest, ps: Map<String, String>) -> Option<HttpWireResponse> {
                 \{call}()
-                return Some(Response.text(204, "application/json", ""))
+                return Some(HttpWireResponse.text(204, "application/json", ""))
             }
 
             """,
@@ -1252,7 +1252,7 @@ gen fn httpModule(m: ModuleCode, module: String) -> Code {
     let base = httpBasePath(module)
     let mut out = vyrn"""
         import { Route, httpRoute, httpInput } from "std/web/routes"
-        import { Request, Response } from "std/http"
+        import { Request as HttpWireRequest, Response as HttpWireResponse } from "std/http"
 
         """
     out = out + importBlock(m.iface, module, procImports(m.iface, true)) + vyrn"""

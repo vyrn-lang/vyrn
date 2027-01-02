@@ -1496,18 +1496,18 @@ gen fn gqlServerModule(m: ModuleCode, contract: String, most: Int64) -> Code {
 
         import { Json, JsonField, JNull, JBool } from "std/json"
         import { parseJson } from "std/json/reader"
-        import { Request, Response } from "std/http"
+        import { Request as GqlHttpRequest, Response as GqlHttpResponse } from "std/http"
         import { gqlAnswer, gqlRootType, gqlArgOf, gqlNoArgs, gqlArgError } from "std/web/graphql"
 
         """ + gqlResolverTable(m) + gqlSchemaTable(m.iface) + vyrn"""
         /// `POST /graphql`. `None` (not our path) for everything else, so this mounts
         /// beside the other projections of the same procedures.
-        export fn graphqlHandle(req: Request) -> Option<Response> {
+        export fn graphqlHandle(req: GqlHttpRequest) -> Option<GqlHttpResponse> {
             if req.path != "/graphql" {
                 return None
             }
             if req.method != "POST" {
-                return Some(Response.text(405, "text/plain", "method not allowed"))
+                return Some(GqlHttpResponse.text(405, "text/plain", "method not allowed"))
             }
             return Some(gqlAnswer(req.bodyText() ?? "", gqlResolve, gqlSchema, \{most}))
         }
