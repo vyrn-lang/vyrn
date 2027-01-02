@@ -92,14 +92,17 @@ impl FlacFile {
         }
         f.start = f.at
         f.place = first.place
-        // The last block says where it ends, also in a file cut out of a longer one.
+        // The last block says where it ends, also in a file cut out of a longer one. Its own sum tells
+        // it from bytes that only look like a head. If none of the last four has it, because a tag
+        // follows or the end is missing, it is the last.
         let mut last = f.data.length - 10
-        while last > f.start {
+        let mut tried = 0
+        while last >= f.start && tried < 4 {
             if let Some(h) = f.headAt(last) {
-                if f.sum(last, f.data.length) == 0 {
-                    f.total = max(0, h.place + h.frames - first.place)
-                    break
-                }
+                tried += 1
+                let ends = f.sum(last, f.data.length) == 0
+                if ends || tried == 1 { f.total = max(0, h.place + h.frames - first.place) }
+                if ends { break }
             }
             last -= 1
         }

@@ -165,6 +165,7 @@ fn a_flac_file_is_read() {
     assert_eq!(
         printed("flac.vyrn"),
         "16000 4800 4800\ntrue\ntrue\n1 true\ntrue\n4800 true\n\
+         400 6400 true\n400 6400 true\n400 6384 true\n\
          the file is no FLAC file, or a damaged one\n"
     );
 }
