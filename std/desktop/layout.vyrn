@@ -45,7 +45,21 @@ export type Box = {
     export choices: Array<Offered>,
     /// How wide a field is if its style does not say.
     own: Float64,
+    /// How wide the box is by what it holds: on one line, and on lines as short as they go.
+    longest: Option<Float64>,
+    shortest: Option<Float64>,
+    /// What `fit` answered for each room it was asked about.
+    fits: Array<Fitted>,
+    /// The room the box ends in, and the one its children stand for.
+    wanted: Room,
+    stands: Room,
 }
+
+/// What a box is given: `wide`, `high` and `whole` as `fit` takes them, and the box's `base`.
+type Room = { wide: Float64, high: Float64, whole: Float64, base: Float64 }
+
+/// How high a box is in `room`, its `content`, and how far below its top its first line stands.
+type Fitted = { room: Room, high: Float64, content: Float64, rise: Float64 }
 
 /// An `option` of a `select`. One that is `off` cannot be chosen.
 export type Offered = {
@@ -68,6 +82,33 @@ export type PlacedView = {
     known: Map<String, Int64>,
     /// The width and height of each picture that an `img` may name.
     export pictures: Map<String, (Int64, Int64)>,
+}
+
+/// A box that holds nothing yet.
+fn bare(tag: String, style: Style, path: Array<Int64>, face: Face) -> Box {
+    let nowhere = Room { wide: -1.0, high: -1.0, whole: -1.0, base: -1.0 }
+    return Box {
+        tag: tag.copy(),
+        style: style.copy(),
+        attrs: [],
+        path: path.copy(),
+        kids: [],
+        text: "",
+        lines: [],
+        face: face,
+        area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 },
+        content: 0.0,
+        base: 0.0,
+        measured: -1,
+        picture: None,
+        choices: [],
+        own: 0.0,
+        longest: None,
+        shortest: None,
+        fits: [],
+        wanted: nowhere.copy(),
+        stands: nowhere,
+    }
 }
 
 /// A path as one word, such as `0.2`.
@@ -384,23 +425,12 @@ impl PlacedView {
             } else {
                 ""
             }
-            self.boxes.push(Box {
-                tag: tag.copy(),
-                style: style.copy(),
-                attrs: attrs,
-                path: place.copy(),
-                kids: [],
-                text: "",
-                lines: [],
-                face: face,
-                area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 },
-                content: 0.0,
-                base: 0.0,
-                measured: -1,
-                picture: picture,
-                choices: [],
-                own: fieldWidth(tag, attrs, style.size),
-            })
+            let own = fieldWidth(tag, attrs, style.size)
+            let mut box = bare(tag, style, place, face)
+            box.attrs = attrs
+            box.picture = picture
+            box.own = own
+            self.boxes.push(box)
             if style.display != "none" {
                 let mut said = instead
                 let mut elements = 0
@@ -556,23 +586,11 @@ impl PlacedView {
         }
         let mut style = around.below()
         style.settle()
-        self.boxes.push(Box {
-            tag: "",
-            style: style.copy(),
-            attrs: [],
-            path: place.copy(),
-            kids: [],
-            text: words,
-            lines: [],
-            face: face,
-            area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 },
-            content: page.span(face, " ", style.size),
-            base: 0.0,
-            measured: measured,
-            picture: None,
-            choices: [],
-            own: 0.0,
-        })
+        let mut box = bare("", style, place, face)
+        box.text = words
+        box.content = page.span(face, " ", style.size)
+        box.measured = measured
+        self.boxes.push(box)
         return self.boxes.length - 1
     }
 
@@ -621,23 +639,9 @@ impl PlacedView {
                 for n in from..run.length {
                     self.flowing(run[n], words, page)
                 }
-                self.boxes.push(Box {
-                    tag: "",
-                    style: row,
-                    attrs: [],
-                    path: place.copy(),
-                    kids: words,
-                    text: "",
-                    lines: [],
-                    face: face,
-                    area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 },
-                    content: 0.0,
-                    base: 0.0,
-                    measured: -1,
-                    picture: None,
-                    choices: [],
-                    own: 0.0,
-                })
+                let mut line = bare("", row, place, face)
+                line.kids = words
+                self.boxes.push(line)
                 out.push(self.boxes.length - 1)
             }
             run = []
@@ -713,15 +717,29 @@ impl PlacedView {
 
     /// How wide box `i` is by what it holds: on one line if `most`, else with each line as
     /// short as it goes.
-    fn natural(self, i: Int64, most: Bool) -> Float64 {
+    fn natural(modify self, i: Int64, most: Bool) -> Float64 {
+        if let Some(known) = if most { self.boxes[i].longest } else { self.boxes[i].shortest } {
+            return known
+        }
+        let wide = self.spanned(i, most)
+        if most {
+            self.boxes[i].longest = Some(wide)
+        } else {
+            self.boxes[i].shortest = Some(wide)
+        }
+        return wide
+    }
+
+    fn spanned(modify self, i: Int64, most: Bool) -> Float64 {
         let edge = rim(self.boxes[i].style, 1, 3, 0.0)
         let border = self.boxes[i].style.borderBox
         let size = self.boxes[i].style.size
+        let picture = self.boxes[i].picture.copy()
         let mut wide = 0.0
         let fixed = asked(self.boxes[i].style.width, -1.0, edge, border)
         if fixed >= 0.0 {
             wide = fixed
-        } else if let Some((w, h)) = self.boxes[i].picture {
+        } else if let Some((w, h)) = picture {
             wide = self.pictured(i, w, h) + edge
         } else if self.boxes[i].measured >= 0 {
             let k = self.boxes[i].measured
@@ -773,9 +791,34 @@ impl PlacedView {
         return Float64(n) * self.boxes[i].content
     }
 
-    /// Gives box `i` the width `wide` and places what is in it. `high` is its height, or -1 if what
-    /// it holds says so. `whole` is the height a part is measured against, or -1.
+    /// Gives box `i` the width `wide` and finds its height. `high` is its height, or -1 if what
+    /// it holds says so. `whole` is the height a part is measured against, or -1. An answer that
+    /// `fits` has leaves what is in the box where it is, and `settle` places it for the last room.
     fn fit(modify self, i: Int64, wide: Float64, high: Float64, whole: Float64, page: Canvas) {
+        let room = Room { wide: wide, high: high, whole: whole, base: self.boxes[i].base }
+        self.boxes[i].wanted = room.copy()
+        for f in self.boxes[i].fits {
+            if f.room == room {
+                self.boxes[i].area.wide = wide
+                self.boxes[i].area.high = f.high
+                self.boxes[i].content = f.content
+                return
+            }
+        }
+        self.arrange(i, room, page)
+        let rise = self.baseline(i, page)
+        self.boxes[i].fits.push(Fitted {
+            room: room,
+            high: self.boxes[i].area.high,
+            content: self.boxes[i].content,
+            rise: rise,
+        })
+    }
+
+    /// Places what is in box `i` for `room`.
+    fn arrange(modify self, i: Int64, room: Room, page: Canvas) {
+        let (wide, high, whole) = (room.wide, room.high, room.whole)
+        self.boxes[i].stands = room.copy()
         self.boxes[i].area.wide = wide
         let size = self.boxes[i].style.size
         if self.boxes[i].measured >= 0 {
@@ -866,7 +909,7 @@ impl PlacedView {
     }
 
     /// The width of box `k` in a column `inner` wide: all of it if `stretch`.
-    fn across(self, k: Int64, inner: Float64, stretch: Bool) -> Float64 {
+    fn across(modify self, k: Int64, inner: Float64, stretch: Bool) -> Float64 {
         let edge = rim(self.boxes[k].style, 1, 3, inner)
         let free = bigger(inner - outside(self.boxes[k].style, 1, 3, inner), 0.0)
         let own = asked(self.boxes[k].style.width, inner, edge, self.boxes[k].style.borderBox)
@@ -1295,6 +1338,11 @@ impl PlacedView {
 
     /// How far below its top the first line of box `i` stands.
     fn baseline(self, i: Int64, page: Canvas) -> Float64 {
+        for f in self.boxes[i].fits {
+            if f.room == self.boxes[i].wanted {
+                return f.rise
+            }
+        }
         if self.boxes[i].measured >= 0 {
             let size = self.boxes[i].style.size
             let (up, down) = lineReach(page, self.boxes[i].face, size)
@@ -1330,6 +1378,9 @@ impl PlacedView {
         opacity: Float64,
         page: Canvas
     ) {
+        if self.boxes[i].stands != self.boxes[i].wanted {
+            self.arrange(i, self.boxes[i].wanted.copy(), page)
+        }
         self.boxes[i].area.x += x
         self.boxes[i].area.y += y
         if self.boxes[i].style.position == "relative" {
@@ -1636,4 +1687,14 @@ test "the elements of a view stand where Chrome puts them" {
         let lines = one.split("\n")
         assertEq("\{lines[0]}\n\{lines[1]}\n\{places(lines[0], lines[1])}", one)
     }
+}
+
+test "a view of 30 flexboxes in one another is placed once" {
+    let mut view = "a"
+    let mut css = ".r { display: flex } "
+    for deep in 1..31 {
+        css += ".h\{deep} { height: \{deep * 30}px } "
+        view = "<div class=r><div>\{view}</div><div class=h\{deep}></div></div>"
+    }
+    assertEq(places(css, view).split(",")[0], "0 0 400 900")
 }
