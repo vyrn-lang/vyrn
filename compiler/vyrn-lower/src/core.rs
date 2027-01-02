@@ -5034,6 +5034,11 @@ impl<'a> Builder<'a> {
                 .map(|d| d.name.clone()),
             false => self.checked(&ty, t, value),
         });
+        // A borrowed value is bound as it is, then checked by a call that reads it.
+        let owed = annotation.filter(|t| {
+            let decl = vyrn_frontend::validate::required(&ty, t, self.proto.types());
+            check.is_none() && decl.is_some_and(|d| !matches!(d.base, Type::Record(_)))
+        });
         // A `let mut left: Int64 = port` holds an `Int64`: a store into it
         // owes `Port`'s rule nothing.
         let base = |t: &&Type| {
@@ -5042,7 +5047,7 @@ impl<'a> Builder<'a> {
                 == vyrn_frontend::types::resolved(t, decls);
             mutable && check.is_none() && same
         };
-        let ty = annotation.filter(base).cloned().unwrap_or(ty);
+        let ty = (annotation.filter(base).or(owed).cloned()).unwrap_or(ty);
         let copied = check.is_none() && s.is_some_and(|s| self.copies(s, &ty));
         // Nothing may take module state: `let t = g`, `let t = consume g`
         // and `let t = consume g.f` bind a read of the place.
@@ -5074,6 +5079,7 @@ impl<'a> Builder<'a> {
             }
             self.note_read(n, &rhs);
             out.push(St::Let(n, rhs));
+            self.holds(n, owed, line, out)?;
             self.release_receiver(read, out, true);
             self.drop_since(mark, out);
             self.grows(n, name);
@@ -5151,6 +5157,7 @@ impl<'a> Builder<'a> {
             }
         }
         self.bind(n, rhs, out);
+        self.holds(n, owed, line, out)?;
         // The unnamed receiver of the part read: released after the
         // read where the plan says this frame owns it.
         if reads_a_part(value) {
@@ -5160,6 +5167,23 @@ impl<'a> Builder<'a> {
         self.grows(n, name);
         self.enter(name.to_string(), n);
         self.keyed_binding(n, s, value);
+        Ok(())
+    }
+
+    /// Checks the borrowed value `n` against the rule of the type `to` it is bound as, by the
+    /// function that the type's constructor calls ([`vyrn_frontend::ctor::ctor_name`]).
+    fn holds(&self, n: Name, to: Option<&Type>, line: usize, out: &mut Vec<St>) -> Result<(), Gap> {
+        let Some(to) = to else { return Ok(()) };
+        let decl = vyrn_frontend::types::decl_name(to).and_then(|n| self.proto.types().get(n));
+        let decl = decl.expect("a type with a rule is declared");
+        let check = vyrn_frontend::ctor::ctor_name(&decl.name);
+        out.push(St::Do {
+            rhs: self.member_call(check, Vec::new(), Type::Unit, [Val::Name(n)], line)?,
+            line,
+            col: 0,
+            end: (0, 0),
+            site: NodeId::NONE,
+        });
         Ok(())
     }
 

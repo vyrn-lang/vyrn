@@ -19611,11 +19611,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
         (info.annotation.as_ref()).is_some_and(|t| !self.core_as_is(&info.ty, t))
     }
 
-    /// Whether a `let` annotates a `where` type and binds a name of another type: a check the
-    /// rows do not state.
+    /// Whether a `let` annotates a `where` type and binds a name of a type whose values owe
+    /// that rule: a check the rows do not state.
     fn annotates_a_check(&self) -> bool {
         (self.body().names.iter()).any(|i| {
-            (i.annotation.as_ref()).is_some_and(|t| self.checks(t) && i.ty != *self.cx.sub(t))
+            (i.annotation.as_ref()).is_some_and(|t| {
+                let to = self.cx.sub(t);
+                vyrn_frontend::validate::required(&i.ty, &to, &self.cx.types).is_some()
+            })
         })
     }
 
