@@ -422,12 +422,14 @@ export fn fileDiff(
 /// The hunks of `rows`: each change with `around` rows before and after it. Two that touch are one.
 export fn hunksOf(rows: Array<DiffRow>, around: Int64 where value >= 0) -> Array<Hunk> {
     let mut out: Array<Hunk> = []
+    // More than every row is every row.
+    let near = if around < rows.length { around } else { rows.length }
     let mut end = 0
     let mut i = 0
     while i < rows.length {
         if rows[i].sign != ' ' {
-            let from = if i - around > end { i - around } else { end }
-            let to = if i + around + 1 < rows.length { i + around + 1 } else { rows.length }
+            let from = if i - near > end { i - near } else { end }
+            let to = if i + near + 1 < rows.length { i + near + 1 } else { rows.length }
             if out.length > 0 && from == end {
                 out[out.length - 1].to = to
             } else {
@@ -1092,6 +1094,12 @@ test "a hunk keeps the lines around it, and two that touch are one" {
     let two = fileDiff("t", "1\n2\n3\n4\n5\n", "x\n2\n3\n4\ny\n", 2)
     assertEq(two.hunks.length, 1)
     assertEq(fileDiff("t", "1\n2\n3\n4\n5\n", "x\n2\n3\n4\ny\n", 1).hunks.length, 2)
+}
+
+test "a hunk with the largest number of lines around it is the whole text" {
+    let d = fileDiff("t", "1\n2\n3\n", "1\nx\n3\n", 9223372036854775807)
+    assertEq(d.hunks.length, 1)
+    assertEq(d.hunks[0].to, 4)
 }
 
 test "taking a hunk back leaves the others" {
