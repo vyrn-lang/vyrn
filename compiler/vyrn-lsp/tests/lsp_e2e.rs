@@ -3865,7 +3865,7 @@ fn main() -> Int64 { let s = t.appTagline() return 0 }
     let (l, c) = at(app, 3, "appTagline");
     let h = hover_value(&mut client, &uri, l, c).expect("hover on generated ns member");
     assert!(
-        h.contains("fn appTagline() -> String"),
+        h.contains("fn appTagline(locale: Locale = locale(..)) -> String"),
         "member signature: {h}"
     );
     assert!(

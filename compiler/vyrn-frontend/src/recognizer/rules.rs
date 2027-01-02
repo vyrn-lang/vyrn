@@ -4681,7 +4681,7 @@ impl Recognizer<'_> {
             })))
             || me.attempt(|me| Ok(({
                 let p0 = me.save();
-                (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::Eof) { break; } if !me._param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::Quote, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::Quote, from); true })
+                (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::Eof) { break; } if !({ let old = std::mem::replace(&mut me.flags.defaults, true); let hit = me._param()?; me.flags.defaults = old; hit }) { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::Quote, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::Quote, from); true })
                     && (matches!(me.peek(), Tok::Eof) || (me.committed(p0) && me.expected("\"\"")?)))
                 || { me.back(p0); false }
             })))

@@ -64,7 +64,8 @@ export fn markdownHtml(md: String, look: MarkdownLook) -> String {
 export fn markdownLine(text: String, look: MarkdownLook) -> String {
     let refs: Map<String, Target> = [:]
     let mut out: Array<UInt8> = []
-    inlines(text, refs, look, false, out)
+    let mut spare = 0
+    inlines(text, refs, spare, look, false, out)
     return String.fromBytesOr(out, "")
 }
 
@@ -103,10 +104,11 @@ export fn markdownBlocks(md: String, look: MarkdownLook, open: Bool = false) -> 
         finish(r)
     }
     let mut out: Array<String> = []
+    let mut spare = spareFor(md)
     let mut n = r.nodes[0].first
     while n >= 0 {
         let mut html: Array<UInt8> = []
-        nodeHtml(r, n, look, false, open && r.nodes[n].next < 0, html)
+        nodeHtml(r, n, spare, look, false, open && r.nodes[n].next < 0, html)
         if html.length > 0 {
             out.push(String.fromBytesOr(html, ""))
         }
@@ -752,7 +754,26 @@ fn columnsOf(line: String) -> String {
     return out
 }
 
-fn tableHtml(r: Reader, n: Int64, look: MarkdownLook, open: Bool, out: modify Array<UInt8>) {
+/// A row may lack this many cells and still get an empty one for each. A row that lacks more
+/// ends in one wide cell, so a table's HTML grows with its text and not with its columns times
+/// its rows.
+fn mostEmpty() -> Int64 {
+    return 8
+}
+
+/// The most columns a cell of HTML may span.
+fn mostSpanned() -> Int64 {
+    return 1000
+}
+
+fn tableHtml(
+    r: Reader,
+    n: Int64,
+    spare: modify Int64,
+    look: MarkdownLook,
+    open: Bool,
+    out: modify Array<UInt8>,
+) {
     let columns = r.nodes[n].info.copy()
     let rows = String.fromBytesOr(r.nodes[n].text, "").trim().split("\n")
     let mut line = 0
@@ -769,8 +790,10 @@ fn tableHtml(r: Reader, n: Int64, look: MarkdownLook, open: Bool, out: modify Ar
             },
         )
         let cells = cellsOf(row)
+        let missing = columns.byteLength - cells.length
+        let single = if missing > mostEmpty() { cells.length } else { columns.byteLength }
         let mut c = 0
-        while c < columns.byteLength {
+        while c < single {
             let side = columns[c]
             put(out, "<" + tag + match side {
                 'l' => " class=\"left\">",
@@ -782,6 +805,7 @@ fn tableHtml(r: Reader, n: Int64, look: MarkdownLook, open: Bool, out: modify Ar
                 inlines(
                     cells[c],
                     r.refs,
+                    spare,
                     look,
                     open && line == rows.length - 1 && c == cells.length - 1,
                     out,
@@ -789,6 +813,10 @@ fn tableHtml(r: Reader, n: Int64, look: MarkdownLook, open: Bool, out: modify Ar
             }
             put(out, "</" + tag + ">")
             c = c + 1
+        }
+        if single < columns.byteLength {
+            let wide = if missing > mostSpanned() { mostSpanned() } else { missing }
+            put(out, "<" + tag + " colspan=\"" + wide.toString() + "\"></" + tag + ">")
         }
         put(out, if line == 0 { "</tr></thead>" } else { "</tr>" })
         line = line + 1
@@ -826,6 +854,7 @@ fn putEscaped(out: modify Array<UInt8>, s: String, entities: Bool) {
 fn nodeHtml(
     r: Reader,
     n: Int64,
+    spare: modify Int64,
     look: MarkdownLook,
     tight: Bool,
     open: Bool,
@@ -866,6 +895,7 @@ fn nodeHtml(
             inlines(
                 if task { text.substring(4, text.byteLength) } else { text },
                 r.refs,
+                spare,
                 look,
                 open,
                 out,
@@ -882,7 +912,7 @@ fn nodeHtml(
             put(out, write(r.nodes[n].info, String.fromBytesOr(r.nodes[n].text, "")))
         }
         'T' => {
-            tableHtml(r, n, look, open, out)
+            tableHtml(r, n, spare, look, open, out)
         }
         'X' => {}
         _ => {
@@ -904,7 +934,7 @@ fn nodeHtml(
             let close = kind == 'I' && !r.nodes[r.nodes[n].parent].loose
             let mut kid = r.nodes[n].first
             while kid >= 0 {
-                nodeHtml(r, kid, look, close, open && r.nodes[kid].next < 0, out)
+                nodeHtml(r, kid, spare, look, close, open && r.nodes[kid].next < 0, out)
                 kid = r.nodes[kid].next
             }
             put(out, "</" + tag + ">")
@@ -913,6 +943,13 @@ fn nodeHtml(
 }
 
 // ---- link definitions ----
+
+/// How many bytes the addresses and titles of definitions may add to the HTML of `md`. Three
+/// bytes, `[r]`, name a definition of any length, so without a limit the HTML would grow with
+/// the square of its text. A link past the limit stays text, as in cmark.
+fn spareFor(md: String) -> Int64 {
+    return if md.byteLength > 100000 { md.byteLength } else { 100000 }
+}
 
 /// Takes the link definitions off the start of the paragraph `n`.
 fn takeDefinitions(r: modify Reader, n: Int64) {
@@ -1161,8 +1198,9 @@ fn isSafe(url: String) -> Bool {
 }
 
 /// A part of a line: markup, text that is escaped when written, and markup again. `alt` is what
-/// an image in it is called.
-type Piece = { close: String, text: String, open: String, alt: String }
+/// it adds to the words of an image around it, beside `text`. `step` is 1 for a piece that begins
+/// an image, -1 for the one that ends it, and 0 for any other.
+type Piece = { close: String, text: String, open: String, alt: String, step: Int64 }
 
 /// A run of `*`, `_` or `~`: the piece it is, and how many of its marks are left.
 type Run = {
@@ -1177,24 +1215,30 @@ type Run = {
 }
 
 /// A `[` or `![` that may begin a link: its piece, where its text starts, and the runs before.
-type Bracket = { piece: Int64, from: Int64, image: Bool, active: Bool, runs: Int64, followed: Bool }
+type Bracket = { piece: Int64, from: Int64, image: Bool, runs: Int64, followed: Bool }
 
-/// What one line has so far. `last` is the last open run, or -1. `lastShut` is where the last `)`
-/// of the line is, or -1.
+/// The tags a run opens and closes, the innermost first: how many marks each stands for.
+type RunTags = { opens: Array<Int64>, closes: Array<Int64> }
+
+/// What one line has so far. `tags` holds those of each of `runs`. `last` is the last open run,
+/// or -1. `linked` is how many of `brackets` stand before a link, so that only an image among
+/// them may still begin one. `lastShut` is where the last `)` of the line is, or -1.
 type Line = {
     pieces: Array<Piece>,
     runs: Array<Run>,
+    tags: Array<RunTags>,
     last: Int64,
     brackets: Array<Bracket>,
+    linked: Int64,
     lastShut: Int64,
 }
 
 fn textPiece(s: consume String) -> Piece {
-    return Piece { close: "", text: s, open: "", alt: "" }
+    return Piece { close: "", text: s, open: "", alt: "", step: 0 }
 }
 
 fn markup(s: consume String) -> Piece {
-    return Piece { close: s, text: "", open: "", alt: "" }
+    return Piece { close: s, text: "", open: "", alt: "", step: 0 }
 }
 
 /// Whether the character that ends before `at` is a blank (1), a mark (2) or neither (0).
@@ -1232,6 +1276,7 @@ fn sortAt(s: String, at: Int64) -> Int64 {
 fn inlines(
     s: String,
     refs: Map<String, Target>,
+    spare: modify Int64,
     look: MarkdownLook,
     open: Bool,
     out: modify Array<UInt8>,
@@ -1239,8 +1284,10 @@ fn inlines(
     let mut l = Line {
         pieces: [],
         runs: [],
+        tags: [],
         last: 0 - 1,
         brackets: [],
+        linked: 0,
         lastShut: s.lastIndexOf(")") ?? 0 - 1,
     }
     // The last run of backticks of each length, so a search for one that is missing ends.
@@ -1275,6 +1322,7 @@ fn inlines(
                 text: "",
                 open: "",
                 alt: s.substring(next, next + 1),
+                step: 0,
             })
             next = next + 1
         } else if b == '\n' {
@@ -1311,6 +1359,7 @@ fn inlines(
                     text: spanText(s.substring(next, end)),
                     open: "</code>",
                     alt: "",
+                    step: 0,
                 })
             }
             next = if cut { end } else { end + wide }
@@ -1334,14 +1383,13 @@ fn inlines(
                 piece: l.pieces.length,
                 from: next,
                 image: b == '!',
-                active: true,
                 runs: l.last,
                 followed: false,
             })
             l.pieces.push(textPiece(s.substring(i, next)))
         } else if b == ']' {
             flush(l, s, from, i)
-            next = closeBracket(l, s, i, refs, look, open)
+            next = closeBracket(l, s, i, refs, spare, look, open)
         } else if b == '<'
                 || ((b == 'h' || b == 'w')
                     && (i == 0
@@ -1370,6 +1418,7 @@ fn inlines(
                 text: shown,
                 open: "</a>",
                 alt: "",
+                step: 0,
             })
             next = end
         } else {
@@ -1381,14 +1430,28 @@ fn inlines(
     }
     flush(l, s, from, s.byteLength)
     if open {
-        for bracket in l.brackets {
-            if bracket.active {
-                l.pieces[bracket.piece].text = ""
+        for n in 0..l.brackets.length {
+            if mayLink(l, n) {
+                l.pieces[l.brackets[n].piece].text = ""
             }
         }
     }
     pairRuns(l, 0 - 1, open)
+    // An image in an image adds its words, and no tag. The words are escaped as one text.
+    let mut images = 0
+    let mut words = ""
     for p in l.pieces {
+        let inside = images > 0
+        images = images + p.step
+        if inside && images > 0 {
+            words += p.alt
+            words += p.text
+            continue
+        }
+        if inside {
+            putAttribute(out, "alt", words)
+            words = ""
+        }
         put(out, p.close)
         // Code shows an entity as it is written.
         putEscaped(out, p.text, p.close != "<code>")
@@ -1458,6 +1521,7 @@ fn addRun(l: modify Line, s: String, from: Int64, to: Int64) {
         prev: l.last,
         next: 0 - 1,
     })
+    l.tags.push(RunTags { opens: [], closes: [] })
     if l.last >= 0 {
         l.runs[l.last].next = n
     }
@@ -1478,21 +1542,40 @@ fn dropRun(l: modify Line, n: Int64) {
     }
 }
 
-/// The tag `wide` marks stand for, without its `<`.
+/// The name of the tag `wide` marks stand for, and its `>`.
 fn tagOf(mark: UInt8, wide: Int64) -> String {
     return if mark == '~' { "del>" } else if wide == 2 { "strong>" } else { "em>" }
 }
 
-fn wrap(l: modify Line, from: Int64, to: Int64, tag: String) {
-    l.pieces[from].open = "<" + tag + l.pieces[from].open
-    l.pieces[to].close = l.pieces[to].close + "</" + tag
-}
-
-fn useMarks(l: modify Line, n: Int64, wide: Int64) {
-    let left = l.runs[n].count - wide
-    let p = l.runs[n].piece
-    l.runs[n].count = left
-    l.pieces[p].text = l.pieces[p].text.substring(0, left)
+/// Writes the tags and the marks left of each run after `bottom`, and forgets the run.
+fn settleRuns(l: modify Line, bottom: Int64) {
+    while l.runs.length > bottom + 1 {
+        let n = l.runs.length - 1
+        let run = l.runs[n]
+        if run.count < run.all {
+            l.pieces[run.piece].text = l.pieces[run.piece].text.substring(0, run.count)
+        }
+        let mut close = ""
+        for wide in l.tags[n].closes {
+            close += "</"
+            close += tagOf(run.mark, wide)
+        }
+        let mut open = ""
+        let mut i = l.tags[n].opens.length
+        while i > 0 {
+            i = i - 1
+            open += "<"
+            open += tagOf(run.mark, l.tags[n].opens[i])
+        }
+        l.pieces[run.piece].close = close
+        l.pieces[run.piece].open = open
+        l.runs.pop()
+        l.tags.pop()
+    }
+    l.last = bottom
+    if bottom >= 0 {
+        l.runs[bottom].next = 0 - 1
+    }
 }
 
 /// Pairs the runs after the run `bottom`, and forgets them.
@@ -1502,10 +1585,7 @@ fn pairRuns(l: modify Line, bottom: Int64, open: Bool) {
     while floors.length < 18 {
         floors.push(bottom)
     }
-    let mut c = if bottom >= 0 { l.runs[bottom].next } else { l.last }
-    while bottom < 0 && c >= 0 && l.runs[c].prev >= 0 {
-        c = l.runs[c].prev
-    }
+    let mut c = if bottom + 1 < l.runs.length { bottom + 1 } else { 0 - 1 }
     while c >= 0 {
         let close = l.runs[c]
         if !close.closes {
@@ -1543,9 +1623,10 @@ fn pairRuns(l: modify Line, bottom: Int64, open: Bool) {
         } else {
             1
         }
-        wrap(l, l.runs[o].piece, close.piece, tagOf(close.mark, wide))
-        useMarks(l, o, wide)
-        useMarks(l, c, wide)
+        l.tags[o].opens.push(wide)
+        l.tags[c].closes.push(wide)
+        l.runs[o].count -= wide
+        l.runs[c].count -= wide
         l.runs[o].next = c
         l.runs[c].prev = o
         if l.runs[o].count == 0 {
@@ -1559,10 +1640,7 @@ fn pairRuns(l: modify Line, bottom: Int64, open: Bool) {
     if open {
         closeRuns(l)
     }
-    l.last = bottom
-    if bottom >= 0 {
-        l.runs[bottom].next = 0 - 1
-    }
+    settleRuns(l, bottom)
 }
 
 /// Closes the runs the text has begun, for a text that is not at its end.
@@ -1573,19 +1651,27 @@ fn closeRuns(l: modify Line) {
         let run = l.runs[n]
         if run.piece == ends {
             // Nothing follows it: whether it opens or closes is not known.
-            l.pieces[run.piece].text = ""
+            l.runs[n].count = 0
         } else if run.opens {
-            l.pieces.push(markup(""))
+            let mut close = ""
             let mut left = run.count
             while left > 0 {
                 let wide = if run.mark == '~' { left } else if left >= 2 { 2 } else { 1 }
-                wrap(l, run.piece, l.pieces.length - 1, tagOf(run.mark, wide))
-                useMarks(l, n, wide)
+                l.tags[n].opens.push(wide)
+                close += "</"
+                close += tagOf(run.mark, wide)
                 left = left - wide
             }
+            l.pieces.push(markup(close))
+            l.runs[n].count = 0
         }
         n = run.prev
     }
+}
+
+/// Whether the bracket `n` may begin a link or an image. A link holds no other link.
+fn mayLink(l: Line, n: Int64) -> Bool {
+    return n >= l.linked || l.brackets[n].image
 }
 
 /// Reads the `]` at `at`, and returns where the text goes on.
@@ -1594,13 +1680,18 @@ fn closeBracket(
     s: String,
     at: Int64,
     refs: Map<String, Target>,
+    spare: modify Int64,
     look: MarkdownLook,
     open: Bool,
 ) -> Int64 {
     let mut found: Option<Target> = None
     let mut next = at + 1
+    let links = l.brackets.length > 0 && mayLink(l, l.brackets.length - 1)
     if let Some(b) = l.brackets.pop() {
-        if b.active {
+        if l.linked > l.brackets.length {
+            l.linked = l.brackets.length
+        }
+        if links {
             if next < s.byteLength && s[next] == '(' {
                 let from = gapEnd(s, next + 1)
                 let to = if from < s.byteLength && s[from] == ')' { from } else { urlEnd(s, from) }
@@ -1633,41 +1724,24 @@ fn closeBracket(
                     if let Some(t) = refs[labelKey(
                         if named { s.substring(next + 1, shut) } else { s.substring(b.from, at) },
                     )] {
-                        found = Some(t.copy())
-                        next = if shut > 0 { shut + 1 } else { next }
+                        let size = t.url.byteLength + t.title.byteLength
+                        if size <= spare {
+                            spare -= size
+                            found = Some(t.copy())
+                            next = if shut > 0 { shut + 1 } else { next }
+                        }
                     }
                 }
             }
             if let Some(t) = found {
                 pairRuns(l, b.runs, false)
                 if b.image {
-                    let mut said: Array<String> = []
-                    let mut each = b.piece + 1
-                    while each < l.pieces.length {
-                        said.push(l.pieces[each].alt + l.pieces[each].text)
-                        each = each + 1
-                    }
-                    while l.pieces.length > b.piece + 1 {
-                        l.pieces.pop()
-                    }
-                    let alt = String.join(said, "")
-                    l.pieces[b.piece] = Piece {
-                        close: imageTag(t, alt, look),
-                        text: "",
-                        open: "",
-                        alt: alt,
-                    }
+                    l.pieces[b.piece] = imageStart(t, look)
+                    l.pieces.push(imageEnd(t))
                 } else {
                     l.pieces[b.piece] = markup(linkTag(t, look))
                     l.pieces.push(markup("</a>"))
-                    // A link holds no other link.
-                    let mut i = l.brackets.length - 1
-                    while i >= 0 && l.brackets[i].active {
-                        if !l.brackets[i].image {
-                            l.brackets[i].active = false
-                        }
-                        i = i - 1
-                    }
+                    l.linked = l.brackets.length
                 }
                 return next
             }
@@ -1696,18 +1770,29 @@ fn linkTag(t: Target, look: MarkdownLook) -> String {
     return String.fromBytesOr(out, "")
 }
 
-fn imageTag(t: Target, alt: String, look: MarkdownLook) -> String {
+/// An image's tag up to its words, which are the pieces from here to its `imageEnd`.
+fn imageStart(t: Target, look: MarkdownLook) -> Piece {
     let mut out = bytes("<img")
     let address = look.address
     if isSafe(t.url) {
         putAttribute(out, "src", address(t.url, true))
     }
-    putAttribute(out, "alt", alt)
+    return Piece {
+        close: String.fromBytesOr(out, ""),
+        text: "",
+        open: "",
+        alt: "",
+        step: 1,
+    }
+}
+
+fn imageEnd(t: Target) -> Piece {
+    let mut out: Array<UInt8> = []
     if t.title != "" {
         putAttribute(out, "title", t.title)
     }
     out.push('>')
-    return String.fromBytesOr(out, "")
+    return Piece { close: String.fromBytesOr(out, ""), text: "", open: "", alt: "", step: 0 - 1 }
 }
 
 /// Where the address in angle brackets at `at` ends, `<https://a.dev>` or `<a@b.dev>`, or -1.
@@ -1839,6 +1924,42 @@ test "GitHub's tables and task lists" {
     )
 }
 
+test "a row that lacks many cells ends in one wide cell" {
+    let head = "|a".repeat(10) + "|\n" + "|-:".repeat(10) + "|\n"
+    let empty = "<td class=\"right\"></td>"
+    let two = "<td class=\"right\">x</td>".repeat(2)
+    assert(
+        html(head + "|x|x|\n").endsWith("<tr>" + two + empty.repeat(8) + "</tr></tbody></table>"),
+    )
+    assert(html(head + "|x\n").endsWith(">x</td><td colspan=\"9\"></td></tr></tbody></table>"))
+    assert(
+        html("|a".repeat(3000) + "|\n" + "|-".repeat(3000) + "|\nx\n").contains("colspan=\"1000\""),
+    )
+}
+
+/// The size of the HTML of `n` links to one definition of `n` bytes.
+fn sizeOfNamed(n: Int64) -> Int64 {
+    return html("[r]: /" + "u".repeat(n) + "\n\n" + "[r] ".repeat(n)).byteLength
+}
+
+test "links to one definition grow with the text" {
+    assert(sizeOfNamed(40000) < 5 * sizeOfNamed(10000))
+    let once = "<a href=\"/" + "u".repeat(60000) + "\">r</a>"
+    assertEq(
+        html("[r] [r] [s]\n\n[r]: /" + "u".repeat(60000) + "\n[s]: /s"),
+        "<p>" + once + " [r] <a href=\"/s\">s</a></p>",
+    )
+}
+
+/// The size of the HTML of a table of `n` columns whose `n` rows have one cell.
+fn sizeOfSparse(n: Int64) -> Int64 {
+    return html("|a".repeat(n) + "|\n" + "|-".repeat(n) + "|\n" + "a\n".repeat(n)).byteLength
+}
+
+test "a table's HTML grows with its text" {
+    assert(sizeOfSparse(800) < 5 * sizeOfSparse(200))
+}
+
 test "a link leads where the page says, and its text says where" {
     let look = MarkdownLook {
         address: (target, image) -> if image { "raw/" + target } else { "see/" + target },
@@ -1855,6 +1976,17 @@ test "a link leads where the page says, and its text says where" {
     assertEq(
         html("See https://a.dev/x_(y). Or (www.b.dev)."),
         "<p>See <a href=\"https://a.dev/x_(y)\">https://a.dev/x_(y)</a>. Or (<a href=\"http://www.b.dev\">www.b.dev</a>).</p>",
+    )
+}
+
+test "an image says the words of what is in it, and shows no other image" {
+    assertEq(
+        html("![a ![b *c*](d 't') [e](f) `g` \\*](h \"i\") ![](j)"),
+        "<p><img src=\"h\" alt=\"a b c e g *\" title=\"i\"> <img src=\"j\" alt=\"\"></p>",
+    )
+    assertEq(
+        html("[a [b](c) ![d](e)](f)"),
+        "<p>[a <a href=\"c\">b</a> <img src=\"e\" alt=\"d\">](f)</p>",
     )
 }
 

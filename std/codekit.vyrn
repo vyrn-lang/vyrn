@@ -547,87 +547,133 @@ export fn fileTree(
     ) {
         paths.push(k.path.copy())
     }
-    return nodesIn(paths, 0, paths.length, 0, shut, changes)
+    let mut closed: Map<String, Bool> = [:]
+    for f in shut {
+        closed[f.copy()] = true
+    }
+    return treeOf(paths, closed, changes)
 }
 
 type KeyedPath = { key: String, path: String }
 
-/// Folders before files at each level, and case does not matter: a folder's name is followed by
-/// a byte below every other.
+/// Folders before files at each level, and the case of a name matters only between two that are
+/// the same without it. A name ends with a byte below every other, and a folder's that has
+/// capitals follows once more as written, so its files stay together.
 fn sortKey(path: String) -> String {
-    let parts = path.toLower().split("/")
+    let parts = path.split("/")
     let mut out = ""
     let mut i = 0
     for p in parts {
         i = i + 1
-        out = out + if i < parts.length { "\u{1}" + p + "\u{1}" } else { "\u{2}" + p }
-    }
-    return out + "\u{0}" + path
-}
-
-/// The rows of `paths[from..to]`, which share their first `at` bytes.
-fn nodesIn(
-    paths: Array<String>,
-    from: Int64,
-    to: Int64,
-    at: Int64,
-    shut: Array<String>,
-    changes: Map<String, String>,
-) -> Array<FileNode> {
-    let mut out: Array<FileNode> = []
-    let mut i = from
-    while i < to {
-        let rest = paths[i].substring(at, paths[i].byteLength)
-        if let Some(slash) = rest.indexOf("/") {
-            let name = paths[i].substring(0, at + slash)
-            let mut end = i
-            while end < to && paths[end].startsWith(name + "/") {
-                end = end + 1
-            }
-            let mut kids = nodesIn(paths, i, end, at + slash + 1, shut, changes)
-            let mut node = FileNode {
-                path: name.copy(),
-                label: rest.substring(0, slash),
-                folder: true,
-                open: true,
-                change: "",
-                children: [],
-            }
-            if kids.length == 1 && kids[0].folder {
-                if let Some(only) = kids.pop() {
-                    node = FileNode {
-                        label: node.label + "/" + only.label,
-                        folder: true,
-                        open: only.open,
-                        path: consume only.path,
-                        change: consume only.change,
-                        children: consume only.children,
-                    }
-                }
-            } else {
-                for k in kids {
-                    node.change = if k.change == "" { node.change.copy() } else { "modified" }
-                }
-                node.open = !shut.includes(name)
-                node.children = kids
-            }
-            out.push(node)
-            i = end
+        let low = p.toLower()
+        if i == parts.length {
+            out += "\u{2}"
+            out += low
+            out += "\u{0}"
+            out += p
         } else {
-            if rest != "" {
-                out.push(FileNode {
-                    path: paths[i].copy(),
-                    label: rest,
-                    folder: false,
-                    open: false,
-                    change: changes[paths[i]].copy() ?? "",
-                    children: [],
-                })
+            out += "\u{1}"
+            out += low
+            out += "\u{1}"
+            if low != p {
+                out += p
+                out += "\u{1}"
             }
-            i = i + 1
         }
     }
     return out
+}
+
+/// A folder whose rows are still being read: where its path ends in the paths it is shared by,
+/// or -1 for the folder around them all, and whether a file in it is not as it was.
+type OpenFolder = { end: Int64, changed: Bool, children: Array<FileNode> }
+
+fn folderTo(end: Int64) -> OpenFolder {
+    return OpenFolder { end: end, changed: false, children: [] }
+}
+
+/// The rows of `paths`, which are sorted by `sortKey`. A folder has a row if it holds a file, if
+/// two paths part in it, or if it is empty, so a chain of folders is read as one and no path is
+/// taken apart name by name. `open` holds the folders of the path before, each inside the one
+/// before it.
+fn treeOf(
+    paths: Array<String>,
+    shut: Map<String, Bool>,
+    changes: Map<String, String>,
+) -> Array<FileNode> {
+    let mut open = [folderTo(0 - 1)]
+    let mut last = ""
+    for path in paths {
+        let slash = path.lastIndexOf("/") ?? 0 - 1
+        let shared = sharedFolder(last, path)
+        let name = path.substring(slash + 1, path.byteLength)
+        if name == "" && shared == slash {
+            // An empty folder that a path before is in.
+            continue
+        }
+        closeFolders(open, last, shared, shut)
+        if open[open.length - 1].end < slash {
+            open.push(folderTo(slash))
+        }
+        if name != "" {
+            let change = changes[path].copy() ?? ""
+            let top = open.length - 1
+            open[top].changed = open[top].changed || change != ""
+            open[top].children.push(FileNode {
+                path: path.copy(),
+                label: name,
+                folder: false,
+                open: false,
+                change: change,
+                children: [],
+            })
+        }
+        last = path.copy()
+    }
+    closeFolders(open, last, 0 - 1, shut)
+    return match open.pop() {
+        Some(all) => consume all.children,
+        None => [],
+    }
+}
+
+/// Where the last folder that `a` and `b` are both in ends, or -1.
+fn sharedFolder(a: String, b: String) -> Int64 {
+    let mut shared = 0 - 1
+    let mut i = 0
+    while i < a.byteLength && i < b.byteLength && a[i] == b[i] {
+        shared = if a[i] == '/' { i } else { shared }
+        i = i + 1
+    }
+    return shared
+}
+
+/// Makes each folder of `path` in `open` that ends past `to` a row of the folder around it. The
+/// next path parts from `path` at `to`, so a folder that ends there is around it.
+fn closeFolders(
+    open: modify Array<OpenFolder>,
+    path: String,
+    to: Int64,
+    shut: Map<String, Bool>,
+) {
+    while open[open.length - 1].end > to {
+        if let Some(done) = open.pop() {
+            if open[open.length - 1].end < to {
+                open.push(folderTo(to))
+            }
+            let top = open.length - 1
+            let name = path.substring(0, done.end)
+            open[top].changed = open[top].changed || done.changed
+            open[top].children.push(FileNode {
+                label: path.substring(open[top].end + 1, done.end),
+                folder: true,
+                open: !shut.has(name),
+                path: name,
+                change: if done.changed { "modified" } else { "" },
+                children: consume done.children,
+            })
+        }
+    }
 }
 
 /// The tree of the files of a patch.
@@ -694,6 +740,21 @@ test "a tree has folders first, and one row for a chain of folders" {
     assertEq(said(fileTree([]), 1), "")
     // A folder's name can start another's.
     assertEq(said(fileTree(["ab/x", "a/x", "a-b/x", "a"]), 1), "1-a;2 x;1-a-b;2 x;1-ab;2 x;1 a;")
+}
+
+test "folders that differ only in case stay apart, each with its own files" {
+    assertEq(
+        said(fileTree(["Src/a", "src/b", "Src/c", "src/D/e", "Src/d/f"]), 1),
+        "1-src;2-D;3 e;2 b;1-Src;2-d;3 f;2 a;2 c;",
+    )
+}
+
+test "a path of many folders is one row" {
+    let folders = "a/".repeat(100000)
+    let tree = fileTree([folders + "x"])
+    assertEq(tree.length, 1)
+    assertEq(tree[0].path + "/", folders)
+    assertEq(said(tree[0].children, 2), "2 x;")
 }
 
 /// `count` of `parts` in a random order, joined.

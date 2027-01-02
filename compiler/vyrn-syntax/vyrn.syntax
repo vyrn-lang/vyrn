@@ -568,7 +568,7 @@ IfBranch = b:'{' ( &('let' / 'return' / 'while' / 'for' / 'region' / 'drop' / 'b
 // list come first, because a statement cannot read each of them. No other text
 // reaches this rule, so no other parse sets `quote`.
 Quote = +quote( @(Type eof) / @(Expr eof)
-              / @(list SField sep ',' until eof eof) / @(list Param sep ',' until eof eof) / @(many Arm until eof)
+              / @(list SField sep ',' until eof eof) / @(list +defaults(Param) sep ',' until eof eof) / @(many Arm until eof)
               / many Lead until !LeadStart (&DeclStart Module / many BItem until eof recover stmt) )
 // A list of declarations and a list of statements both hold these, so the first
 // item past them says which list the text is.

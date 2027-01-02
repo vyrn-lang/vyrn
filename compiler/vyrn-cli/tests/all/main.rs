@@ -50,6 +50,7 @@ mod frontend_census;
 mod genwasm;
 mod given;
 mod hints;
+mod hostile;
 mod html;
 mod http;
 mod i18n;

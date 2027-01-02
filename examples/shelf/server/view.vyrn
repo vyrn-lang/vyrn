@@ -5,7 +5,7 @@
 import { el, text, Html, Attr, Cls, Id, A } from "std/html"
 import { i18n } from "std/i18n"
 import {
-    setLocale, locale, Locale, En, Uk, tAppTagline, tNavHomeLabel, tShelfCount, tShelfEmpty,
+    Locale, En, Uk, tAppTagline, tNavHomeLabel, tShelfCount, tShelfEmpty,
     tShelfTags, transKey, t,
 } from i18n("../strings")
 import { utilityCss } from "std/web/utility-css"
@@ -66,33 +66,18 @@ export fn homePage(list: BookList, tags: TagCounts) -> Html {
     ])
 }
 
-/// One row of the plural table: locale label, then the plural rendered in `loc`.
-/// The stateful accessor reads `currentLocale`, so we flip it per group.
-fn pluralRow(label: consume String, n: Int64) -> Html {
+/// One row of the plural table: the label of the language `lang`, then the count in it.
+fn pluralRow(label: consume String, lang: Locale, n: Int64) -> Html {
     return el("tr", [], [
         el("td", [], [text(label)]),
         el("td", [], [text("\{n}")]),
-        el("td", [], [text(tShelfCount(n))]),
+        el("td", [], [text(tShelfCount(n, locale: lang))]),
     ])
 }
 
 /// The About page: static prose plus a live CLDR-plural demonstration rendered in
-/// English AND Ukrainian side by side. With the stateful API we `setLocale` per
-/// group (rows build eagerly), then restore the incoming locale.
+/// English AND Ukrainian side by side.
 export fn aboutPage() -> Html {
-    let saved = locale()
-    setLocale(En)
-    // One name per row rather than an array: an element read out of an array
-    // the body owns is a borrow, and the table literal below takes what it is
-    // given.
-    let en1 = pluralRow("en", 1)
-    let en2 = pluralRow("en", 2)
-    let en5 = pluralRow("en", 5)
-    setLocale(Uk)
-    let uk1 = pluralRow("uk", 1)
-    let uk2 = pluralRow("uk", 2)
-    let uk5 = pluralRow("uk", 5)
-    setLocale(saved)
     return el("main", [], [
         el("h2", [], [text("About")]),
         el(
@@ -125,8 +110,12 @@ export fn aboutPage() -> Html {
                 )],
             ),
             el("tbody", [], [
-                en1, en2, en5,
-                uk1, uk2, uk5,
+                pluralRow("en", En, 1),
+                pluralRow("en", En, 2),
+                pluralRow("en", En, 5),
+                pluralRow("uk", Uk, 1),
+                pluralRow("uk", Uk, 2),
+                pluralRow("uk", Uk, 5),
             ]),
         ]),
     ])
