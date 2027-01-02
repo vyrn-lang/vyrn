@@ -239,7 +239,8 @@ export fn exists(p: String) -> Bool {
 /// directory itself.
 export type DirEntry = { export name: String, export isDir: Bool }
 
-/// What is directly under the directory `p`, by name, without `.` and `..`.
+/// What is directly under the directory `p`, by name, without `.` and `..`. A name
+/// that is not UTF-8 holds U+FFFD in place of each wrong byte, and then names no file.
 export fn listDir(p: String) -> Result<Array<DirEntry>, FileError> {
     match namesAt(p) {
         Ok(names) => {

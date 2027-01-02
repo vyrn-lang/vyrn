@@ -1976,9 +1976,9 @@ fn fsyncAt(path: Addr) -> Result<Int64, Int64> {
     return Ok(1)
 }
 
-/// `readdir_blob`: the directory's entry names joined with `\n`, as the block
-/// of an `Array<UInt8>`, its length in `Heap.slurped`; or 0 with the errno there when the
-/// directory cannot be read. The encoding is the generator host's, so
+/// `readdir_blob`: the directory's entry names joined with a NUL, which
+/// no name holds, as the block of an `Array<UInt8>`, its length in `Heap.slurped`;
+/// or 0 with the errno there when the directory cannot be read. The encoding is the generator host's, so
 /// `splitNames` takes either. `.` and `..` are dropped, and a directory's name
 /// gets a `/`. The order is the host's; `std/files` sorts.
 ///
@@ -2022,7 +2022,7 @@ fn readdirBlob(path: Addr) -> Addr {
             // `.` and `..`: a name of one or two bytes that are all `.`.
             let dot = UAddr(namlen) <= 2 && load8(name) == '.' && load8(name + namlen - 1) == '.'
             if !dot {
-                // Room for the name, a `/` and the `\n`.
+                // Room for the name, a `/` and the NUL.
                 let need = namlen + 2 + len
                 if UAddr(need) > UAddr(cap) {
                     cap = cap << 1
@@ -2040,7 +2040,7 @@ fn readdirBlob(path: Addr) -> Addr {
                     store8(buf + 16 + len, '/')
                     len = len + 1
                 }
-                store8(buf + 16 + len, '\n')
+                store8(buf + 16 + len, 0)
                 len = len + 1
             }
             off = off + 24 + namlen
@@ -2054,7 +2054,7 @@ fn readdirBlob(path: Addr) -> Addr {
     if buf == 0 {
         return 0
     }
-    // The last `\n` is a separator with nothing after it.
+    // The last NUL is a separator with nothing after it.
     if len != 0 {
         len = len - 1
     }
@@ -2068,16 +2068,16 @@ fn strCopy(p: Addr, n: Addr) -> Addr {
     return s
 }
 
-/// Splits the `\n`-joined listing of `len` bytes in the block `blob` into an
-/// `Array<String>`, as an `Ok`. A name cannot contain a newline. An empty
-/// listing is `[]`, not `[""]`, and still gets a buffer. Each name is copied
-/// out, because its String header needs room in front; the blob is freed.
+/// Splits the NUL-joined listing of `len` bytes in the block `blob` into an
+/// `Array<String>`, as an `Ok`. An empty listing is `[]`, not `[""]`,
+/// and still gets a buffer. Each name is copied out, because its String header
+/// needs room in front; the blob is freed.
 fn splitNames(blob: Addr, len: Addr) -> Result<Int64, Int64> {
     let buf = blob + 16
     let mut n: Addr = 0
     let mut i: Addr = 0
     while UAddr(i) < UAddr(len) {
-        if load8(buf + i) == '\n' {
+        if load8(buf + i) == 0 {
             n = n + 1
         }
         i = i + 1
@@ -2095,7 +2095,7 @@ fn splitNames(blob: Addr, len: Addr) -> Result<Int64, Int64> {
     let mut k: Addr = 0
     i = 0
     while UAddr(i) < UAddr(len) {
-        if load8(buf + i) == '\n' {
+        if load8(buf + i) == 0 {
             storeAddr(names + (k << addrShift()), strCopy(start, buf + i - start))
             k = k + 1
             start = buf + i + 1

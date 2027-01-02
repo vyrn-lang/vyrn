@@ -60,3 +60,33 @@ fn main() -> Int64 {
         }
     }
 }
+
+/// A name with a newline is one entry, and a name that is not UTF-8 is a String that JSON takes.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_odd_file_name_is_one_entry() {
+    use std::os::unix::ffi::OsStrExt;
+    let _end = deadline("an_odd_file_name_is_one_entry", 120);
+    let dir = scratch("oddnames");
+    let odd = dir.join("odd");
+    std::fs::create_dir(&odd).unwrap();
+    for name in [&b"a\nb"[..], b"bad\xff", b"\xe2\x82", "\u{e9}".as_bytes()] {
+        std::fs::write(odd.join(std::ffi::OsStr::from_bytes(name)), "").unwrap();
+    }
+    let src = r#"import { listDir } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    for e in listDir("odd") ?? [] {
+        print(toJson(e.name))
+    }
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        let out = said(&mut c);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 4, "{out}");
+        assert!(lines.contains(&r#""a\nb""#), "{out}");
+        assert!(lines.contains(&"\"bad\u{fffd}\""), "{out}");
+    }
+}

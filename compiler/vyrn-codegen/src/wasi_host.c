@@ -399,10 +399,40 @@ static int is_dir(const char* path) {
     return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
 }
 
+/* The bytes of the UTF-8 character at `s`, or 0 if there is none. */
+static size_t utf8_len(const uint8_t* s) {
+    if (s[0] < 0x80) return 1;
+    size_t n = s[0] >= 0xC2 && s[0] < 0xE0 ? 2 : (s[0] & 0xF0) == 0xE0 ? 3
+             : s[0] >= 0xF0 && s[0] < 0xF5 ? 4 : 0;
+    for (size_t i = 1; i < n; i++)
+        if ((s[i] & 0xC0) != 0x80) return 0;
+    /* Too long a form, a surrogate, or past U+10FFFF. */
+    if ((s[0] == 0xE0 && s[1] < 0xA0) || (s[0] == 0xED && s[1] > 0x9F) ||
+        (s[0] == 0xF0 && s[1] < 0x90) || (s[0] == 0xF4 && s[1] > 0x8F))
+        return 0;
+    return n;
+}
+
+/* A copy of `name` with U+FFFD for each byte that is not UTF-8, because the guest's
+   Strings are UTF-8 and a system's names need not be. */
+static char* utf8_name(const char* name) {
+    char* out = malloc(3 * strlen(name) + 1);
+    if (!out) exit(1);
+    char* to = out;
+    for (const char* at = name; *at;) {
+        size_t n = utf8_len((const uint8_t*)at);
+        memcpy(to, n ? at : "\xEF\xBF\xBD", n ? n : 3);
+        to += n ? n : 3;
+        at += n ? n : 1;
+    }
+    *to = 0;
+    return out;
+}
+
 static void push_ent(struct desc* d, const char* name, uint8_t kind) {
     d->ents = realloc(d->ents, (d->nents + 1) * sizeof *d->ents);
     if (!d->ents) exit(1);
-    d->ents[d->nents].name = strdup(name);
+    d->ents[d->nents].name = utf8_name(name);
     d->ents[d->nents].kind = kind;
     d->nents++;
 }
