@@ -1,0 +1,26 @@
+// A field's default stands for a field a record leaves out. It is a constant, and a
+// generator reads it as JSON.
+
+import { shapeOf } from "./lib/gen_shape"
+import { print } from "std/io"
+
+type Margin = { top: Int64 = 0, bottom: Int64 = 0 }
+
+@shapeOf
+type Page = {
+    title: String,
+    width: Int64 where value >= 1 = 100,
+    tags: Array<String> = ["new"],
+    margin: Margin = Margin { top: 2 },
+    draft: Bool = false,
+}
+
+fn main() -> Int64 {
+    let home = Page { title: "Home" }
+    let wide = Page { title: "Wide", width: 120, margin: Margin {}, draft: true }
+    for page in [home, wide] {
+        print("\{page.title}: \{page.width}, \{page.tags}, \{page.margin.top}, \{page.draft}")
+    }
+    print(shapeOfPage(Page { title: "" }))
+    return 0
+}

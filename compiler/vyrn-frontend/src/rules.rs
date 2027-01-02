@@ -1708,6 +1708,9 @@ rules! {
     FieldDefaultConstant { field }
         "the default of `{field}` is not a constant: write a literal, or an array, a map, a \
         record or a member of constants";
+    FieldDefaultEndless { field, name }
+        "the default of `{field}` holds a record `{name}` that takes the same default, so \
+        it has no end: give `{field}` in that record";
     DocAnonymous {}
         "a `///` doc on a field needs the outermost record of a `type` declaration; \
         name this record type and document it there, or write `//`";

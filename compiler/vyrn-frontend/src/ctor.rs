@@ -715,7 +715,7 @@ pub fn fill_fields(program: &mut Program) {
         }
         _ => {}
     };
-    let defaults: HashMap<String, Vec<(String, Expr)>> = (program.type_decls.iter())
+    let written: HashMap<String, Vec<(String, Expr)>> = (program.type_decls.iter())
         .filter(|d| !d.field_defaults.is_empty())
         .map(|d| {
             let mut of = d.field_defaults.clone();
@@ -723,26 +723,58 @@ pub fn fill_fields(program: &mut Program) {
             (d.name.clone(), of)
         })
         .collect();
-    if defaults.is_empty() {
+    if written.is_empty() {
         return;
     }
-    fn fill(e: &mut Expr, all: &HashMap<String, Vec<(String, Expr)>>, depth: usize) {
+    let of = |name: &str| written.get(name).map(Vec::as_slice);
+    let mut defaults = written.clone();
+    for (name, fields) in &mut defaults {
+        // The check refuses a default without end, whose literal still lacks the field.
+        fields.retain_mut(|(f, e)| complete(e, &of, &mut vec![(name.clone(), f.clone())]));
+    }
+    let mut value = |e: &mut Expr| {
         let Expr::StructLit { name, fields, .. } = e else {
             return;
         };
-        let Some(of) = all.get(name.as_str()).filter(|_| depth < 32) else {
-            return;
-        };
-        for (field, value) in of {
+        for (field, value) in defaults.get(name.as_str()).into_iter().flatten() {
             if !fields.iter().any(|(f, _)| f == field) {
-                let mut value = value.clone();
-                fill(&mut value, all, depth + 1);
-                fields.push((field.clone(), value));
+                fields.push((field.clone(), value.clone()));
             }
         }
-    }
-    let mut value = |e: &mut Expr| fill(e, &defaults, 0);
+    };
     written_sites(program, &mut |_, _| {}, Some(&mut value), None);
+}
+
+/// Gives each record literal in the default `e` the defaults that `of` holds for its type.
+/// `within` is the fields whose defaults hold `e`. Answers whether the value ends: one whose
+/// field holds itself does not, and lacks that field.
+pub(crate) fn complete<'a>(
+    e: &mut Expr,
+    of: &dyn Fn(&str) -> Option<&'a [(String, Expr)]>,
+    within: &mut Vec<(String, String)>,
+) -> bool {
+    let mut ends = true;
+    crate::project::walk_bare(e, &mut |e| {
+        let Expr::StructLit { name, fields, .. } = e else {
+            return;
+        };
+        for (field, value) in of(name).unwrap_or_default() {
+            if fields.iter().any(|(f, _)| f == field) {
+                continue;
+            }
+            let at = (name.clone(), field.clone());
+            if within.contains(&at) {
+                ends = false;
+                continue;
+            }
+            let mut value = value.clone();
+            within.push(at);
+            ends &= complete(&mut value, of, within);
+            within.pop();
+            fields.push((field.clone(), value));
+        }
+    });
+    ends
 }
 
 /// Makes `Vec4.splat(x)` the call `Simd<Float32, 4>.splat(x)`, for each alias of a

@@ -664,12 +664,20 @@ fn push_node(
     for (m, ts) in members {
         let (margs, s) = kids(&ts);
         let doc = doc_in(docs, &m);
+        let default = of.zip(ts.first()).and_then(|(d, t)| {
+            let mut e = (d.field_defaults.iter().find(|(f, _)| *f == m))?.1.clone();
+            let given = |n: &str| types.get(n).map(|d| d.field_defaults.as_slice());
+            let ends =
+                crate::ctor::complete(&mut e, &given, &mut vec![(d.name.clone(), m.clone())]);
+            ends.then(|| crate::codec::constant(&e, t, types))?
+        });
         lits.push(struct_lit(
             "TypeMember",
             vec![
                 ("name", Expr::str(m.clone())),
                 ("args", margs),
                 ("doc", opt_str(doc)),
+                ("default", opt_str(default.as_deref())),
             ],
         ));
         spelled.push(format!("{m}: {}", s.join("")));
@@ -1044,6 +1052,7 @@ fn member(name: String, args: Vec<usize>) -> Expr {
             ("name", Expr::str(name)),
             ("args", ints(args)),
             ("doc", none()),
+            ("default", none()),
         ],
     )
 }

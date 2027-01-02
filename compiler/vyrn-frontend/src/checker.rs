@@ -4432,12 +4432,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Checks a type's `where` predicate: Bool in a scope holding only
-    /// `binds`, and each call one of a `-> Bool` function of the declaring
-    /// module or a `-> Bool` intrinsic that reads its arguments, whose
-    /// arguments are binds.
-    /// `check_comptime_purity` holds the callee pure. `kind` names it in a
-    /// refusal ("cross-field" or "refinement").
     /// Checks that the default of each of `t`'s `fields` is a constant of the
     /// field's type, which keeps the field's rule. A constant reads no
     /// name, so it means the same in every literal that takes it.
@@ -4451,6 +4445,12 @@ impl<'a> Checker<'a> {
                 return Err(
                     cerr!(line, FieldDefaultConstant, field).at(col, end.1.saturating_sub(1))
                 );
+            }
+            let of = |n: &str| (self.types.get(n)).map(|(_, d)| d.field_defaults.as_slice());
+            let mut within = vec![(t.name.clone(), field.clone())];
+            if !crate::ctor::complete(&mut value.clone(), &of, &mut within) {
+                return Err(cerr!(line, FieldDefaultEndless, field, name = &t.name)
+                    .at(col, end.1.saturating_sub(1)));
             }
             let vty = self.expr(value, &Scope::closed(), Some(&f.ty), None)?;
             if !self.coercible(&vty, &f.ty) {
@@ -4489,6 +4489,12 @@ impl<'a> Checker<'a> {
             || (sums.iter()).any(|s| s.success() == name || s.failure() == name)
     }
 
+    /// Checks a type's `where` predicate: Bool in a scope holding only
+    /// `binds`, and each call one of a `-> Bool` function of the declaring
+    /// module or a `-> Bool` intrinsic that reads its arguments, whose
+    /// arguments are binds.
+    /// `check_comptime_purity` holds the callee pure. `kind` names it in a
+    /// refusal ("cross-field" or "refinement").
     fn check_predicate(
         &self,
         t: &TypeDecl,
