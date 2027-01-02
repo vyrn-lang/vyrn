@@ -19,7 +19,7 @@ use wasmparser::ExternalKind;
 /// What the host calls, in the order of `program.h`.
 const ENTRIES: [&str; 9] = [
     "_start",
-    "__vyrn_overflow",
+    "__vyrn_stop",
     "__vyrn_wake",
     "__vyrn_trapped",
     "__vyrn_malloc",

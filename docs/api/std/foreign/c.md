@@ -1,6 +1,6 @@
 # std/foreign/c
 
-Calls the C libraries of a program.
+Builds the C libraries that `vyrn.json` names, and calls their functions.
 
 It writes one C function per call, which includes the library's own headers, and clang
 compiles it with flags that make a conversion that loses a value or changes a pointer an

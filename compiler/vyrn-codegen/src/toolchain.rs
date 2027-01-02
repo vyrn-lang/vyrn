@@ -388,11 +388,8 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
             stubs.push_str(&format!("    (void)a{i};\n"));
         }
         stubs.push_str(&format!(
-            "    fputs({:?}, stderr);\n    exit(1);\n",
-            format!(
-                "error: {}\n",
-                vyrn_frontend::trap::extern_unavailable(&name)
-            )
+            "    stop({:?});\n",
+            vyrn_frontend::trap::extern_unavailable(&name)
         ));
         if ret != "void" {
             stubs.push_str("    return 0;\n");
@@ -418,6 +415,10 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
         if w2c_header.contains("vyrn_turns(") {
             block.push_str("#define VYRN_TURNS 1\n");
         }
+    }
+    if !stubs.is_empty() || !calls.is_empty() {
+        // `stop` ends the program because of `why`, as a check that fails does.
+        block.push_str("#define VYRN_STOPS 1\nstatic void stop(const char* why);\n");
     }
     if !stubs.is_empty() {
         block.push_str("struct w2c_vyrn {\n    int unused;\n};\nstatic struct w2c_vyrn g_vyrn;\n");
@@ -463,8 +464,7 @@ fn foreign_call(ret: &str, sym: &str, params: &str, k: usize, library: usize) ->
     }
     let _ = writeln!(
         c,
-        "    const char* e = {f}(enter_c({library}), s);\n    leave_c({library});\n    if (e) {{\n        \
-         fprintf(stderr, \"error: %s\\n\", e);\n        exit(1);\n    }}"
+        "    const char* e = {f}(enter_c({library}), s);\n    leave_c({library});\n    if (e) stop(e);"
     );
     let _ = match ret {
         "void" => Ok(()),
@@ -702,12 +702,9 @@ mod tests {
         assert!(some.contains("void w2c_vyrn_jsLog(struct w2c_vyrn* a0, u32 a1, u64 a2) {"));
         assert!(some.contains("f64 w2c_vyrn_jsNow(struct w2c_vyrn* a0) {"));
         // Only the non-void stub returns.
-        assert!(some.contains("error: extern `jsNow` is not available on this target\\n"));
-        assert!(
-            some.contains("    exit(1);\n    return 0;\n}"),
-            "f64 returns"
-        );
-        assert!(some.contains("    exit(1);\n}"), "void does not");
+        assert!(some.contains("    stop(\"extern `jsNow` is not available on this target\");"));
+        assert!(some.contains("\");\n    return 0;\n}"), "f64 returns");
+        assert!(some.contains("\");\n}"), "void does not");
         // A forward declaration is not a prototype and must not become a stub.
         assert!(!some.contains("struct w2c_vyrn; {"));
     }

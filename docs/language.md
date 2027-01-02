@@ -1010,7 +1010,7 @@ The words are the ones a `fn` parameter's bound uses ([Function types](#function
 - A function without the clause has the effects its body has, and nothing is checked.
 - A call of a `fn` parameter with no bound of its own counts what every function of that type in the program does. So `fn f(g: fn(Int64) -> Int64, n: Int64) -> Int64 effects trap { return g(n) }` is accepted in one program and refused in another. A bound on `g`, `g: fn(Int64) -> Int64 effects trap`, makes the clause hold in every program, and each call of `f` is then checked against it. A library should state the bound.
 - A generic function is checked at each type the program uses it with, and the first type that does more is reported.
-- A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion. `device` is the effect of work that a GPU does if the program has one, otherwise the CPU. `lane` is the effect of reading what a device holds, as `a[i]` of a `DeviceArray` does. Only a function given to a parameter whose bound has `lane`, as `fill`'s has, and a turn of an `await parallel` loop may have it: `main`, a `test`, an `export extern fn` and the first value of module state may not.
+- A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion. `device` is the effect of work that a GPU does if the program has one, otherwise the CPU. `lane` is the effect of reading or writing what a device holds, as `a[i]` and `a[i] = x` of a `DeviceArray` do. Only a function given to a parameter whose bound has `lane`, as `fill`'s has, and a turn of an `await parallel` loop may have it: `main`, a `test`, an `export extern fn` and the first value of module state may not.
 - A method, an `export extern fn` and a protocol's member take the clause too. An `extern fn` does not.
 - A protocol's member with the clause, `fn score(self) -> Int64 effects pure`, limits the member of every impl. An impl needs no clause of its own, and one it writes may allow less, never more. An impl that does more is refused at its own function: `` `Places.place` has effects of at most `alloc`, `trap`, `unbounded` in every impl, and `Loud.place` also has `write-output` ``.
 - A default argument runs at the call, so its effects are the caller's.
@@ -1597,7 +1597,7 @@ impl Owned for Database {
 }
 ```
 
-The declaration is what the program trusts, so a function or a C type is never exported: one module holds it and exports functions that call it. `Database` above is such a surface, whose field no other module reads and whose `release` closes it once.
+The declaration is what the program trusts, so a function or a C type is never exported: one module holds it and exports functions that call it. `Database` above is such a surface, whose field no other module reads and whose `release` closes it once. A type whose library ends its values, as Rust does, is different (Rust crates, below).
 
 | In the declaration | In C |
 |---|---|
@@ -1615,6 +1615,8 @@ The declaration is what the program trusts, so a function or a C type is never e
 | `Array<R>`, `modify Array<R>` | as an array of a number: `const R*` or `R*`, and the number of elements |
 | a result `String`, `Array<UInt8>` or an `Option` of one | `const char*`, copied up to its NUL. A `String` must be UTF-8, and `NULL` needs the `Option` |
 
+C has no form for an `Option` of a number, a `Result`, another array as a result or an `extern impl`, and `std/foreign/c` refuses each at its line.
+
 - clang compiles each call against the library's own header and refuses, at the declaration's line, a wrong number of arguments, another pointer type, an integer the parameter or the result cannot hold, and a missing or invented result. It does not tell the elements of an `Array<Int64>` or an `Array<UInt64>`, or what a `modify Int64` points at, from another pointer: C has two 64-bit integers and the declaration does not say which.
 - A program cannot read through a C type, make one, compare two or write one as text or JSON.
 - What stays trusted: C keeps inside the memory it is lent, does not keep it after the call, and a pointer is still open when it is passed.
@@ -1623,6 +1625,42 @@ The declaration is what the program trusts, so a function or a C type is never e
 - A C record fits no other record, and no other record fits it, even one with the same fields: a record of Vyrn has its fields in the order that takes the least memory (`compiler/vyrn-cli/tests/check/a_record_of_c_fits_no_other_record.vyrn`). Build the one from the fields of the other.
 - A C call holds its thread, so other tasks wait. Its effect is `foreign`: a job of `std/parallel` and a generator refuse it, and a thread of `beside` may make it. One thread at a time is in a library, so a long call holds up other calls of the same library alone.
 - `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it; both need clang, except for the library of `std/gpu`, which `vyrn` holds. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
+
+### Rust crates
+
+`"by": "std/foreign/rust"` builds a library from Rust crates with Cargo ([tooling.md](tooling.md), Packages). The declarations are those of C, and more has a form:
+
+```vyrn
+export extern "regex" type Regex
+
+extern "regex" impl Regex {
+    fn new(pattern: String) -> Result<Regex, String>
+    fn isMatch(self, text: String) -> Bool
+    fn replaceAll(self, text: String, with: String) -> String
+}
+```
+
+`extern "name" impl T { .. }` declares functions of the type `T` of a library, each without a body: `Regex.new(p)` and `r.isMatch(t)` call Rust's `Regex::new` and `is_match`. It also says that the library ends the values of `T`. So a `Regex` is released as any value that owns memory, Rust's `Drop` runs then, and the module may export the type. `extern "name" impl T {}` says only that.
+
+| In the declaration | In Rust |
+|---|---|
+| a number, `Bool` | the type of that size. `usize` and `isize` are `Int64` or `UInt64`, `char` is `UInt32`, and a value that does not fit ends the program |
+| `String` | `&str` |
+| `Array<T>`, `modify Array<T>` of a number or a record | `&[T]`, `&mut [T]`, read and written in place |
+| `modify` of a number or a record | `&mut T` |
+| `T`, `modify T`, `consume T`, a type of the crate | `&T`, `&mut T`, `T` |
+| a record | the struct, by value |
+| `Option<X>` of a number, a `String` or a type of the crate | `Option` of the same |
+| a result `String` | anything that converts into a `String` |
+| a result `Array<T>` | a `Vec<T>`, a slice, or anything else that gives one `T` after another |
+| a result `Option<X>`, `Result<X, Y>` | the same. `Result<Bool, Y>` is also Rust's `Result<(), Y>`, and a `String` as `Y` is the text of any error |
+
+- A name follows the style of each language: `isMatch` calls `is_match`, and the field `maxSpeed` is `max_speed`. A type keeps its name.
+- rustc compiles each call and refuses, at the declaration's line, a function that is not there, another number of arguments, another type, and a function that wants to keep what it is lent.
+- A result `String` or `Array<T>` is copied once into the program's memory, and Rust frees its own.
+- A record is the crate's struct if one has its name, and otherwise a struct that `std/foreign/rust` writes, which the project's own Rust files call `crate::Name`. Where Rust orders the fields in another way, the record is refused and the message says what to change: `#[repr(C)]`, or the fields in Rust's order.
+- A panic ends the program with `the Rust function f panicked:` and its message.
+- What stays trusted is what the crate's own `unsafe` code does.
 
 ## Input and output
 

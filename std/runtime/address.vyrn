@@ -4,7 +4,7 @@
 /// writes for the machine. The two declare the same names, and nothing else says how wide an
 /// address is.
 
-export module to "std/runtime", "std/runtime/memory", "std/task", "std/parallel", "std/allocators", "std/parallel/turns"
+export module to "std/runtime", "std/runtime/foreign", "std/runtime/memory", "std/task", "std/parallel", "std/allocators", "std/parallel/turns"
 
 /// An address: 32 bits in a wasm module.
 export type Addr = Int32

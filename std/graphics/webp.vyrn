@@ -1,0 +1,250 @@
+/// WebP pictures, lossy and lossless, with and without transparency, read into pixels.
+///
+/// The pixels are those that Google's own decoder gives. An animated WebP is not read.
+
+import { assertEq } from "std/assert"
+import { readUInt } from "std/bytes"
+import { Damaged, TooLarge } from "std/compression/deflate"
+import { base64DecodeBytes } from "std/encoding"
+import { Image, ImageError, Unsupported } from "std/graphics/image"
+import { readLossless } from "std/graphics/webp/lossless"
+import { readLossy } from "std/graphics/webp/lossy"
+
+/// The number in the four bytes at `at`, the lowest first, or -1 if they are not there.
+fn wordAt(data: Array<UInt8>, at: Int64) -> Int64 {
+    return if at >= 0 && at + 4 <= data.length { Int64(readUInt<32>(data, at)) } else { -1 }
+}
+
+/// The number in the four letters of `name`, as `wordAt` reads them.
+fn letters(name: String) -> Int64 { return wordAt(bytes(name), 0) }
+
+/// Reads a WebP of at most `most` pixels. A small file can hold a large picture, so choose `most` for
+/// files from outside.
+export fn readWebp(
+    data: Array<UInt8>,
+    most: Int64 where value >= 0 = 67108864,
+) -> Result<Image, ImageError> {
+    let size = wordAt(data, 4)
+    if wordAt(data, 0) != letters("RIFF")
+            || wordAt(data, 8) != letters("WEBP")
+            || size < 12
+            || size > data.length - 8 {
+        return Err(Damaged)
+    }
+    let end = 8 + size
+    // The size that the head of a file of several parts states, and where the transparency lies.
+    let mut stated: Option<(Int64, Int64)> = None
+    let mut alpha: Option<(Int64, Int64)> = None
+    let mut at = 12
+    while at + 8 <= end {
+        let name = wordAt(data, at)
+        let from = at + 8
+        let to = from + wordAt(data, at + 4)
+        // A part of an odd size has one more byte after it.
+        let next = to + (to - from) % 2
+        if to > end {
+            return Err(Damaged)
+        }
+        if name == letters("VP8X") {
+            if to - from < 10 {
+                return Err(Damaged)
+            }
+            if data[from] & 2 != 0 {
+                return Err(Unsupported { what: "an animation" })
+            }
+            let wide = (wordAt(data, from + 4) & 0xff_ffff) + 1
+            let high = (wordAt(data, from + 6) >> 8) + 1
+            stated = Some((wide, high))
+        } else if name == letters("VP8 ") || name == letters("VP8L") {
+            let lossy = name == letters("VP8 ")
+            // Google's decoder reads on to the end of the file, and so opens files that state too low a
+            // size for this part.
+            let last = data.length
+            // But the first part of a lossy picture, which its head counts, lies in the stated size.
+            if lossy && wordAt(data, from) >> 5 & 0x7_ffff >= to - from {
+                return Err(Damaged)
+            }
+            let mut image =
+                if lossy {
+                    readLossy(data, from, last, most)?
+                } else {
+                    lossless(data, from, last, most)?
+                }
+            if let Some((wide, high)) = stated {
+                if wide != image.wide || high != image.high {
+                    return Err(Damaged)
+                }
+            }
+            if let Some((first, end)) = alpha {
+                if lossy && !addAlpha(image, data, first, end) {
+                    return Err(Damaged)
+                }
+            }
+            return Ok(image)
+        } else if stated == None {
+            // Only a file that starts with its size has other parts.
+            return Err(Damaged)
+        } else if name == letters("ALPH") {
+            alpha = Some((from, to))
+        }
+        at = next
+    }
+    return Err(Damaged)
+}
+
+/// Reads the lossless picture in the bytes `at` to `end`.
+fn lossless(data: Array<UInt8>, at: Int64, end: Int64, most: Int64) -> Result<Image, ImageError> {
+    let head = wordAt(data, at + 1)
+    if at + 5 > end || data[at] != 0x2f || head >> 29 != 0 {
+        return Err(Damaged)
+    }
+    let (wide, high) = ((head & 0x3fff) + 1, (head >> 14 & 0x3fff) + 1)
+    if wide > most / high {
+        return Err(TooLarge)
+    }
+    let Some(pixels) = readLossless(data, at + 5, end, wide, high) else { return Err(Damaged) }
+    return Ok(Image { wide: wide, high: high, pixels: pixels })
+}
+
+/// Gives the pixels of `image` the transparency in the bytes `at` to `end`. `false` if it is damaged.
+fn addAlpha(image: modify Image, data: Array<UInt8>, at: Int64, end: Int64) -> Bool {
+    let (wide, count) = (image.wide, image.pixels.length)
+    if at >= end || data[at] & 3 > 1 || data[at] >> 4 > 1 {
+        return false
+    }
+    // The alphas lie in the green parts, or as they are.
+    let packed = data[at] & 3 == 1
+    let mut alphas: Array<UInt32> = []
+    if packed {
+        let Some(got) = readLossless(data, at + 1, end, wide, image.high) else { return false }
+        alphas = got
+    } else if count > end - at - 1 {
+        return false
+    }
+    let filter = data[at] >> 2 & 3
+    for i in 0..count {
+        let v = if packed { Int64(alphas[i] >> 8 & 255) } else { Int64(data[at + 1 + i]) }
+        let x = i % wide
+        // What the file leaves out: the alpha on the left, above, or what both lead to.
+        let guess = if filter == 0 || i == 0 {
+            0
+        } else if i < wide || x > 0 && filter == 1 {
+            alphaOf(image.pixels[i - 1])
+        } else if x == 0 || filter == 2 {
+            alphaOf(image.pixels[i - wide])
+        } else {
+            clipped(
+                alphaOf(image.pixels[i - 1]) + alphaOf(image.pixels[i - wide])
+                    - alphaOf(image.pixels[i - wide - 1]),
+            )
+        }
+        image.pixels[i] = image.pixels[i] & 0xff_ffff | UInt32(v + guess & 255) << 24
+    }
+    return true
+}
+
+fn alphaOf(pixel: UInt32) -> Int64 { return Int64(pixel >> 24) }
+
+fn clipped(v: Int64) -> Int64 { return if v < 0 { 0 } else if v > 255 { 255 } else { v } }
+
+fn decoded(text: String) -> Array<UInt8> { return base64DecodeBytes(text) ?? [] }
+
+/// The size of a picture and a number made from all its pixels, or why there is none. The numbers that
+/// the tests expect come from the pixels that `WebPDecodeBGRA` of Google's libwebp 1.5.0 gives.
+fn known(got: Result<Image, ImageError>) -> String {
+    match got {
+        Ok(p) => {
+            let mut all: UInt64 = 14695981039346656037
+            for pixel in p.pixels {
+                all = (all ^ UInt64(pixel)) * 1099511628211
+            }
+            return "\{p.wide} by \{p.high}, \{all}"
+        }
+        Err(e) => { return e.reason() }
+    }
+}
+
+/// A lossy picture with transparency.
+fn seeThrough() -> Array<UInt8> {
+    return decoded(
+        "UklGRq4AAABXRUJQVlA4WAoAAAAQAAAAIAAAFAAAQUxQSBMAAAANUBqAAGNF//+sShExAci8mF8OAFZQOCB0AAAA"
+            + "UAUAnQEqIQAVAD8lgLNTrigkJKqsAcYkiWcAzuwStzR9+/A9qzYTkaFWqn2DYbcz/UQIAP4Tg6RenfFDv/W/y/lz"
+            + "ZxCCdfLjTYvHlMQlQyZ8lputV1ozsE8yqWLxKYfv+JJWL0bWXbweCYaz8FbjZ9GAAAA=",
+    )
+}
+
+test "a lossy picture with transparency has the pixels that Google's decoder gives" {
+    assertEq(known(readWebp(seeThrough())), "33 by 21, 2492020535602973646")
+}
+
+test "a lossy picture with the simple smoothing of edges is read" {
+    let file = decoded(
+        "UklGRloAAABXRUJQVlA4IE4AAAByBACdASoSABQAP3Goxly7MKmmKA1XYC4JZwDM0BGfL+oRzWbaHU500M7sQAD9"
+            + "Ee8PXnanwkxg0ExQ++KKs8omOGs3VCF/ydWmEQFyAAA=",
+    )
+    assertEq(known(readWebp(file)), "18 by 20, 3460084279255622893")
+}
+
+test "a lossless picture with guesses is read" {
+    let file = decoded(
+        "UklGRoQBAABXRUJQVlA4THcBAAAvE8ACAE1cYCGi/wEvQiCQ4hBGOPofNQNyAICFpNjJrM3fdnCtXN+2tdaYbTBs"
+            + "2zYS3e4/8T1y2LZtINEpfo7ff8ZrnYjL53+6RNec8tp2L8692Vn+xzOdrtWYDUU5Xyr+dCFLvEP/Aw36JyWWK4lK"
+            + "o6D6zbKYOi+HDf4HTZ0lqKV9uFtpXv05sdyv2Mk3++WZa/vF33SkA8273bG0UUvUagIkFV5TGHmwOM6SBUJQk0of"
+            + "KXjH2X2c6tZprPr/4nYr2ErxJxNHA5IeCIHxGHJJYMBqPW8AjDacaVr2wz4Dt0MYAqfdLqlG615ts3A+d14YQSWf"
+            + "QMrlyF9JqPAJ7IkfYUo8KkQKkzC3KxvD+d1sIrR5q9vSGyjQqNkahBSvB3t3qIDraHUkmTeiEOJ17k1qYMLhO3BK"
+            + "PLLxB080JAkSja9/MuklOjqXVLnyygEwAP9ZBidIOCancamIOAM0oRwOYo1qAd+ckYNBMBqQKWAwmy/GS+FKAwEA",
+    )
+    assertEq(known(readWebp(file)), "20 by 12, 7992709387405022275")
+}
+
+test "a lossless picture of several kinds of areas is read" {
+    let file = decoded(
+        "UklGRt4DAABXRUJQVlA4TNEDAAAvL8AHEAGFbds2yOhU/P/DaW+I6P8EAMjcHZDWVNHmWVMCElKaVWBuT9rODBL/"
+            + "smcAA7aRJMVpE4taE9D/5J+k8JSA0jaS3OjAR69Fn8OwbSRJcXLMM/GZSt//CXDU6gV3KYB8gVZ4DFJoglDi5C6Z"
+            + "aYJZqKl/K8rBlxAEAeSHziDItun8tZ8zRMQEoFq/5EiSHMnJrGpynIEoBP11wBN4L51tdOUPMtRyCGEbCXLkvSIo"
+            + "f6o/cdC2kSA5c/fPn+hD+JlIuI0kOZJKbPHNWP+tWTNO7Odkh70HudPTN0jaSFLhSnn/as7Gs4FMI0m20nIlYZB/"
+            + "NCsJAbl8hJAg4f9bo42B27Zx7GDNsQZO0Ff8+v91dfciaW+H8DZhqTT0LXNnwdzFJerE7RcLFRUaICMB08FLYYuH"
+            + "MYwSo1Ymp40C6rJZApOwGdFB8pj/1aCkhILHxhs1Efe2+zRG4mGfFD4WQND/nLDywhjc0EOd2JSoa24w4QDF1mBh"
+            + "lxczjT3UhF70hO8Eln/nwAoCqVEoW6eT0KVHKZg9eZ/gpymuQ/Y1SoZxj91go6UPFtz1pgBu+0CmtIUJWTMeV5c8"
+            + "f+ObV737zMagIYJRYQfSQEMvxFCVyrU1f2R7MKs5CN/8nrmpe+pelC8ohg7XKUd/G49houimcICBrcYCYPlwEd7t"
+            + "J1sWrZ1NvFnMahtdILOgBynAXTFwGUQuxGHQIgXY3gAGiaKqkbDfiCVlRyzFRTAHs5UwGVh8mLNAARo5KqrRwmGA"
+            + "2VrIwijXE0/Wx/AHDO3vIiht0/o7XQZiomAMqAHw5rL6xdwGNPz34De6Vze+pEuh37kb1z6zLtwCXL3p+9enHCw4"
+            + "joADMNgCIGFjO5SPxl3S5EMEq6XjKSnwhYSdVHzSf/iGEsHfvooCSGhsdil7eyQrYTI0XZgma900mrF3IoZ3+IDM"
+            + "Yybs1cMWhYchNwUdatDifA6TnnjB5rlNMb70KL7jED1zBDhnvvv/SzsMhTV+cSgmkfsdbde7gu1Xm4K3nPmt8bz7"
+            + "dOtZu6UJyVkHOAaKHjxBwoFikxqXERxzUsf1Wu0u9kRxIfGpPPMstdyM7h9CiyjdF4XMBjQU6F/BCUrqQA+AA7Qp"
+            + "JwCkmJWiSdQAahFBn6usVeLqUjBhzJmcitBVzhD+TSmyds/jZpwH2k5CsmJd+XEMCZlFFMzOLu+BTEJxnGpxON0C"
+            + "BTpNgzFOiM7Ys5UbXTjcVaPedYhhMA/0sdqFRAqiapUDY8yBM6X6LkA2xixHbJayJy8G999G0uLAB1rXIeueUWl7"
+            + "Np1gjNm/BQA=",
+    )
+    assertEq(known(readWebp(file)), "48 by 32, 9362229748329987024")
+}
+
+test "a lossless picture with a palette is read" {
+    let file = decoded(
+        "UklGRrIAAABXRUJQVlA4TKUAAAAvIAAFED8gEEjiHHDm0RqtoQ2kIBRkAHZDsXEbBD7+CU/gEejHaAG6WqDHAjS4"
+            + "QPf/0pEVIvo/AaIYQ8/4W0SZDb83ORV04LDL8cmmCsc1CHy/TqaNlQu0E/D838vFpAGxyMBoi68zDmQuB6AAFhiR"
+            + "+8nQoMAUBI1oLx/amSfskwqllka0k8bXnR3R5jH3miX2lyjtd+VdSdtlEL9Qn8zGDeAung0A",
+    )
+    assertEq(known(readWebp(file)), "33 by 21, 6127920578962620745")
+}
+
+test "a picture that is cut, too large, of two sizes or animated is refused" {
+    let file = seeThrough()
+    let damaged = "the picture is damaged"
+    assertEq(known(readWebp([])), damaged)
+    assertEq(known(readWebp(file.slice(0, 150))), damaged)
+    assertEq(known(readWebp(file, 33 * 21 - 1)), "the picture has more pixels than allowed")
+    let mut other = file.copy()
+    other[24] = 33
+    assertEq(known(readWebp(other)), damaged)
+    other[20] = other[20] | 2
+    assertEq(known(readWebp(other)), "the picture has an animation, which is not read")
+}
+
+test "a file that states too low a size for its picture is read" {
+    let mut file = decoded("UklGRhwAAABXRUJQVlA4TA8AAAAvAAAAAAcQ/Y/+ByKi/wEA")
+    let whole = known(readWebp(file))
+    assertEq(whole, known(Ok(Image { wide: 1, high: 1, pixels: [0xffff_0000] })))
+    file[16] = 0
+    assertEq(known(readWebp(file)), whole)
+}

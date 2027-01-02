@@ -1119,6 +1119,9 @@ pub struct TypeDecl {
     /// Whether an `impl Owned` states the release of this type. Only
     /// [`crate::types::decl_map`] sets it, as it does `sum`.
     pub released: bool,
+    /// The library of another language that has the record this declares
+    /// ([`crate::foreign::place`]).
+    pub library: Option<String>,
     pub line: usize,
 }
 

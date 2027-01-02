@@ -992,6 +992,7 @@ mod tests {
                 sum: None,
                 limit: None,
                 released: false,
+                library: None,
                 name: "Tree".to_string(),
                 base: Type::Enum(vec![
                     EnumVariant {

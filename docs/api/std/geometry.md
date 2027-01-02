@@ -113,7 +113,8 @@ The side of a straight edge: half of a plane if `N` is 2, and half of space if i
 fn ray<T, N: UInt32>(from: Vec<T, N>, along: Vec<T, N>) -> Ray<T, N>
 ```
 
-The ray from `from` in the direction `along`, which may have any length but 0.
+The ray from `from` in the direction `along`, which may have any length. One of length 0 has no
+direction, and its ray meets nothing.
 
 ## Ray.between
 

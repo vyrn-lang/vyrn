@@ -280,6 +280,8 @@ fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
 ///   `truncf`/`rintf`, in libm on Unix. Windows links them from the UCRT by
 ///   default, so a Windows-only check cannot see this missing.
 /// - `/STACK`: the run stack; see `trap::RUN_STACK_BYTES`.
+/// - `-S`: a library can bring debug info that nobody asked for. Rust's std does, 4 MB of it.
+///   On Windows it stands in a file of its own.
 /// - `-lbcrypt`: `random_get` is `BCryptGenRandom`, as in
 ///   `vyrn-genwasm/src/wasi.rs`.
 fn native_link_flags(cmd: &mut Command, uses: &nativec::Uses) {
@@ -289,7 +291,9 @@ fn native_link_flags(cmd: &mut Command, uses: &nativec::Uses) {
             "-lbcrypt".to_string(),
         ]
     } else {
-        vec!["-lm".to_string()]
+        let plain = std::env::var_os("VYRN_DEBUG_SYMBOLS").is_none();
+        let plain = plain.then(|| "-Wl,-S".to_string());
+        ["-lm".to_string()].into_iter().chain(plain).collect()
     };
     let tls = TLS_SYSTEM_LIBS
         .iter()
@@ -347,6 +351,7 @@ fn real_main() -> ExitCode {
 
 fn dispatch(args: &mut Vec<String>) -> Outcome {
     let flags = GlobalFlags::take(args)?;
+    vyrn_cli::foreign::OFFLINE.store(flags.offline, std::sync::atomic::Ordering::Relaxed);
     // Where a program runs, `--profile` measures it; elsewhere it reports the build phases, and
     // `main` prints that table.
     let runs = args
@@ -1058,8 +1063,13 @@ impl Project {
         }
         let (engine, file) = (engine(), dos_to_slash(root));
         let own = (self.manifest.as_ref()).map_or(&[][..], |m| &m.libraries);
-        let from = (root, own);
-        vyrn_cli::foreign::with_built(bytes, from, all, |lib, lit| {
+        let dir = Path::new(&file)
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty());
+        let here = dir.unwrap_or(Path::new(".")).to_string_lossy();
+        let project = (self.manifest.as_ref()).map_or(&*here, |m| m.dir.as_str());
+        let from = (root, project, own);
+        vyrn_cli::foreign::with_built(bytes, program, from, all, |lib, lit| {
             let linker = (file.as_str(), &self.opts, &self.resolver as _);
             let by = (lib.by.0.as_str(), &*format!("{}/vyrn.json", lib.by.1));
             vyrn_frontend::gen::foreign_library(program, by, lit, Some(&*engine), linker)

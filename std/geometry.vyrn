@@ -59,7 +59,8 @@ export type Triangle<T> = { export a: Vec<T, 3>, export b: Vec<T, 3>, export c: 
 /// The side of a straight edge: half of a plane if `N` is 2, and half of space if it is 3. Made by `plane(..)`.
 export type Plane<T, N: UInt32> = { normal: Vec<T, N>, height: T }
 
-/// The ray from `from` in the direction `along`, which may have any length but 0.
+/// The ray from `from` in the direction `along`, which may have any length. One of length 0 has no
+/// direction, and its ray meets nothing.
 export fn ray<T: Real, N: UInt32>(from: Vec<T, N>, along: Vec<T, N>) -> Ray<T, N> {
     return Ray { from: from.copy(), way: along.unit() }
 }
@@ -226,6 +227,10 @@ fn between<T: Real, N: UInt32>(box: Box<T, N>, ray: Ray<T, N>, i: Int64) -> Span
         return if low <= T.of(0) && high >= T.of(0) { Span.always() } else { Span.none() }
     }
     let (a, b) = (low / way, high / way)
+    // A NaN in the ray or the box is no place, and `min` and `max` would pass over it.
+    if a != a || b != b {
+        return Span.none()
+    }
     return Span { enter: min(a, b), leave: max(a, b) }
 }
 
@@ -331,6 +336,9 @@ fn tubeSpan<T: Real, N: UInt32>(c: Capsule<T, N>, ray: Ray<T, N>) -> Span<T> {
         return if start >= T.of(0) && start <= long { round } else { Span.none() }
     }
     let (x, y) = (-start / way, (long - start) / way)
+    if x != x || y != y {
+        return Span.none()
+    }
     return Span { enter: max(round.enter, min(x, y)), leave: min(round.leave, max(x, y)) }
 }
 
@@ -366,7 +374,8 @@ impl<T: Real> Shape for Triangle<T> {
         let q = from.cross(ab)
         let v = ray.way.dot(q) / size
         let far = ac.dot(q) / size
-        if u < T.of(0) || v < T.of(0) || u + v > T.of(1) || far < T.of(0) {
+        // False for a NaN too.
+        if !(u >= T.of(0) && v >= T.of(0) && u + v <= T.of(1) && far >= T.of(0)) {
             return None
         }
         return Some(Hit { distance: far, at: ray.at(far), normal: ab.cross(ac).unit() })
@@ -437,6 +446,25 @@ test "a ray from the inside meets the surface where it leaves" {
         let Some(h) = hit else { panic("the ray misses") }
         assert(near(h.distance, 1.5))
         assertEq(h.normal, x)
+    }
+}
+
+test "a ray with no direction, or from no place, meets nothing" {
+    let nan = 0.0 / 0.0
+    for lost in [
+        ray([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+        ray([0.0, nan, 0.0], [1.0, 0.0, 0.0]),
+        ray([0.0, 0.0, 0.0], [1.0, nan, 0.0]),
+    ] {
+        for hit in [
+            Box { low: [-1.0, -1.0, -1.0], high: [1.0, 1.0, 1.0] }.hit(lost),
+            Ball { at: [0.0, 0.0, 0.0], radius: 1.0 }.hit(lost),
+            Capsule { a: [-1.0, 0.0, 0.0], b: [1.0, 0.0, 0.0], radius: 0.5 }.hit(lost),
+            Triangle { a: [-1.0, -1.0, 0.0], b: [2.0, 0.0, 0.0], c: [0.0, 2.0, 0.0] }.hit(lost),
+            plane([0.0, 0.0, 1.0], [0.0, 0.0, 0.0]).hit(lost),
+        ] {
+            assert(hit == None)
+        }
     }
 }
 

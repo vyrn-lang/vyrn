@@ -37,7 +37,8 @@
 - [std/files](std/files.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/files/safe-writes](std/files/safe-writes.md)
 - [std/foreign](std/foreign.md) — How a program calls the libraries of another language.
-- [std/foreign/c](std/foreign/c.md) — Calls the C libraries of a program.
+- [std/foreign/c](std/foreign/c.md) — Builds the C libraries that `vyrn.json` names, and calls their functions.
+- [std/foreign/rust](std/foreign/rust.md) — Builds the Rust crates that `vyrn.json` names, and calls their functions.
 - [std/generator/checked-code](std/generator/checked-code.md) — A checked function as data, for a library that turns it into code of another machine.
 - [std/generator/code](std/generator/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/generator/contract](std/generator/contract.md) — Check a module against a module contract.
@@ -61,8 +62,8 @@
 - [std/graphics/font](std/graphics/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
 - [std/graphics/gltf](std/graphics/gltf.md) — Reads 3D models from glTF 2.0 files, the open standard for finished models: their triangles, materials
 - [std/graphics/gltf-file](std/graphics/gltf-file.md) — The parts of a glTF 2.0 file, for `std/graphics/gltf`: its JSON, and the numbers and pictures that it
-- [std/graphics/image](std/graphics/image.md) — A picture as its pixels, which is what each reader of a picture format gives: `readPng`, `readJpeg`
-- [std/graphics/image-files](std/graphics/image-files.md) — Reads picture files of any format that std reads: PNG and JPEG. The format is told by the first
+- [std/graphics/image](std/graphics/image.md) — A picture as its pixels, which is what each reader of a picture format gives: `readPng`, `readJpeg`,
+- [std/graphics/image-files](std/graphics/image-files.md) — Reads picture files of any format that std reads: PNG, JPEG and WebP. The format is told by the first
 - [std/graphics/jpeg](std/graphics/jpeg.md) — JPEG pictures, in which photographs and the surfaces of most 3D models are stored, read into pixels.
 - [std/graphics/model](std/graphics/model.md) — A 3D model as plain data: its corners, its looks, the limbs that move them and its motions. A reader of
 - [std/graphics/model-drawing](std/graphics/model-drawing.md) — A 3D model on the GPU, for the shaders of a program to read: a field of the record that a draw hands
@@ -73,6 +74,7 @@
 - [std/graphics/scene](std/graphics/scene.md) — Draws triangles on a GPU into a window, with shaders that are functions of the program.
 - [std/graphics/transform](std/graphics/transform.md) — How a thing is moved, turned and stretched: one value that takes each of its points to where it is drawn.
 - [std/graphics/vector](std/graphics/vector.md) — Points, directions and colors: one type `Vec<T, N>` of `N` numbers, for the CPU, a kernel or a shader.
+- [std/graphics/webp](std/graphics/webp.md) — WebP pictures, lossy and lossless, with and without transparency, read into pixels.
 - [std/graphics/window](std/graphics/window.md) — Windows of the desktop, and what a person does in them.
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
 - [std/highlight](std/highlight.md) — Colours source code by a data file for each language, in the program or while it compiles.

@@ -665,6 +665,7 @@ rules! {
     ArrayLiteralNotArray { ty }
         "`[]` is an array literal, but {ty} is not an \
         array type";
+    LiteralLength { ty, takes, has } "`{ty}` takes {takes} elements, and this literal has {has}";
     InferEmptyArray {}
         "cannot infer the element type of `[]`; annotate it, \
         e.g. `let a: Array<Int64> = [];`";
@@ -1281,8 +1282,8 @@ rules! {
         also has {over}{why}"
         fix "do that work before or after the loop";
     LaneOutside { name, why }
-        "{name} reads what a device holds, and only a kernel may{why}"
-        fix "read it in a function or loop the device runs, or with a call that waits, such as \
+        "{name} reads or writes what a device holds, and only a kernel may{why}"
+        fix "do it in a function or loop the device runs, or read with a call that waits, such as \
         `await a.get(i)`";
     ElseLeaves { what }
         "`{what}` may not leave a region with an `else`: what the region changed is kept only where \
@@ -1654,10 +1655,14 @@ rules! {
         "an `extern fn` takes no `export to`: the JS host imports it, not a module";
     ForeignExport {}
         "a declaration of another language cannot be exported: the module that declares it holds what the \
-        program trusts about the library. Export a function that calls it";
+        program trusts about the library. Export a function that calls it, or give a type an \
+        `extern \"name\" impl`, which says that the library ends its values";
+    ForeignImpl { of }
+        "`extern impl` of `{of}`, which is no type of a library: declare `extern \"name\" type {of}` in \
+        this module";
     ForeignParamType { func, param, ty }
         "foreign function `{func}` parameter `{param}` has type {ty}, which has no form in \
-        another language (allowed: integers, Float64, Float32, Bool, String, Option<String>, an \
+        another language (allowed: integers, Float64, Float32, Bool, String, an Option of these, an \
         Array of integers or floats, a foreign type of this module, an Option of one, a foreign \
         record of this module and an Array of one)";
     ForeignFieldType { record, field, ty }
@@ -1669,8 +1674,9 @@ rules! {
         none: the library can write any value there. Check the value where the program uses it";
     ForeignReturnType { func, ty }
         "foreign function `{func}` returns {ty}, which has no form in another language (allowed: \
-        integers, Float64, Float32, Bool, String, Array<UInt8>, a foreign type of this module, an \
-        Option of the last three, a foreign record of this module, and nothing)";
+        integers, Float64, Float32, Bool, String, an Array of integers or floats, a foreign type of \
+        this module, a foreign record of this module, an Array of one, an Option or a Result of \
+        these, and nothing)";
     ForeignModify { func, param, ty }
         "foreign function `{func}` parameter `{param}` may not be `modify` of {ty}: the \
         library has no way to replace a String. Take `modify Array<UInt8>`, a buffer it fills";

@@ -44,6 +44,18 @@ fn exported_names(src: &str) -> Vec<(String, usize)> {
 /// Collisions that have been reviewed and kept, with why.
 const REVIEWED: &[(&str, &str)] = &[
     (
+        "Channel",
+        "std/graphics/gltf-file's part of a motion, glTF's own word, and std/parallel's line to a thread; a program that needs both renames one",
+    ),
+    (
+        "Shape",
+        "std/geometry's protocol of shapes and std/foreign's record a library of another language takes; a program that needs both renames one",
+    ),
+    (
+        "Answer",
+        "std/generator/checked-code's and std/foreign's result of a function; a translator and a module that builds libraries each read one",
+    ),
+    (
         "Box",
         "std/geometry's shape and std/desktop/layout's place of a widget; a program that needs both renames one",
     ),
@@ -86,6 +98,10 @@ const REVIEWED: &[(&str, &str)] = &[
     (
         "append",
         "std/arrays/fixed appends an element to an inline array and std/logic appends two lists in proofs",
+    ),
+    (
+        "library",
+        "the function by which std/foreign names a module that builds a library, in std/foreign/c and std/foreign/rust; vyrn.json names the module, and no program imports one",
     ),
 ];
 

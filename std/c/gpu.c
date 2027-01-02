@@ -744,6 +744,9 @@ static int take_over(struct gpu* g, struct room* r, VkDeviceSize size, enum use 
     return 0;
 }
 
+/* What a buffer of an array is for. */
+enum { USES = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT };
+
 /* Of VK_KHR_external_memory and the extension that gives a handle of the system. */
 enum { OUTSIDE_BUFFER = 1000072000, GIVEN_MEMORY = 1000072002 };
 #ifdef _WIN32
@@ -754,7 +757,21 @@ enum { GIVEN_ASKED = 1000074002, GIVEN_HANDLE = 1 };
 struct outside { VkStructureType sType; const void* pNext; VkFlags handles; };
 struct given_asked { VkStructureType sType; const void* pNext; VkDeviceMemory memory; VkFlags handle; };
 
+struct outside_asks { VkStructureType sType; const void* pNext; VkFlags flags, usage, handle; };
+struct outside_says { VkStructureType sType; void* pNext; VkFlags features, from, with; };
+enum { OUTSIDE_ASKS = 1000071002, OUTSIDE_SAYS = 1000071003, NEEDS_OWN = 1, CAN_GIVE = 2 };
+
+/* Finds out whether `g` gives memory. One that gives only a buffer's own allocation does not:
+   whoever opens the memory would have to know. */
 static void find_gives(struct gpu* g) {
+    void(VKAPI_PTR * ask)(VkPhysicalDevice, const struct outside_asks*, struct outside_says*);
+    const PFN_vkVoidFunction asks = g_get(g_instance, "vkGetPhysicalDeviceExternalBufferProperties");
+    memcpy(&ask, &asks, sizeof asks);
+    if (!ask) return;
+    const struct outside_asks of = {(VkStructureType)OUTSIDE_ASKS, NULL, 0, USES, GIVEN_HANDLE};
+    struct outside_says says = {(VkStructureType)OUTSIDE_SAYS, NULL, 0, 0, 0};
+    ask(g->physical, &of, &says);
+    if ((says.features & (NEEDS_OWN | CAN_GIVE)) != CAN_GIVE) return;
     const char* name = GIVEN_HANDLE == 1 ? "vkGetMemoryFdKHR" : "vkGetMemoryWin32HandleKHR";
     const PFN_vkVoidFunction f = offers(g->physical, VK_EXT_GIVEN) ? vkGetDeviceProcAddr(g->device, name) : NULL;
     memcpy(&g->gives, &f, sizeof f);
@@ -765,7 +782,7 @@ static int new_room(struct gpu* g, struct room* r, VkDeviceSize size, enum use u
     VkBufferCreateInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     info.size = size;
-    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    info.usage = USES;
     const struct outside outside = {(VkStructureType)OUTSIDE_BUFFER, NULL, GIVEN_HANDLE};
     const struct outside given = {(VkStructureType)GIVEN_MEMORY, NULL, GIVEN_HANDLE};
     if (use == GIVEN) info.pNext = &outside;

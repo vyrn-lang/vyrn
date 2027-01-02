@@ -444,11 +444,7 @@ fn compile_linked(
         };
         let index = imports.import(from, &f.name, &params, &results);
         if let Some(c) = &f.foreign {
-            imports.describe(
-                index,
-                crate::foreign::SECTION,
-                crate::foreign::row(f, c, types),
-            );
+            imports.describe(index, crate::foreign::SECTION, crate::foreign::row(f, c));
         }
         externs.insert(
             f.name.to_string(),
@@ -1170,9 +1166,17 @@ fn compile_linked(
         }
     });
     m.export("_start", start);
-    // A stack overflow is the engine's trap and unwinds past `trapAt`, so the host calls this
-    // after one: the stack row's trap flushes what `print` buffered, as any check's does.
-    let overflow = m.func(&[], &[], &[], 0, |b| {
+    // A stack overflow is the engine's trap and unwinds past `trapAt`, and a library's failure is
+    // the host's, so the host calls this after one: a trap of the module's own writes out what
+    // `print` holds, as any check's does.
+    let stop = m.func(&[width.val()], &[], &[], 0, |b| {
+        b.ins(&Instruction::LocalGet(0))
+            .addr(0)
+            .addr_ne()
+            .ins(&Instruction::If(BlockType::Empty))
+            .ins(&Instruction::LocalGet(0))
+            .ins(&Instruction::Call(cx.rt.trap))
+            .ins(&Instruction::End);
         b.ins(&Instruction::I32Const(
             vyrn_frontend::trap::Rule::StackExhausted.index() as i32,
         ))
@@ -1181,7 +1185,7 @@ fn compile_linked(
         .ins(&Instruction::Call(cx.rt.trap_at))
         .ins(&Instruction::Unreachable);
     });
-    m.export(crate::wasm::OVERFLOW_EXPORT, overflow);
+    m.export(crate::wasm::STOP_EXPORT, stop);
     // An `export extern fn`, under its own name. An export is also a sweep root. One that waits
     // is exported as a step that starts its task, the root after `main`'s: it takes the host's id
     // for the task before the declared parameters and returns nothing, and its root's end hands
@@ -1345,7 +1349,12 @@ fn compile_linked(
     // The caller owns a `String` argument and a `String` result, and
     // across this boundary the caller is JS, so `__vyrn_free` goes out too. The two go out
     // together because the free list belongs to the allocator.
+    // A host also gives [`crate::wasm::STOP_EXPORT`] its reason in a block.
     if replied
+        || program
+            .functions
+            .iter()
+            .any(|f| f.foreign.is_some() || f.is_extern)
         || user.iter().any(|f| {
             f.is_export_extern && (f.params.iter().any(|p| p.ty.is_bytes()) || f.ret.is_bytes())
         })
@@ -4137,8 +4146,8 @@ fn lower_body(
         b.ins(&Instruction::LocalGet(*own));
         b.ins(&cx.store(ty, 0));
     }
-    // A waiting frame's done exit frees it and returns its status; a suspension keeps every
-    // local in it and returns its address.
+    // A waiting frame's done exit frees it and returns its status; a suspension keeps the
+    // locals in it and returns its address.
     let status = resume.map(|r| {
         let status = b.addr_local();
         b.ins(&Instruction::LocalGet(b.base()))
@@ -4148,7 +4157,11 @@ fn lower_body(
             .ins(&Instruction::LocalSet(status))
             .ins(&Instruction::Br(1))
             .ins(&Instruction::End);
-        b.save_locals();
+        let parts = match (words, &sig.ret) {
+            (Some(first), Ret::Words(fl)) => first..first + fl.parts.len() as u32,
+            _ => 0..0,
+        };
+        b.save_locals(&held.into_iter().chain(parts).collect::<Vec<_>>());
         b.ins(&Instruction::LocalGet(b.base()))
             .ins(&Instruction::LocalSet(status))
             .ins(&Instruction::End);
@@ -20960,8 +20973,7 @@ mod tests {
                     "std/runtime/address.vyrn",
                     include_str!("../../../std/runtime/address.vyrn"),
                 ),
-                // The runtime's `intStr` makes a `String` from bytes, whose check is
-                // `std/text`'s, so every linked program needs the module.
+                // The loader links it into every program.
                 ("std/text.vyrn", include_str!("../../../std/text.vyrn")),
                 // The runtime imports `panic`, and a program imports `print`.
                 ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),

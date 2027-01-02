@@ -296,6 +296,7 @@ pub(crate) fn refinement(
         sum: None,
         limit: None,
         released: false,
+        library: None,
         name,
         exported: false,
         export_to: Default::default(),

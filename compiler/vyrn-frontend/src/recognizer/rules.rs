@@ -509,7 +509,7 @@ impl Recognizer<'_> {
             })
             || ({
                 let p0 = me.save();
-                ((matches!(me.peek(), Tok::Ident(w) if w == "extern") && matches!(me.ahead(1), Tok::Str(_)) && matches!(me.ahead(2), Tok::Type) && matches!(me.ahead(3), Tok::Ident(_)) && matches!(me.ahead(4), Tok::Eq))
+                ((matches!(me.peek(), Tok::Ident(w) if w == "extern") && matches!(me.ahead(1), Tok::Str(_)) && matches!(me.ahead(2), Tok::Type) && matches!(me.ahead(3), Tok::Ident(_)))
                     && (me._foreign()? || (me.committed(p0) && me.expected("\"extern\"")?)))
                 || { me.back(p0); false }
             })
@@ -1347,7 +1347,7 @@ impl Recognizer<'_> {
         let me = self;
         let hit = ({
             let p0 = me.save();
-            ((matches!(me.peek(), Tok::Ident(w) if w == "extern") && matches!(me.ahead(1), Tok::Str(_)) && (matches!(me.ahead(2), Tok::Fn) || matches!(me.ahead(2), Tok::Type)))
+            ((matches!(me.peek(), Tok::Ident(w) if w == "extern") && matches!(me.ahead(1), Tok::Str(_)) && (matches!(me.ahead(2), Tok::Fn) || matches!(me.ahead(2), Tok::Type) || matches!(me.ahead(2), Tok::Impl)))
                 && (me.word("extern") || (me.committed(p0) && me.expected("\"extern\"")?))
                 && (me.eat_if(matches!(me.peek(), Tok::Str(_))) || (me.committed(p0) && me.expected("\"\\\"\"")?))
                 && ((
@@ -1386,7 +1386,89 @@ impl Recognizer<'_> {
                     ) || (me.committed(p0) && me.expected("\"\"")?)))
                     || { me.back(p0); false }
                 })
+                || ({
+                    let p0 = me.save();
+                    (me.eat(&Tok::Impl)
+                        && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                        && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
+                        && ((
+                        me._alone()?
+                        || ({ let from = me.cur; loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._foreign_item()? { me.expected("Fn")?; } if me.cur == p { break; } me.laid(Form::Item, Group::Foreign, p); } me.laid(Form::Lines, Group::Foreign, from); true })
+                    ) || (me.committed(p0) && me.expected("\"\"")?))
+                        && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
+                    || { me.back(p0); false }
+                })
+            ) || (me.committed(p0) && me.expected("Impl")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _foreign_item(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
+                && ((
+                matches!(me.peek(), Tok::RBrace)
+                || ({
+                    let p0 = me.save();
+                    (matches!(me.peek(), Tok::At)
+                        && (me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))?)))
+                    || { me.back(p0); false }
+                })
+                || me._foreign_fn()?
             ) || (me.committed(p0) && me.expected("Fn")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _foreign_fn(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me.eat(&Tok::Fn)
+                && ({ let from = me.cur; (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_name = Capture { from, to: me.cur };
+                (me.eat(&Tok::LParen) || (me.committed(p0) && me.expected("LParen")?))
+                && ((
+                me._alone()?
+                || ({
+                    let p0 = me.save();
+                    (me.look(|me| Ok(({
+                        let p0 = me.save();
+                        (({ let _ = me._self_cap()?; true })
+                            && (me.eat(&Tok::Vself) || (me.committed(p0) && me.expected("Vself")?)))
+                        || { me.back(p0); false }
+                    })))
+                        && (me._recv()? || (me.committed(p0) && me.expected("\"\"")?))
+                        && (me.eat(&Tok::Vself) || (me.committed(p0) && me.expected("Vself")?))
+                        && ({ loop { let p = me.cur; if !({
+                        let p0 = me.save();
+                        (me.eat(&Tok::Comma)
+                            && (me._param()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                        || { me.back(p0); false }
+                    }) || me.cur == p { break; } me.laid(Form::After, Group::ForeignFn, p); } true }))
+                    || { me.back(p0); false }
+                })
+                || ({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::ForeignFn, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::ForeignFn, from); true })
+            ) || (me.committed(p0) && me.expected("\"\"")?))
+                && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?))
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.eat(&Tok::Arrow)
+                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                || { me.back(p0); false }
+            }); true })
+                && ((
+                ({
+                    let p0 = me.save();
+                    (matches!(me.peek(), Tok::LBrace)
+                        && (me.refuse((me.here().0, me.here().1), |me| rule!(ExternBody))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(ExternBody))?)))
+                    || { me.back(p0); false }
+                })
+                || ({ let _ = me.eat(&Tok::Semi); true })
+            ) || (me.committed(p0) && me.expected("\"\"")?)) }) }))
             || { me.back(p0); false }
         });
         Ok(hit)
@@ -4705,6 +4787,8 @@ pub enum Group {
     DottedType,
     Effects,
     FnType,
+    Foreign,
+    ForeignFn,
     Guard,
     HeadPart,
     Impl,

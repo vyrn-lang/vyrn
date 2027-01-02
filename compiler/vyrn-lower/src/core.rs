@@ -3084,14 +3084,7 @@ impl<'a> Builder<'a> {
             Ok(None) => return Ok(None),
             Err(e) => return gap_d("a projection this site cannot inline", &e, line),
         };
-        let first = self.body.names.len();
-        for s in &p.prologue {
-            self.stmt(s, out)?;
-        }
-        // A refusal names the site, not the line of the projection's own module.
-        for n in &mut self.body.names[first..] {
-            n.line = line;
-        }
+        self.prologue(&p.prologue, line, out)?;
         // The yield is a borrow of the receiver (`-> read T`), so read it
         // through `Builder::place`: `Builder::rhs`'s field arm would take a
         // heap field out of the receiver. `check_places` refuses a yield that
@@ -3100,6 +3093,24 @@ impl<'a> Builder<'a> {
             return gap_d("a projection whose yield is not a place", method, line);
         }
         self.place(&p.place, out).map(Some)
+    }
+
+    /// Runs what stands before the place a projection yields at the site on `line`. A refusal
+    /// names the site, not the line of the projection's own module.
+    fn prologue(
+        &mut self,
+        stmts: impl IntoIterator<Item = &'a Stmt>,
+        line: usize,
+        out: &mut Vec<St>,
+    ) -> Result<(), Gap> {
+        let first = self.body.names.len();
+        for s in stmts {
+            self.stmt(s, out)?;
+        }
+        for n in &mut self.body.names[first..] {
+            n.line = line;
+        }
+        Ok(())
     }
 
     /// Notes `a[i]` of a type `of` with its own `at`, where [`Builder::inlined`] expands none.
@@ -3188,9 +3199,7 @@ impl<'a> Builder<'a> {
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<bool, Gap> {
-        for s in &p.prologue {
-            self.stmt(s, out)?;
-        }
+        self.prologue(&p.prologue, line, out)?;
         let cond = self.read_val(&p.miss, out)?;
         // The true edge is the miss: the source's `else`, the branch's edge 0.
         let mut miss = Vec::new();
@@ -4606,9 +4615,7 @@ impl<'a> Builder<'a> {
         let Some((last, prologue)) = blk.stmts.split_last() else {
             return gap("an `atSet` expansion with no store", line);
         };
-        for s in prologue {
-            self.stmt(s, out)?;
-        }
+        self.prologue(prologue, line, out)?;
         self.store_yielded(sid, name, base, leaf, k, last, value, line, col, out)
     }
 
@@ -4830,9 +4837,7 @@ impl<'a> Builder<'a> {
                 // The branch that picks an arm ran what stands before it.
                 let mut at = &p.place;
                 if !self.picks(at) {
-                    for s in &p.prologue {
-                        self.stmt(s, out)?;
-                    }
+                    self.prologue(&p.prologue, line, out)?;
                 }
                 while let Some(arm) = self.frame.picked.get(&at.id()) {
                     at = arm;
@@ -6824,10 +6829,8 @@ impl<'a> Builder<'a> {
         self.frame
             .scope
             .push((vyrn_frontend::project::FOR_INDEX.to_string(), i));
-        let r = p
-            .prologue
-            .iter()
-            .try_for_each(|s| self.stmt(s, out))
+        let r = self
+            .prologue(&p.prologue, line, out)
             .and_then(|()| self.place(&p.place, out));
         self.frame.scope.truncate(mark);
         r
@@ -10292,9 +10295,7 @@ impl<'a> Builder<'a> {
         let Some((cond, places)) = vyrn_frontend::project::choice(pick) else {
             return gap("a pick that is no `if`", *line);
         };
-        for s in prologue {
-            self.stmt(s, out)?;
-        }
+        self.prologue(prologue, *line, out)?;
         let ty = self.ty_of(e)?.into_owned();
         let res = (ty != Type::Unit).then(|| self.temp(ty.clone(), *line));
         let cond = self.condition(cond, "if", *line, out)?;

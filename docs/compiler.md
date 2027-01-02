@@ -194,8 +194,8 @@ the playground serves an embedded `std/`. The loader:
   imports it, and `std/json` and similar modules when a builtin that lives in
   one is mentioned;
 - refuses an import that the module's own `export module to` or `export to` leaves out
-  (`loader::admits`). `std/runtime/memory`, `std/runtime` and `std/runtime/c` each name their importers this
-  way; `foreign::expand` writes the import of `std/runtime/c`, at no line, and it is not judged.
+  (`loader::admits`). `std/runtime/memory`, `std/runtime` and `std/runtime/foreign` each name their importers this
+  way; `foreign::expand` writes the import of `std/runtime/foreign`, at no line, and it is not judged.
   The audience (`audience.rs`) and the floor (`floor.rs`) fence the rest.
 
 A thread's later loads reuse what one text alone decides: a module's parse and
@@ -990,8 +990,9 @@ The module's shape:
   A body waits when its core holds an awaited call and the program waits.
   Each awaited call row is a resume point, numbered in source order; one
   into a frame that does not wait is a plain call, never suspended at. A
-  suspension saves every local into the frame (`Frame::save_locals`) and
-  returns. A resume restores them, and at each structured construct on the
+  suspension saves into the frame each local that the body may read before it
+  writes it (`Frame::save_locals`, `live::first_read`), or every local in a
+  debugger's module, and returns. A resume restores them, and at each structured construct on the
   path to the point a `br_table` enters the arm that holds it
   (`Fn_::resume_dispatch`), so no relooper exists. A cancelled callee sends
   the caller down the row's cancellation edge, then out with status 1
@@ -1372,14 +1373,26 @@ The emitter imports the bodiless one from `vyrn_foreign`, and writes a row into 
 custom section `vyrn:foreign` for each import the sweep keeps
 (`vyrn_codegen::foreign`): the library, the declaration's place and how each value
 crosses. Every function has one shape: the module's memory and an array of 64-bit
-slots in, the result in slot 0, and an error text or `NULL` out.
+slots in, and an error text or `NULL` out. A number or a pointer comes back in slot 0. An
+`Option` or a `Result` has its case there. Every other value goes to a place whose address is in a
+slot after the arguments. A text or an array comes back as its address, its length and the
+function that frees it: `std/runtime/foreign` allocates, copies and then calls that function.
+
+`extern "x" impl T` is an impl whose methods are bodiless, and `foreign::release` adds an `impl
+Owned` beside it, whose `release` is one more call to the library. An argument given away with
+`consume` leaves address 0 behind, for which `release` does nothing.
 
 The compiler knows no other language. `vyrn_cli::foreign::with_built` hands the rows
 of a library and its keys in `vyrn.json` to the module that `by` names, as the value
 `ForeignLibrary` of `std/foreign`. That module runs as a generator does, sandboxed and
 cached. It answers the code between the two languages and the commands that build it,
-which become the section `vyrn:built`. `std/foreign/c` is the one std has: its flags
-make clang hold a declaration to the library's header.
+which become the section `vyrn:built`. std has two. The flags of `std/foreign/c`
+make clang hold a declaration to the library's header. `std/foreign/rust` writes a Cargo package
+whose functions call the crate. A line `//@ file:line` in what it writes says which declaration
+the lines after it are for, and `vyrn` puts that place in front of rustc's message.
+
+The library of TLS is Rust too. `build.rs` gives the names that every Rust library has, such as
+`rust_eh_personality`, another last letter in it, so that a program can hold both.
 
 `foreign::build` runs those commands. A native build links the objects, and
 `wasi_host_c` writes each import's call; `vyrn run` links them into a shared library
@@ -1428,19 +1441,30 @@ cancellation runs what unblocks it (`vyrn_op_blocks`, `Abort::blocks`).
 `hostSocket`'s request is an operation on the module's sockets: `lookup` a
 host's addresses; `connect`, `listen` or `bind` an address, a host as digits and
 a port, or a path and no port for a Unix socket; `accept`; `read`, `write` and
-`finish` a connection; `receive` and `send` datagrams; or `close`. A socket is a
-number. A reply is `ok` and what the operation gives, or `error`, the word that
+`finish` a connection; `answer` on one, which writes an answer and then reads the
+next request within a time, or answers `late`; `enough`, after which a connection's
+reads end as if the other side sent no more; `receive` and `send` datagrams; or
+`close`. A socket is a number. A reply is `ok` and what the operation gives, or `error`, the word that
 `std/sockets` reads as a `NetError`, and the system's sentence. `std/sockets` packs them
 all, `std/web/server` stands on it and `std/web/http-messages` reads HTTP, so a host holds no
 protocol: the embedded one is `vyrn-cli/src/sockets.rs`, the native one
 `wasi_socket.c`.
 
 No socket blocks. An operation runs as far as it can when it starts; one that has
-to wait says for what, and the event loop polls all of those at once
+to wait says for what, and the event loop waits for all of those at once
 (`fetch::Net::wait`, `vyrn_op_wait`) and runs each again when its socket is ready
-or its time came. So a connection that waits costs no thread, a read waits beside
-a write, and a cancelled read leaves its bytes for the next. A name lookup alone
-takes a thread, whose reply wakes the poll through a socket of the loop's own.
+or its time came. A native program hears only of the sockets with news, so a silent
+connection costs it nothing. On Linux (`epoll`) and macOS (`kqueue`) it names each
+socket to the system once. On Windows 11 it does so too for the
+sockets it reads (`ProcessSocketNotifications`). Every other wait there, and each one on
+Windows 10, leaves one request with the driver of the system's sockets (AFD). Both
+answer at a completion port.
+The embedded host hands the whole list to `poll` each time. So a connection that waits costs no thread, a read waits beside
+a write, and a cancelled read leaves its bytes for the next. While replies are
+there, the loop polls once for each batch the last poll found and 16 replies more,
+so a program that never waits holds up no socket. The native host keeps the lines of
+`answer` for standard error until it polls, and writes them in one call. A name lookup alone
+takes a thread, whose reply wakes the loop, through a socket of its own or the completion port.
 
 `hostTls` turns bytes into bytes and touches no socket, so each of its operations
 is done when it starts: a `step` takes what came off the wire and what the

@@ -2,7 +2,7 @@
 title: "C libraries"
 description: "Call a C library from Vyrn: declare its functions, wrap them in a type, and let the compiler free memory."
 group: "Other systems"
-order: 8
+order: 10
 ---
 
 ## Name the library {#name}
@@ -119,5 +119,7 @@ fn main() -> Int64 {
 - A declaration cannot take a function. Write a small C function for it and add the file to `sources`.
 
 A program that calls C needs `clang` to build and to run with `vyrn run`. It cannot be built for WebAssembly.
+
+For a library in Rust, see [Rust crates](/guide/rust-crates.html).
 
 A dependency can only use C if your own `vyrn.json` allows it. See [Projects and dependencies](/tooling/projects.html#c).

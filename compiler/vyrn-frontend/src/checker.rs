@@ -5413,20 +5413,33 @@ impl<'a> Checker<'a> {
 
     /// The `fromItems` of the impl through which an array literal expected as
     /// `ty` builds it, and the impl's type arguments, up to the first that
-    /// `ty` leaves open. `None` where no impl is for `ty`.
-    fn from_items(&self, ty: &Type) -> Option<(String, Vec<Arg>)> {
+    /// `ty` leaves open, and how many elements it takes if `ty` fixes that. `None` where no impl
+    /// is for `ty`.
+    #[allow(clippy::type_complexity)]
+    fn from_items(&self, ty: &Type) -> Option<(String, Vec<Arg>, Option<i128>)> {
         let has = |r: &Role| self.impls.has_member(r.name(), ty, r.member(0));
         let role = crate::prelude::FROM_LITERAL.into_iter().find(has)?;
         let key = crate::types::type_key(ty)?;
         let imp = (self.impls.of_key(&key)).find(|i| i.protocol == role.name())?;
         let mut solved = HashMap::new();
         crate::types::solve_param(&imp.ty, ty, &mut solved);
+        let takes = imp.methods.iter().find(|m| m.name == role.member(0))?;
+        let takes = match takes.params.first()?.ty.as_intrinsic() {
+            Some((Intrinsic::ArrayN, _, n)) => match n.as_param() {
+                Some(p) => match solved.get(p.as_str()) {
+                    Some(Bound::Const(n)) => n.constant(),
+                    _ => None,
+                },
+                None => n.constant(),
+            },
+            _ => None,
+        };
         let given = |tp: &TypeParam| match solved.remove(&tp.name)? {
             Bound::Type(t) if !self.open_params(&t).is_empty() => None,
             b => b.arg(),
         };
         let args = imp.type_params.iter().map_while(given).collect();
-        Some((imp.member(role.member(0))?, args))
+        Some((imp.member(role.member(0))?, args, takes))
     }
 
     /// Whether an integer literal expected as `ty` builds it through its
@@ -6974,9 +6987,13 @@ impl<'a> Checker<'a> {
                 Ok(Type::option(Type::Named(name.clone().into())))
             }
             Expr::ArrayLit { elems, line, id: _ } => {
-                if let Some((ty, (callee, args))) =
+                if let Some((ty, (callee, args, takes))) =
                     expected.and_then(|t| Some((t, self.from_items(t)?)))
                 {
+                    if let Some(takes) = takes.filter(|n| *n != elems.len() as i128) {
+                        let has = elems.len();
+                        return Err(cerr!(line, LiteralLength, ty, takes, has));
+                    }
                     let call = self.expansions.from_items(expr, ty, callee, args);
                     return self.expr(call, scope, Some(ty), fn_ret);
                 }

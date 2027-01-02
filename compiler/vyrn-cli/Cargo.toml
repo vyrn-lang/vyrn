@@ -76,6 +76,8 @@ wasmtime = { version = "51", default-features = false, features = ["pulley"] }
 webpki-root-certs = "1"
 # `std/c/gpu.c`, which `vyrn` holds, and the process operations.
 cc = "1"
+# Reads the symbols of the TLS library. `wasmtime` brings it too.
+object = { version = "0.40", default-features = false, features = ["read_core", "archive", "elf", "macho", "coff", "std"] }
 
 # The grammar reader, which `tests/all/syntaxgate.rs` calls directly.
 [dev-dependencies]

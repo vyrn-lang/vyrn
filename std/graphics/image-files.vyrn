@@ -1,4 +1,4 @@
-/// Reads picture files of any format that std reads: PNG and JPEG. The format is told by the first
+/// Reads picture files of any format that std reads: PNG, JPEG and WebP. The format is told by the first
 /// bytes, so the name of a file does not matter.
 
 import { assert, assertEq } from "std/assert"
@@ -6,6 +6,7 @@ import { Damaged, TooLarge } from "std/compression/deflate"
 import { Image, ImageError, Unsupported } from "std/graphics/image"
 import { readJpeg } from "std/graphics/jpeg"
 import { png, readPng } from "std/graphics/png"
+import { readWebp } from "std/graphics/webp"
 import { parallelRuns } from "std/parallel"
 
 /// Reads a picture of at most `most` pixels. A small file can state a large size, so choose `most` for
@@ -20,6 +21,7 @@ export fn readImage(
     return match bytes[0] {
         0x89 => readPng(bytes, most),
         0xff => readJpeg(bytes, most),
+        'R' => readWebp(bytes, most),
         _ => Err(Unsupported { what: "an unknown format" }),
     }
 }

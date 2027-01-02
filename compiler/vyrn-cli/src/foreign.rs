@@ -9,10 +9,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use vyrn_codegen::foreign::{self as section, Built, Row, Step};
-use vyrn_frontend::ast::Expr;
+use vyrn_frontend::ast::{Expr, Program};
 use vyrn_frontend::foreign::spoken;
 use vyrn_frontend::hash::sha256_hex;
 use vyrn_frontend::manifest::{self, Library};
@@ -38,11 +39,12 @@ pub fn built(bytes: &[u8]) -> Result<Vec<Built>, String> {
 }
 
 /// The module `bytes` of the program with the root file `root`, with a section that says how each
-/// library it calls is built. `own` are the libraries of its project, and `ask` runs the module
+/// library it calls is built. `program` is what it was compiled from. `own` are the libraries of its project, in the folder `project`, and `ask` runs the module
 /// that builds one. Without `all`, a module that calls only what `vyrn` holds stays as it is.
 pub fn with_built(
     mut bytes: Vec<u8>,
-    (root, own): (&str, &[Library]),
+    program: &Program,
+    (root, project, own): (&str, &str, &[Library]),
     all: bool,
     ask: impl Fn(&Library, &Expr) -> Result<String, String>,
 ) -> Result<Vec<u8>, String> {
@@ -52,7 +54,7 @@ pub fn with_built(
     }
     let std = manifest::std_libraries()?;
     // std's library and the project's may have one name, so each is built for its own rows.
-    let of = |r: &'_ Row| (r.library.clone(), of_std(r));
+    let of = |r: &'_ Row| (r.library.clone(), of_std(&r.module));
     let mut names: Vec<(String, bool)> = rows.iter().map(of).collect();
     names.sort_unstable();
     names.dedup();
@@ -69,7 +71,9 @@ pub fn with_built(
             .filter(|(_, r)| of(r) == key)
             .collect();
         let refused = |why| format!("library `{name}`: {why}");
-        let answer = ask(lib, &section::library_expr(lib, &calls, root)).map_err(refused)?;
+        let records = section::records(&lib.name, program, |module| of_std(module) == key.1);
+        let lit = &section::library_expr(lib, &calls, &records, (root, project));
+        let answer = ask(lib, lit).map_err(refused)?;
         payload.push_str(&section::built_part(name, &answer).map_err(refused)?);
     }
     vyrn_codegen::wasm::add_section(&mut bytes, section::BUILT, payload.as_bytes());
@@ -100,10 +104,14 @@ pub fn build(libraries: &[Built]) -> Result<Objects, String> {
     Ok(out)
 }
 
-/// The words of a step that stand for files, as `std/foreign` says.
-const OUTPUT: &str = "$out";
-const INPUT: &str = "$in";
-const USED: &str = "$used";
+/// What stands for a path in the arguments of a step, as `std/foreign` says.
+const OUTPUT: &str = "<<out>>";
+const INPUT: &str = "<<in>>";
+const USED: &str = "<<used>>";
+const SHARED: &str = "<<shared>>";
+
+/// Whether a step may not use the network, which `vyrn` says once.
+pub static OFFLINE: AtomicBool = AtomicBool::new(false);
 
 /// The program a step runs, and where what it writes stays.
 struct Tool {
@@ -136,16 +144,31 @@ impl Tool {
     }
 
     /// A run of the tool for the library `of`. Each object fits the macOS that `vyrn` itself
-    /// runs on, and clang, rustc and cargo all read which one from here.
-    fn run(&self, args: &[String], of: &str) -> Result<(), String> {
+    /// runs on, and clang, rustc and cargo all read which one from here. It starts in `dir`, if
+    /// that is one, and what it says of `files` is said of the lines they were written for.
+    fn run(
+        &self,
+        args: &[String],
+        of: &str,
+        dir: Option<&Path>,
+        files: &[(String, String)],
+    ) -> Result<(), String> {
         let mut c = Command::new(&self.exe);
         c.args(args);
         if cfg!(target_os = "macos") {
             c.env("MACOSX_DEPLOYMENT_TARGET", env!("VYRN_MACOS_MIN"));
         }
         let tool = self.exe.file_stem().unwrap_or_default().to_string_lossy();
-        let out = (c.output()).map_err(|e| format!("{of}: failed to run {tool}: {e}"))?;
-        let said = String::from_utf8_lossy(&out.stderr);
+        if let Some(dir) = dir {
+            c.current_dir(dir);
+        }
+        let out = (c.output()).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                format!("{of}: `{tool}` builds it and is not installed, or not on PATH")
+            }
+            _ => format!("{of}: failed to run {tool}: {e}"),
+        })?;
+        let said = placed(&String::from_utf8_lossy(&out.stderr), files);
         match out.status.success() {
             true => {
                 eprint!("{said}");
@@ -157,39 +180,69 @@ impl Tool {
 
     /// What `step`, one of the library `of`'s, writes.
     fn object(&self, of: &str, step: &Step) -> Result<PathBuf, String> {
-        let key = [&step.args.join("\n"), step.kind.as_str(), &step.text].join("\0");
+        let pairs = |of: &[(String, String)]| {
+            let words = of.iter().flat_map(|(a, b)| [a.as_str(), b.as_str()]);
+            words.collect::<Vec<_>>().join("\0")
+        };
+        let key = [step.args.join("\0"), pairs(&step.files), pairs(&step.kept)].join("\0\0");
         let stem = sha256_hex(key.as_bytes());
         let [object, deps, sum] = ["o", "d", "hash"].map(|x| self.dir.join(format!("{stem}.{x}")));
-        if std::fs::read_to_string(&sum).is_ok_and(|s| Some(s) == read_sum(&deps, &object)) {
+        let input = self.dir.join(&stem);
+        let read_sum = || read_sum(&input, &deps, &object, &step.kept);
+        if std::fs::read_to_string(&sum).is_ok_and(|s| Some(s) == read_sum()) {
             return Ok(object);
         }
         let fresh = manifest::stage_beside(&object);
-        let input = self.dir.join(format!("{stem}.{}", step.kind));
-        if step.args.iter().any(|a| a == INPUT) {
-            manifest::write_whole(&input, step.text.as_bytes())
-                .map_err(|e| format!("cannot write {}: {e}", input.display()))?;
+        let cannot = |p: &Path, e| format!("cannot write {}: {e}", p.display());
+        for (name, text) in &step.files {
+            let path = input.join(name);
+            let dir = path.parent().unwrap_or(&input);
+            (std::fs::create_dir_all(dir))
+                .and_then(|()| manifest::write_whole(&path, text.as_bytes()))
+                .map_err(|e| cannot(&path, e))?;
         }
-        let path = |p: &Path| p.to_string_lossy().into_owned();
-        let args: Vec<String> = (step.args.iter())
-            .map(|a| match a.as_str() {
-                OUTPUT => path(&fresh),
-                INPUT => path(&input),
-                USED => path(&deps),
-                _ => a.clone(),
+        for (name, kept) in &step.kept {
+            if let Ok(bytes) = std::fs::read(kept) {
+                let path = input.join(name);
+                manifest::write_whole(&path, &bytes).map_err(|e| cannot(&path, e))?;
+            }
+        }
+        let paths = [
+            (OUTPUT, &fresh),
+            (INPUT, &input),
+            (USED, &deps),
+            (SHARED, &self.dir.join("shared")),
+        ]
+        .map(|(word, path)| (word, path.to_string_lossy().into_owned()));
+        let offline = (step.offline.iter()).filter(|_| OFFLINE.load(Ordering::Relaxed));
+        let args: Vec<String> = (step.args.iter().chain(offline))
+            .map(|a| {
+                (paths.iter()).fold(a.clone(), |a, (word, path)| match a.contains(word) {
+                    true => a.replace(word, path),
+                    false => a,
+                })
             })
             .collect();
-        self.run(&args, &format!("library `{of}`"))?;
-        std::fs::rename(&fresh, &object)
-            .map_err(|e| format!("cannot write {}: {e}", object.display()))?;
-        if let Some(s) = read_sum(&deps, &object) {
+        let dir = (!step.files.is_empty()).then_some(input.as_path());
+        self.run(&args, &format!("library `{of}`"), dir, &step.files)?;
+        for (name, kept) in &step.kept {
+            let (path, kept) = (input.join(name), Path::new(kept));
+            let bytes =
+                std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            if std::fs::read(kept).ok().as_ref() != Some(&bytes) {
+                manifest::write_whole(kept, &bytes).map_err(|e| cannot(kept, e))?;
+            }
+        }
+        std::fs::rename(&fresh, &object).map_err(|e| cannot(&object, e))?;
+        if let Some(s) = read_sum() {
             // A sum that does not land costs the next build its step.
             let _ = manifest::write_whole(&sum, s.as_bytes());
         }
         Ok(object)
     }
 
-    /// The shared library of `objects`, which this tool, clang, links.
-    fn shared(&self, objects: &Objects) -> Result<PathBuf, String> {
+    /// The shared library of `objects` with the functions `names`, which this tool, clang, links.
+    fn shared(&self, objects: &Objects, names: &[String]) -> Result<PathBuf, String> {
         let mut key = objects.link.join("\n");
         for o in &objects.paths {
             let bytes =
@@ -203,7 +256,15 @@ impl Tool {
             _ if cfg!(target_os = "macos") => &["-shared", "-pthread"],
             _ => &["-shared", "-pthread", "-Wl,-Bsymbolic"],
         };
-        key.push_str(&flags.concat());
+        // A static library gives only what is asked of it.
+        let asked = |f: &String| match () {
+            _ if cfg!(windows) => format!("-Wl,/EXPORT:{f}"),
+            _ if cfg!(target_os = "macos") => format!("-Wl,-u,_{f}"),
+            _ => format!("-Wl,-u,{f}"),
+        };
+        let mut args: Vec<String> = flags.iter().map(|f| f.to_string()).collect();
+        args.extend(names.iter().map(asked));
+        key.push_str(&args.concat());
         let ext = match () {
             _ if cfg!(windows) => "dll",
             _ if cfg!(target_os = "macos") => "dylib",
@@ -215,11 +276,10 @@ impl Tool {
         }
         let fresh = manifest::stage_beside(&path);
         let text = |p: &PathBuf| p.to_string_lossy().into_owned();
-        let mut args: Vec<String> = flags.iter().map(|f| f.to_string()).collect();
         args.extend(objects.paths.iter().map(text));
         args.extend(objects.link.iter().cloned());
         args.extend(["-o".into(), text(&fresh)]);
-        self.run(&args, "the program's libraries")?;
+        self.run(&args, "the program's libraries", None, &[])?;
         match std::fs::rename(&fresh, &path) {
             Ok(()) => Ok(path),
             // A peer placed it and holds it open.
@@ -229,17 +289,57 @@ impl Tool {
     }
 }
 
-/// The hash of the object and of every file the dependency file `deps` lists.
-fn read_sum(deps: &Path, object: &Path) -> Option<String> {
+/// What starts a line of a written file that says which line of the program the lines after it
+/// were written for, as `std/foreign` does.
+const WRITTEN_FOR: &str = "//@ ";
+
+/// `said`, a tool's words, with each place in one of `files` given as the place it was written for.
+fn placed(said: &str, files: &[(String, String)]) -> String {
+    let mut out = said.to_string();
+    for (name, text) in files.iter().filter(|(_, text)| text.contains(WRITTEN_FOR)) {
+        let marks: Vec<Option<&str>> = (text.lines())
+            .scan(None, |at, l| {
+                *at = l.trim_start().strip_prefix(WRITTEN_FOR).or(*at);
+                Some(*at)
+            })
+            .collect();
+        let mut from = 0;
+        while let Some(k) = out[from..].find(&format!("{name}:")).map(|k| from + k) {
+            let (start, rest) = (k, &out[k + name.len() + 1..]);
+            let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            let line: usize = rest[..digits].parse().unwrap_or(0);
+            let column = match rest[digits..].strip_prefix(':') {
+                Some(c) => c.len() - c.trim_start_matches(|c: char| c.is_ascii_digit()).len() + 1,
+                None => 0,
+            };
+            let end = k + name.len() + 1 + digits + if column > 1 { column } else { 0 };
+            match line.checked_sub(1).and_then(|l| *marks.get(l)?) {
+                // The path may stand before the name.
+                Some(mark) => {
+                    let start = out[..start].rfind(char::is_whitespace).map_or(0, |i| i + 1);
+                    out.replace_range(start..end, mark);
+                    from = start + mark.len();
+                }
+                None => from = end,
+            }
+        }
+    }
+    out
+}
+
+/// The hash of the object, of every file the dependency file `deps` lists for it and of those the
+/// project keeps. A relative path starts at `dir`.
+fn read_sum(dir: &Path, deps: &Path, object: &Path, kept: &[(String, String)]) -> Option<String> {
     let mut sum = sha256_hex(&std::fs::read(object).ok()?);
     let text = std::fs::read_to_string(deps).ok()?;
-    let (_, files) = text.split_once("o:")?;
-    // One path per word, a space in it escaped, a line's end after `\`.
-    let files = files.replace("\\\r\n", " ").replace("\\\n", " ");
-    for f in files.replace("\\ ", "\0").split_whitespace() {
-        let f = f.replace('\0', " ").replace("$$", "$");
+    // One path per word, a space in it escaped, and a line goes on after `\`.
+    let text = text.replace("\\\r\n", " ").replace("\\\n", " ");
+    let (_, files) = text.lines().next()?.split_once(": ")?;
+    let listed = files.replace("\\ ", "\0");
+    let listed = (listed.split_whitespace()).map(|f| f.replace('\0', " ").replace("$$", "$"));
+    for f in listed.chain(kept.iter().map(|(_, path)| path.clone())) {
         sum.push('\n');
-        sum.push_str(&sha256_hex(&std::fs::read(f).ok()?));
+        sum.push_str(&sha256_hex(&std::fs::read(dir.join(f)).ok()?));
     }
     Some(sum)
 }
@@ -296,19 +396,26 @@ pub fn wait(request: &[u8]) {
 fn built_in(r: &Row) -> Option<Call> {
     let name = spoken(&r.import);
     (BUILT_IN.iter())
-        .find(|(library, f, _)| r.library == *library && name == *f && of_std(r))
+        .find(|(library, f, _)| r.library == *library && name == *f && of_std(&r.module))
         .map(|(.., call)| *call)
 }
 
 /// Whether `vyrn` and the host of a quick build hold the function that `r` calls.
-pub fn is_built_in(r: &Row) -> bool {
+fn is_built_in(r: &Row) -> bool {
     built_in(r).is_some()
 }
 
-/// Whether a module of std declares `r`.
-fn of_std(r: &Row) -> bool {
+/// The library that a linker has to add to a program which calls `rows`, if any. One of the
+/// project is named before one that std calls for it.
+pub fn to_link(rows: &[Row]) -> Option<&str> {
+    let row = (rows.iter().filter(|r| !is_built_in(r))).min_by_key(|r| of_std(&r.module))?;
+    Some(&row.library)
+}
+
+/// Whether `module` is one of std.
+fn of_std(module: &str) -> bool {
     manifest::std_root().is_some_and(|root| {
-        (r.module.strip_prefix(root.as_str())).is_some_and(|rest| rest.starts_with('/'))
+        (module.strip_prefix(root.as_str())).is_some_and(|rest| rest.starts_with('/'))
     })
 }
 
@@ -328,7 +435,9 @@ impl Loaded {
         if let Some(calls) = held.iter().copied().collect() {
             return Ok(Loaded { calls, locks });
         }
-        let path = Tool::find("clang")?.shared(&build(libraries)?)?;
+        let names = (held.iter().enumerate()).filter(|(_, h)| h.is_none());
+        let names: Vec<String> = names.map(|(k, _)| section::symbol(k)).collect();
+        let path = Tool::find("clang")?.shared(&build(libraries)?, &names)?;
         let lib = system::open(&path)?;
         let calls = (held.into_iter().enumerate())
             .map(|(k, held)| {

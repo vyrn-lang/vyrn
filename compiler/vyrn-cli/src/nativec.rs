@@ -617,8 +617,8 @@ pub fn ready(module: &[u8], foreign: &[vyrn_codegen::foreign::Row]) -> Result<Ve
         include_bytes!(env!("VYRN_READY_HOST")),
         include_bytes!(env!("VYRN_READY_FULL")),
     ];
-    if let Some(row) = foreign.iter().find(|r| !vyrn_cli::foreign::is_built_in(r)) {
-        return Err(format!("the library `{}`", row.library));
+    if let Some(library) = vyrn_cli::foreign::to_link(foreign) {
+        return Err(format!("the library `{library}`"));
     }
     // The host holds the Mozilla roots alone. A name in the module follows its length.
     let sends = || module.windows(14).any(|w| w == b"\x09vyrn_wait\x03tls");
@@ -627,13 +627,8 @@ pub fn ready(module: &[u8], foreign: &[vyrn_codegen::foreign::Row]) -> Result<Ve
     }
     let threads = vyrn_frontend::par::threads();
     let stack = vyrn_frontend::trap::RUN_STACK_BYTES as u64;
-    vyrn_x64::program::finish(HOSTS, module, threads, stack, |name| {
-        let prefix = vyrn_frontend::trap::PREFIX;
-        format!(
-            "{prefix}{}\n",
-            vyrn_frontend::trap::extern_unavailable(name)
-        )
-    })
+    let missing = vyrn_frontend::trap::extern_unavailable;
+    vyrn_x64::program::finish(HOSTS, module, threads, stack, missing)
 }
 
 /// Writes `bytes` to `path` whole, through a temporary and a rename, so a concurrent build

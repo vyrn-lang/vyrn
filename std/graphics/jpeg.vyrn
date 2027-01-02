@@ -45,7 +45,7 @@ fn unsupported(what: consume String) -> Result<Image, ImageError> {
     return Err(Unsupported { what: what })
 }
 
-/// Where each number of a block lies, in the order of the file: from the corner in a placeszag.
+/// Where each number of a block lies, in the order of the file: from the corner in a zigzag.
 fn order() -> Array<Int64> {
     return [
         0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
