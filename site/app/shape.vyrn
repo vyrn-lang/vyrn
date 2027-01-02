@@ -250,7 +250,11 @@ export type BenchPage = {
     export history: Line,
     export engines: Array<Engine>,
     export groups: Array<BenchGroup>,
+    export server: BenchServer,
 }
+
+/// The web server's section. Its numbers, and how many connections asked, are in the record.
+export type BenchServer = { export id: Line, export name: Line, export intro: Line }
 
 export type Engine = { export key: Line, export name: Line, export tone: Line }
 

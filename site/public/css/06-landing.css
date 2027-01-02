@@ -124,6 +124,10 @@
 .progrow .bcause { margin: var(--s2) 0 0; max-width: 88ch; color: var(--n2); font: var(--t-meta)/1.6 var(--sans); }
 .progrow .bcause b { color: var(--ink); font-weight: 600; }
 .page.benchpage > * { grid-column: 1 / 13; }
+.barsets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: var(--s3); margin: var(--s2) 0; }
+.barsets h4 { margin: 0 0 var(--s1); font: 600 var(--t-cap)/1.45 var(--sans); color: var(--ink); }
+.barsets .pic-bars { grid-template-columns: minmax(0, 1fr); }
+.barsets .pic-bars li { grid-template-columns: 6.6rem minmax(0, 1fr); }
 .page.benchpage .band > p, .page.benchpage .bcause { max-width: none; }
 .benchhero { padding: var(--s4) 0 var(--s3); }
 .benchhero .display { font-size: var(--t-h1); line-height: 1.06; margin: var(--s1) 0 var(--s2); }

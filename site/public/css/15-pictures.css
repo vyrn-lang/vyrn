@@ -38,8 +38,8 @@ pre.code:has(> .marks) { position: relative; }
 .pic-bars .track { display: flex; align-items: center; gap: 6px; }
 .pic-bars i { flex: none; width: calc((100% - 4.2rem) * var(--w)); min-width: 2px; height: 14px; border-radius: 0 4px 4px 0; background: color-mix(in oklab, var(--n2) 55%, transparent); }
 .pic-bars b { font-weight: 400; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pic-bars .best i { background: var(--accent); }
-.pic-bars .best b, .pic-bars .best > span:first-child { font-weight: 600; color: var(--ink); }
+.pic-bars :is(.best, .own) i { background: var(--accent); }
+.pic-bars :is(.best, .own) :is(b, span:first-child) { font-weight: 600; color: var(--ink); }
 
 /* Time runs down: a row for each step, a column for each value. */
 .pic-lives { display: grid; grid-template-columns: minmax(0, 1fr) repeat(var(--n), minmax(4.4rem, 8rem)); grid-auto-rows: minmax(46px, auto); column-gap: var(--s2); }

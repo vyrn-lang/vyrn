@@ -2,7 +2,11 @@
 import { Head } from "std/web/pages"
 import { pageHeadOf } from "../nav"
 import { Tab } from "std/components"
-import { Panel, sections, benchMachine, benchRuns, envRows, run1File, run1Href } from "../bench"
+import {
+    Chart, Panel, sections, served, benchMachine, benchRuns, envRows, run1File, run1Href,
+} from "../bench"
+import { Markup, TrustedMarkup } from "std/html"
+import { barsOf } from "../pictures"
 
 export fn head() -> Head {
     return pageHeadOf("/benchmarks")
@@ -15,13 +19,17 @@ fn programTabs(panels: Array<Panel>) -> Array<Tab> {
     }
     return out
 }
+
+fn barsIn(c: Chart) -> Markup {
+    return TrustedMarkup(barsOf(c.bars))
+}
 </script>
 
 <template>
 <main class="page benchpage">
     <section class="hero benchhero">
         <h1 class="display">Benchmarks</h1>
-        <p class="lede">The Benchmarks Game programs in Vyrn, C, Rust and JavaScript, run on one machine.</p>
+        <p class="lede">Programs and a web server in Vyrn, C, Rust, Go and JavaScript, run on one machine.</p>
         <p class="pkgmeta">{{ benchMachine() }} · p50 and p99 of {{ benchRuns() }} runs</p>
     </section>
 
@@ -43,15 +51,29 @@ fn programTabs(panels: Array<Panel>) -> Array<Tab> {
                 <span class="bverdict">{{ p.ratio }} {{ p.base }} · {{ p.verdict }}</span>
             </header>
             <div><LaneChart :lanes="p.lanes" :label='"Time to an answer for " + p.name + ", fastest first"' :tail="true"/></div>
+            <div class="barsets" v-if="p.steps.length > 0">
+                <div v-for="c in p.steps" :key="c.id"><h4>{{ c.label }}</h4><div v-html="barsIn(c)"></div></div>
+            </div>
+            <p class="bcause" v-if="p.note.byteLength > 0">{{ p.note }}.</p>
             <p class="bcause" v-if="p.cause.byteLength > 0"><b>{{ p.label }}</b> — {{ p.cause }}</p>
         </TabPane>
         </Tabs>
     </section>
 
+    <section class="band" :id="served().about.id">
+        <h2>{{ served().about.name }}</h2>
+        <p>{{ served().about.intro }} {{ served().load }}</p>
+        <p>Sources: <span v-for="s in served().sources" :key="s.name"><a :href="s.href" rel="noreferrer">{{ s.name }}</a> </span></p>
+        <div class="barsets">
+            <div v-for="c in served().charts" :key="c.id"><h4>{{ c.label }}</h4><div v-html="barsIn(c)"></div></div>
+        </div>
+    </section>
+
     <section class="band" id="method">
         <h2>Method</h2>
         <ul>
-            <li>Plain C11, safe standard-library Rust, plain JavaScript under node and bun. No hand-written vector code and no threads.</li>
+            <li>Plain C11, safe standard-library Rust, Go with its standard library, and plain JavaScript under node and bun. Only “vector matrices” uses vector types, and only “all cores” and the Go web server use more than one core.</li>
+            <li>Vyrn native is the release build, whose machine code Vyrn writes itself. Vyrn clang is the same program from <code>vyrn build --clang</code>. Records before 2027 built Vyrn native with clang.</li>
             <li>Vyrn wasm-opt is the WebAssembly build after <code>wasm-opt -O3</code>; plain Vyrn wasm is the module as the compiler writes it.</li>
             <li>All engines of a program print the same bytes. {{ benchRuns() }} runs per engine at its own defaults; p50 and p99 by nearest rank.</li>
             <li>Build time and build peak memory are medians of three builds. Output is the shipped file: the executable, the <code>.wasm</code> module, or the source for node and bun.</li>

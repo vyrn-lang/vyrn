@@ -2,7 +2,7 @@
 import { von } from "std/content"
 import { document } from von("../bench.von")
 import { Amount } from "./pictures"
-import { BenchGroup, BenchProgram, Engine, Line } from "./shape"
+import { BenchGroup, BenchProgram, BenchServer, Engine, Line } from "./shape"
 import { ghBlob, openHref } from "./github"
 import { assert, assertEq, panic } from "std/assert"
 import { readFile } from "std/files"
@@ -20,6 +20,11 @@ export type Measure = {
     makePeakBytes: Int64,
     gzBytes: Int64,
     artifactBytes: Int64,
+    /// The steps of a program that times its own, in nanoseconds: the median, the slowest
+    /// in a thousand and the slowest. -1 for any other program.
+    steps: Array<Int64>,
+    /// The file in the repository that the program starts in.
+    source: String,
 }
 
 /// `about` is the program's row in the data.
@@ -69,6 +74,10 @@ export type Panel = {
     verdict: String,
     page: String,
     lanes: Array<Lane>,
+    /// The charts of a program that times its own steps.
+    steps: Array<Chart>,
+    /// What N is, and what the reader has to know about the program.
+    note: String,
     spark: Spark,
 }
 
@@ -283,6 +292,8 @@ fn loadCells() {
                 makePeakBytes: wholeOf(scalarAt(cell, "          ", "make_peak_bytes")),
                 gzBytes: wholeOf(scalarAt(cell, "          ", "gz_bytes")),
                 artifactBytes: wholeOf(scalarAt(cell, "          ", "artifact_bytes")),
+                steps: stepKeys().map(k -> wholeOf(scalarAt(cell, "          ", k))),
+                source: textAt(cell, "          ", "source"),
             })
         }
     }
@@ -307,7 +318,13 @@ fn cellOf(program: String, contestant: String) -> Measure {
         makePeakBytes: 0 - 1,
         gzBytes: 0 - 1,
         artifactBytes: 0 - 1,
+        steps: [],
+        source: "",
     }
+}
+
+fn stepKeys() -> Array<String> {
+    return ["step_p50_ns", "step_p999_ns", "step_max_ns"]
 }
 
 fn p50Of(program: String, contestant: String) -> Int64 {
@@ -454,12 +471,12 @@ export fn lanesFor(program: String) -> Array<Lane> {
     return lanesOf(ms, true)
 }
 
-/// The programs the front page adds up: the first group, which every engine runs.
+/// The programs the front page adds up: the first group.
 export fn front() -> BenchGroup {
     return document().groups[0]
 }
 
-/// Each engine summed over the front page's programs: its builds, one startup, one run at p50 and one artifact per program, and the largest of each peak. A sum of p99s is no percentile, so `p99Us` is -1 and the lane has no tail.
+/// Each engine that runs all of the front page's programs, summed over them: its builds, one startup, one run at p50 and one artifact per program, and the largest of each peak. A sum of p99s is no percentile, so `p99Us` is -1 and the lane has no tail.
 fn summed() -> Array<Measure> {
     let mut out: Array<Measure> = []
     for s in document().engines {
@@ -475,6 +492,11 @@ fn summed() -> Array<Measure> {
             makePeakBytes: 0 - 1,
             gzBytes: 0,
             artifactBytes: 0,
+            steps: [],
+            source: "",
+        }
+        if !front().programs.all(p -> p50Of(p.key, s.key) > 0) {
+            continue
         }
         for p in front().programs {
             let c = cellOf(p.key, s.key)
@@ -501,7 +523,7 @@ export fn frontLanes() -> Array<Lane> {
     return lanesOf(summed(), false)
 }
 
-/// A chart of one number per engine, the least first.
+/// A chart of one number per engine, the best first.
 export type Chart = {
     export id: String,
     export label: String,
@@ -681,17 +703,114 @@ fn frontGroups(c: Measure, total: Int64, best: Int64) -> Array<NumGroup> {
     ]
 }
 
+/// An example that also runs as WebAssembly opens in the playground.
 fn srcHref(program: String, engine: String) -> String {
-    if engine == "c" {
-        return ghBlob("bench/harness/c/" + program + ".c")
+    let file = ghBlob(cellOf(program, engine).source)
+    if engine.startsWith("vyrn") && p50Of(program, "vyrn-wasm") > 0 {
+        return openHref(file)
     }
-    if engine == "rust" {
-        return ghBlob("bench/harness/rust/" + program + ".rs")
+    return file
+}
+
+/// A chart of `amounts`, the least first.
+fn chartOf(id: String, label: String, amounts: consume Array<Amount>) -> Chart {
+    return Chart { id: id.copy(), label: label.copy(), note: "", bars: amounts.sortBy(a -> a.size) }
+}
+
+fn amountOf(engine: String, size: Int64, text: consume String) -> Amount {
+    return Amount {
+        label: seriesOf(engine).name.copy(),
+        size: recorded(size, engine),
+        text: text,
+        own: engine == "vyrn-native",
     }
-    if engine == "js" || engine == "bun" {
-        return ghBlob("bench/harness/js/" + program + ".js")
+}
+
+/// A short time: `850 ns`, `12.3 \u{b5}s`, then as a run's.
+fn shortOf(ns: Int64) -> String {
+    if ns < 1000 {
+        return "\{ns} ns"
     }
-    return openHref(ghBlob("examples/" + program + ".vyrn"))
+    if ns < 1000000 {
+        return tenthsText((ns + 50) / 100) + " \u{b5}s"
+    }
+    return msOf((ns + 500) / 1000)
+}
+
+/// How long the steps of a program took that times them, or nothing for another program.
+fn stepCharts(program: String) -> Array<Chart> {
+    let mut out: Array<Chart> = []
+    let labels = ["Median step", "Slowest step in a thousand", "Slowest step"]
+    for i in 0..labels.length {
+        let mut bars: Array<Amount> = []
+        for s in document().engines {
+            let steps = cellOf(program, s.key).steps
+            let ns = if i < steps.length { steps[i] } else { 0 - 1 }
+            if ns >= 0 {
+                bars.push(amountOf(s.key, ns, shortOf(ns)))
+            }
+        }
+        if bars.length > 0 {
+            out.push(chartOf(stepKeys()[i], labels[i], bars))
+        }
+    }
+    return out
+}
+
+/// A program of the web server's section and where its source is.
+export type Source = { export name: String, export href: String }
+
+/// The web server's section: `load` says who asked and for how long.
+export type Served = {
+    about: BenchServer,
+    export load: String,
+    export charts: Array<Chart>,
+    export sources: Array<Source>,
+}
+
+export fn served() -> Served {
+    let box = objectAt(recordText(run1File()), "  ", "server")
+    let cells = objectAt(box, "    ", "contestants")
+    let mut rate: Array<Amount> = []
+    let mut late: Array<Amount> = []
+    let mut latest: Array<Amount> = []
+    let mut memory: Array<Amount> = []
+    let mut sources: Array<Source> = []
+    for s in document().engines {
+        let cell = objectAt(cells, "      ", s.key)
+        if cell.byteLength == 0 {
+            continue
+        }
+        let number = (key: String) -> wholeOf(scalarAt(cell, "        ", key))
+        let answers = number("answers_per_s")
+        rate.push(amountOf(s.key, answers, grouped("\{answers}")))
+        late.push(amountOf(s.key, number("answer_p99_ns"), shortOf(number("answer_p99_ns"))))
+        latest.push(amountOf(s.key, number("answer_max_ns"), shortOf(number("answer_max_ns"))))
+        memory.push(amountOf(s.key, number("peak_bytes"), memOf(number("peak_bytes"))))
+        sources.push(Source {
+            name: s.name.copy(),
+            href: ghBlob(textAt(cell, "        ", "source")),
+        })
+    }
+    let asking = grouped(scalarAt(box, "    ", "connections"))
+    let silent = grouped(scalarAt(box, "    ", "silent"))
+    let seconds = scalarAt(box, "    ", "seconds")
+    return Served {
+        about: document().server.copy(),
+        load: "\{asking} connections ask again as soon as they have their answer, for \{seconds} seconds. \{silent} more are open and ask nothing. The program that asks runs on the same machine.",
+        charts: [
+            Chart {
+                id: "server-rate",
+                label: "Answers a second, more is better",
+                note: "",
+                bars: rate.sortBy(a -> 0 - a.size),
+            },
+            chartOf("server-late", "99 of 100 answers took at most", late),
+            chartOf("server-latest", "Slowest answer", latest),
+            chartOf("server-memory", "Peak memory", memory),
+        ],
+        sources: sources,
+    }
 }
 
 /// The engine Vyrn native is held against: Rust, or the fastest engine that is not Vyrn if Rust does not run the program.
@@ -760,6 +879,8 @@ fn axisPanels() -> Array<Panel> {
             verdict: verdictOf(ratio),
             page: p.about.page.copy(),
             lanes: lanes,
+            steps: stepCharts(p.key),
+            note: p.note.copy(),
             spark: sparkOf(p.key),
         })
     }
@@ -913,7 +1034,7 @@ export fn envRows() -> Array<Array<String>> {
     let wasmOpt = objectAt(env, "    ", "wasm_opt")
     let flags = objectAt(env, "    ", "flags")
     // No host row: a machine's name is private.
-    return [
+    let mut rows: Array<Array<String>> = [
         ["Operating system", textAt(env, "    ", "os")],
         [
             "CPU",
@@ -923,6 +1044,7 @@ export fn envRows() -> Array<Array<String>> {
         ["Memory", scalarAt(hw, "      ", "ram_gib") + " GiB"],
         ["clang", textAt(env, "    ", "clang")],
         ["rustc", textAt(env, "    ", "rustc")],
+        ["Go", textAt(env, "    ", "go")],
         ["node", textAt(env, "    ", "node")],
         ["bun", textAt(env, "    ", "bun")],
         ["python", textAt(env, "    ", "python")],
@@ -937,14 +1059,11 @@ export fn envRows() -> Array<Array<String>> {
             textAt(wasmOpt, "      ", "version") + ", sha256 "
                 + textAt(wasmOpt, "      ", "lock_sha256"),
         ],
-        ["C flags", textAt(flags, "      ", "c")],
-        ["Rust flags", textAt(flags, "      ", "rust")],
-        ["JavaScript on node", textAt(flags, "      ", "js")],
-        ["JavaScript on bun", textAt(flags, "      ", "bun")],
-        ["Vyrn native", textAt(flags, "      ", "vyrn-native")],
-        ["Vyrn wasm", textAt(flags, "      ", "vyrn-wasm")],
-        ["Vyrn wasm-opt", textAt(flags, "      ", "vyrn-wasm-opt")],
     ]
+    for s in document().engines {
+        rows.push(["\{s.name}, built with", textAt(flags, "      ", s.key)])
+    }
+    return rows
 }
 
 test "the record still has the shape this reader cuts" {
@@ -1151,7 +1270,7 @@ test "a lane is its build, its startup, the rest of its p50 and its tail to p99"
 
 test "the front page's lanes sum every program, and claim no p99" {
     let lanes = frontLanes()
-    assertEq(lanes.length, 7)
+    assertEq(lanes.length, 8)
     for l in lanes {
         let mut total = 0
         for p in front().programs {
@@ -1182,25 +1301,54 @@ test "a lane's accessible name carries every number its readout shows" {
 
 test "every row points at the program behind it" {
     for p in programs() {
-        assertEq(
-            srcHref(p.key, "c"),
-            "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/c/" + p.key + ".c",
-        )
-        assertEq(
-            srcHref(p.key, "rust"),
-            "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/rust/" + p.key + ".rs",
-        )
-        assertEq(
-            srcHref(p.key, "js"),
-            "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/js/" + p.key + ".js",
-        )
-        assertEq(srcHref(p.key, "bun"), srcHref(p.key, "js"))
-        assertEq(srcHref(p.key, "vyrn-native"), srcHref(p.key, "vyrn-wasm"))
-        assertEq(srcHref(p.key, "vyrn-wasm-opt"), srcHref(p.key, "vyrn-wasm"))
-        assertEq(
-            srcHref(p.key, "vyrn-native"),
-            "/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/" + p.key + ".vyrn",
-        )
+        for l in lanesFor(p.key) {
+            assert(l.href.contains("github.com/vyrn-lang/vyrn/blob/main/"))
+            assert(l.href.contains("/" + p.key + "."))
+            let opens = l.key.startsWith("vyrn")
+                && p50Of(p.key, "vyrn-wasm") > 0
+                && l.href.contains("/examples/")
+            assertEq(l.href.startsWith("/play.html#open="), opens)
+        }
+    }
+    assertEq(
+        srcHref("nbody", "vyrn-native"),
+        "/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/nbody.vyrn",
+    )
+    assertEq(
+        srcHref("nbody", "rust"),
+        "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/rust/nbody.rs",
+    )
+}
+
+test "a program that times its steps shows them, and no other does" {
+    let mut shown: Array<String> = []
+    for p in axisPanels() {
+        if p.steps.length > 0 {
+            shown.push(p.key.copy())
+            for c in p.steps {
+                assertEq(c.bars.length, p.lanes.length)
+            }
+        }
+    }
+    assertEq(String.join(shown, " "), "liveorders")
+    assertEq(shortOf(850), "850 ns")
+    assertEq(shortOf(12340), "12.3 \u{b5}s")
+    assertEq(shortOf(4560000), "4.6 ms")
+}
+
+test "the web server's section names its load, and its bars run best first" {
+    let s = served()
+    assert(s.load.startsWith("64 connections ask again"))
+    assert(s.load.contains(" 5,000 more are open"))
+    assertEq(s.sources.length, 4)
+    assertEq(s.charts.length, 4)
+    for c in s.charts {
+        assertEq(c.bars.length, s.sources.length)
+        let more = c.id == "server-rate"
+        for i in 1..c.bars.length {
+            let rises = c.bars[i].size >= c.bars[i - 1].size
+            assert(c.bars[i].size == c.bars[i - 1].size || rises != more)
+        }
     }
 }
 

@@ -13,7 +13,9 @@ svg.chart text { font-family: var(--mono); font-size: var(--t-svg); fill: var(--
 .sr-rust { --k: var(--sr-rust); }
 .sr-node { --k: var(--sr-node); }
 .sr-bun { --k: var(--sr-bun); }
+.sr-go { --k: var(--sr-go); }
 .sr-vyrn { --k: var(--sr-vyrn); }
+.sr-vyrnclang { --k: var(--sr-vyrnclang); }
 .sr-wasm { --k: var(--sr-wasm); }
 .sr-wasmopt { --k: var(--sr-wasmopt); }
 

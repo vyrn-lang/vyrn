@@ -1,7 +1,7 @@
 /// The benchmarks page: the record it reads, the engines and the programs, each in the
 /// order the page shows. The front page adds up the first group. A program with nothing to
 /// explain has an empty `cause`.
-import type { BenchGroup, BenchPage, Engine, BenchProgram } from "./app/shape"
+import type { BenchGroup, BenchPage, BenchProgram, BenchServer, Engine } from "./app/shape"
 
 BenchPage {
     record: "bench/results/2026-10-17.json",
@@ -9,9 +9,11 @@ BenchPage {
     engines: [
         Engine { key: "c", name: "C", tone: "sr-c" },
         Engine { key: "rust", name: "Rust", tone: "sr-rust" },
+        Engine { key: "go", name: "Go", tone: "sr-go" },
         Engine { key: "js", name: "node", tone: "sr-node" },
         Engine { key: "bun", name: "bun", tone: "sr-bun" },
         Engine { key: "vyrn-native", name: "Vyrn native", tone: "sr-vyrn" },
+        Engine { key: "vyrn-clang", name: "Vyrn clang", tone: "sr-vyrn sr-vyrnclang" },
         Engine { key: "vyrn-wasm", name: "Vyrn wasm", tone: "sr-vyrn sr-wasm" },
         Engine { key: "vyrn-wasm-opt", name: "Vyrn wasm-opt", tone: "sr-vyrn sr-wasmopt" },
     ],
@@ -95,5 +97,140 @@ BenchPage {
                 },
             ],
         },
+        BenchGroup {
+            id: "everyday",
+            name: "Everyday work",
+            intro: "Nine programs that do common work: caching, sorting, counting, parsing, compressing and searching.",
+            credit: "The tasks come from LangArena by Konstantin Makarchev, under the MIT licence.",
+            source: "https://github.com/kostya/LangArena",
+            programs: [
+                BenchProgram {
+                    key: "brainfuck",
+                    name: "interpreter",
+                    page: "https://github.com/kostya/LangArena/blob/master/rust/src/benchmarks/brainfuck_array.rs",
+                    label: "the loop of an interpreter",
+                    cause: "Vyrn takes less time than C on this program. What Rust's compiler does better in the interpreter's loop is not yet measured.",
+                },
+                BenchProgram {
+                    key: "calculator",
+                    name: "calculator",
+                    page: "https://github.com/kostya/LangArena/blob/master/rust/src/benchmarks/calculator_interpreter.rs",
+                    label: "",
+                    cause: "",
+                },
+                BenchProgram {
+                    key: "graphsearch",
+                    name: "graph search",
+                    page: "https://github.com/kostya/LangArena/blob/master/rust/src/benchmarks/graph_path.rs",
+                    label: "a queue made of two lists",
+                    cause: "The queue is two lists, and each place found moves from one to the other before it is visited. The Rust program's queue is one ring of memory. Most of the rest is the search's own loop.",
+                },
+                BenchProgram {
+                    key: "huffman",
+                    name: "compression",
+                    page: "https://github.com/kostya/LangArena/blob/master/rust/src/benchmarks/compress.rs",
+                    label: "two loops over bits and bytes",
+                    cause: "Nearly all the time is one loop that packs bytes into bits and one that unpacks them. What slows them against Rust is not yet measured.",
+                },
+                BenchProgram {
+                    key: "jsoncoords",
+                    name: "JSON",
+                    page: "https://github.com/kostya/LangArena/blob/master/rust/src/benchmarks/json_generate.rs",
+                    label: "many small steps",
+                    cause: "Writing each number in its shortest form is the largest single cost, at a tenth of the time. The rest is spread over many small steps that read and write text.",
+                },
+                BenchProgram {
+                    key: "lrucache",
+                    name: "cache",
+                    page: "https://github.com/kostya/LangArena/blob/master/rust/src/benchmarks/cache_simulation.rs",
+                    label: "making the keys as text",
+                    cause: "About half of the time goes into making keys and values as text, and a quarter into finding a key in the map.",
+                },
+                BenchProgram {
+                    key: "matmul",
+                    name: "matrices",
+                    page: "https://github.com/kostya/LangArena/blob/master/rust/src/benchmarks/matmul.rs",
+                    label: "a loop with no checks left",
+                    cause: "The inner loop reads no length and checks no index. Where the remaining time against Rust goes is not yet measured.",
+                },
+                BenchProgram {
+                    key: "sorting",
+                    name: "library sort",
+                    page: "https://github.com/kostya/LangArena/blob/master/rust/src/benchmarks/sort_self.rs",
+                    label: "a merge proved to sort",
+                    cause: "The library's sort is a merge whose result is proved sorted, and it moves one element at a time. Rust's sort uses a method chosen for plain numbers.",
+                },
+                BenchProgram {
+                    key: "wordcount",
+                    name: "word count",
+                    page: "https://github.com/kostya/LangArena/blob/master/rust/src/benchmarks/words.rs",
+                    label: "a text of its own for each word",
+                    cause: "Each word is copied into a text of its own before it is counted. The Rust program counts pieces of the input.",
+                },
+            ],
+        },
+        BenchGroup {
+            id: "tasks",
+            name: "Larger tasks",
+            intro: "A file of five million lines, a million orders in memory, a database, a web page, all cores, hashing and vector types.",
+            credit: "They were written for Vyrn; the large file follows the One Billion Row Challenge.",
+            source: "https://github.com/vyrn-lang/vyrn/",
+            programs: [
+                BenchProgram {
+                    key: "measurements",
+                    name: "a large file",
+                    page: "https://github.com/vyrn-lang/vyrn/blob/main/examples/measurements.vyrn",
+                    label: "",
+                    cause: "",
+                },
+                BenchProgram {
+                    key: "liveorders",
+                    name: "full memory",
+                    page: "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/vyrn/liveorders.vyrn",
+                    label: "",
+                    cause: "",
+                },
+                BenchProgram {
+                    key: "sqlorders",
+                    name: "SQLite",
+                    page: "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/vyrn/sqlorders.vyrn",
+                    label: "",
+                    cause: "",
+                },
+                BenchProgram {
+                    key: "itempage",
+                    name: "page from components",
+                    page: "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/vyrn/itempage.vyrn",
+                    label: "",
+                    cause: "",
+                },
+                BenchProgram {
+                    key: "allcores",
+                    name: "all cores",
+                    page: "https://github.com/vyrn-lang/vyrn/blob/main/examples/allcores.vyrn",
+                    label: "",
+                    cause: "",
+                },
+                BenchProgram {
+                    key: "sha256chain",
+                    name: "SHA-256",
+                    page: "https://github.com/vyrn-lang/vyrn/blob/main/examples/sha256chain.vyrn",
+                    label: "",
+                    cause: "",
+                },
+                BenchProgram {
+                    key: "matrixlanes",
+                    name: "vector matrices",
+                    page: "https://github.com/vyrn-lang/vyrn/blob/main/examples/matrixlanes.vyrn",
+                    label: "",
+                    cause: "",
+                },
+            ],
+        },
     ],
+    server: BenchServer {
+        id: "server",
+        name: "Web server",
+        intro: "Each server answers with one item as JSON. Go uses all cores, and the others answer on one thread.",
+    },
 }

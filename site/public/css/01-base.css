@@ -39,8 +39,10 @@
   --sr-rust: var(--amber);
   --sr-node: var(--syn-str);
   --sr-bun: oklch(0.45 0.14 320);
+  --sr-go: oklch(0.45 0.12 255);
   --sr-vyrn: var(--accent);
-  /* Vyrn's other engines: the accent stepped toward the page, as far as the text inside a run keeps its contrast in both themes. */
+  /* Vyrn's other engines: the accent stepped toward the ink for clang and toward the page for wasm, as far as the text inside a run keeps its contrast in both themes. */
+  --sr-vyrnclang: color-mix(in oklab, var(--accent) 80%, var(--ink));
   --sr-wasm: color-mix(in oklab, var(--accent) 85%, var(--paper));
   --sr-wasmopt: color-mix(in oklab, var(--accent) 70%, var(--paper));
   --lane-build: oklch(0.3 0.006 60);
@@ -117,6 +119,7 @@
     --syn-param: oklch(0.82 0.08 10);
     --syn-field: oklch(0.83 0.09 115);
     --sr-bun: oklch(0.78 0.12 320);
+    --sr-go: oklch(0.78 0.1 255);
     --lane-build: oklch(0.5 0.004 60);
     --lane-start: oklch(0.9 0.004 60);
     --syn-com: var(--n1);
@@ -145,6 +148,7 @@
   --syn-param: oklch(0.82 0.08 10);
   --syn-field: oklch(0.83 0.09 115);
   --sr-bun: oklch(0.78 0.12 320);
+  --sr-go: oklch(0.78 0.1 255);
   --lane-build: oklch(0.5 0.004 60);
   --lane-start: oklch(0.9 0.004 60);
   --syn-com: var(--n1);

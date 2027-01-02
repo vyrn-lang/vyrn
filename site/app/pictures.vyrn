@@ -90,7 +90,7 @@ fn barList(bars: Array<Bar>) -> String {
     }))
 }
 
-/// The smallest amount has the accent.
+/// Vyrn's own bars have the accent, or the smallest one where none is Vyrn's.
 fn amountList(bars: Array<Amount>) -> String {
     let mut most = 1
     for bar in bars {
@@ -100,11 +100,12 @@ fn amountList(bars: Array<Amount>) -> String {
     for bar in bars {
         least = min(least, bar.size)
     }
+    let owned = bars.any(bar -> bar.own)
     let mut out = "<ul>"
     for bar in bars {
         let best = if bar.own {
             " class=\"own\""
-        } else if bar.size == least {
+        } else if !owned && bar.size == least {
             " class=\"best\""
         } else {
             ""
