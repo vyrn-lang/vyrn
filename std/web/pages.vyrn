@@ -20,7 +20,7 @@
 /// A page module exports what the `Page` contract below allows. A page with
 /// `[bracket]` segments exports `type Params`, whose field names must equal the
 /// segments; a segment that does not parse as its type is a 404 before user
-/// code runs. The router module exports `route(req: Request) -> Response`,
+/// code runs. A page answers GET and HEAD, and any other method is a 405. The router module exports `route(req: Request) -> Response`,
 /// `type RoutePath` (the regex of every route), and a typed URL helper per
 /// route. A Params mismatch, an unsupported param type or a route collision
 /// fails the load with a report at the page module.
@@ -1487,6 +1487,12 @@ gen fn uiFixedRuntime() -> Code {
         None => true,
     }
 }
+fn uiRouteReads(req: Request) -> Bool {
+    return req.method == "GET" || req.method == "HEAD"
+}
+fn uiRouteNoWrites() -> Response {
+    return Response.text(405, "text/plain", "method not allowed").with("Allow", "GET, HEAD")
+}
 fn uiRouteNotFound() -> Response {
     return uiDocument(404, noHead(), "Not Found", el("main", [], [el("h1", [], [text("404 \u{2014} Not Found")])]))
 }
@@ -1653,16 +1659,17 @@ gen fn uiEmitDynMatch(p: UiPageInfo, k: Int64, n: Int64) -> Code {
         """
 }
 
-/// The reply of page `n` at its own address: the payload when a page that the browser
-/// renders is asked for JSON, else the document.
+/// The reply of page `n` at its own address: a 405 for a request that is no read, the
+/// payload when a page that the browser renders is asked for JSON, else the document.
 gen fn uiPageAnswer(p: UiPageInfo, n: Int64) -> Code {
     let args = join(uiDynArgs(p.dynNames), vyrn", ")
     let shown = vyrn"\{uiNs("uiRender", n)}(\{args})"
-    return if uiClientRenderable(p) {
+    let answer = if uiClientRenderable(p) {
         vyrn"if uiWantsData(req) { \{uiNs("uiRenderData", n)}(\{args}) } else { \{shown} }"
     } else {
         shown
     }
+    return vyrn"if uiRouteReads(req) { \{answer} } else { uiRouteNoWrites() }"
 }
 
 /// `v0, v1, ...`, one per dynamic segment.
@@ -2302,7 +2309,7 @@ gen fn uiEmitRouteFn(pages: Array<UiPageInfo>, anyClientPage: Bool, sheet: Bool)
     let mut body = vyrn""
     if sheet {
         body = vyrn"""
-            if req.method == "GET" && req.path == "/vyx.css" {
+            if uiRouteReads(req) && req.path == "/vyx.css" {
                 let sheet = uiVyxSheet()
                 if sheet != "" {
                     return Response.text(200, "text/css", sheet)
@@ -2320,7 +2327,7 @@ gen fn uiEmitRouteFn(pages: Array<UiPageInfo>, anyClientPage: Bool, sheet: Bool)
             """
     }
     let none = if anyClientPage {
-        vyrn"if uiWantsData(req) { uiDataMiss() } else { uiRouteNotFound() }"
+        vyrn"if uiRouteReads(req) && uiWantsData(req) { uiDataMiss() } else { uiRouteNotFound() }"
     } else {
         vyrn"uiRouteNotFound()"
     }

@@ -1674,3 +1674,43 @@ fn a_soft_navigation_asks_for_the_page_a_reload_shows() {
         ]
     );
 }
+
+/// A page is read: a write to its address is a 405 that runs none of it, and a write
+/// elsewhere is the 404.
+#[test]
+fn a_write_to_a_page_is_a_405() {
+    let out = run_pages(
+        "writes",
+        &[(
+            "[slug].vyx",
+            "<script>\nimport { ParamQuery, paramQuery } from \"std/web/pages\"\n\
+             import { print } from \"std/io\"\nparams { slug: String }\n\
+             type D = { export s: String }\n\
+             export fn data() -> ParamQuery<Params, D> {\n    return paramQuery(fetch)\n}\n\
+             fn fetch(p: Params) -> D {\n    print(\"data of \\{p.slug}\")\n    return D { s: p.slug.copy() }\n}\n\
+             </script>\n<template><main>{{ data.s }}</main></template>\n\
+             <style>main { color: red }</style>\n",
+        )],
+        "import { pages } from \"std/web/pages\"\nimport { route } from pages(\"./pages\")\n\
+         import { Request } from \"std/http\"\nimport { print } from \"std/io\"\n\
+         fn ask(method: String, path: String) {\n\
+         let r = route(Request { method: method.copy(), path: path.copy(), query: \"\", headers: [\"accept\": \"application/json\"], body: [] })\n\
+         print(\"\\{method} \\{path} \\{r.status} \\{r.header(\"Allow\") ?? \"-\"}\")\n}\n\
+         fn main() -> Int64 {\n\
+         for m in [\"GET\", \"HEAD\", \"POST\", \"DELETE\"] {\n ask(m, \"/x\")\n }\n\
+         ask(\"POST\", \"/x/y\")\nask(\"HEAD\", \"/vyx.css\")\nreturn 0\n}\n",
+    );
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            "data of x",
+            "GET /x 200 -",
+            "data of x",
+            "HEAD /x 200 -",
+            "POST /x 405 GET, HEAD",
+            "DELETE /x 405 GET, HEAD",
+            "POST /x/y 404 -",
+            "HEAD /vyx.css 200 -",
+        ]
+    );
+}
