@@ -708,14 +708,11 @@ impl Decoder {
     ) -> Array<Float32> {
         let mut out: Array<Float32> = []
         if bits.take(data, 1) == 0 { return out }
-        let range = if fl.step == 1 {
-            256
-        } else if fl.step == 2 {
-            128
-        } else if fl.step == 3 {
-            86
-        } else {
-            64
+        let range = match fl.step {
+            1 => 256,
+            2 => 128,
+            3 => 86,
+            _ => 64,
         }
         let size = ilog(range - 1)
         let mut ys = [bits.take(data, size), bits.take(data, size)]

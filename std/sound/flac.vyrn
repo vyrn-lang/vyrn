@@ -218,14 +218,15 @@ impl FlacFile {
         for k in 0..h.frames {
             let mut left = a[k]
             let mut right = if h.sides == 0 { left } else { b[k] }
-            if h.sides == 8 {
-                right = left - right
-            } else if h.sides == 9 {
-                left = left + right
-            } else if h.sides == 10 {
-                let twice = left << 1 | right & 1
-                left = (twice + right) >> 1
-                right = (twice - right) >> 1
+            match h.sides {
+                8 => { right = left - right },
+                9 => { left = left + right },
+                10 => {
+                    let twice = left << 1 | right & 1
+                    left = (twice + right) >> 1
+                    right = (twice - right) >> 1
+                },
+                _ => {},
             }
             out[k * 2] = Float32(Float64(left) * scale)
             out[k * 2 + 1] = Float32(Float64(right) * scale)

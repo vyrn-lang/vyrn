@@ -69,12 +69,13 @@ type Format = Wav | Vorbis | Flac | Mp3 | Other
 fn formatOf(file: Array<UInt8>) -> Format {
     if file.length < 4 { return Other }
     let name = readUIntBig<32>(file, 0)
-    if name == 0x52494646 { return Wav }
-    if name == 0x4f676753 { return Vorbis }
-    if name == 0x664c6143 { return Flac }
-    // A tag with the title, or the first frame.
-    if name >> 8 == 0x494433 || name >> 21 == 0x7ff { return Mp3 }
-    return Other
+    return match name {
+        0x52494646 => Wav,
+        0x4f676753 => Vorbis,
+        0x664c6143 => Flac,
+        // A tag with the title, or the first frame.
+        _ => if name >> 8 == 0x494433 || name >> 21 == 0x7ff { Mp3 } else { Other },
+    }
 }
 
 fn unknown() -> NotSound {
