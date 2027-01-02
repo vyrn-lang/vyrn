@@ -337,6 +337,7 @@ gen fn mfSay(row: mf.Row) -> String {
             "`:\{func}` takes `\{name}` as \{wants}, not `\{value}`",
         mf.DuplicateDeclaration(name) =>
             "`$\{name}` is declared twice, or declared after a declaration reads it",
+        mf.DuplicateOption(name) => "the option `\{name}` is written twice",
         mf.DuplicateVariant => "two variants have the same keys",
         mf.Escape => "a backslash escapes only `\\`, `{`, `|` or `}`",
         mf.ExpressionForm => "a placeholder holds a variable, `{$name}` or `{$name :function}`",
@@ -505,14 +506,19 @@ gen fn argNameOk(name: String) -> Bool {
 
 /// The refusal of an option of `use`, if it has one.
 gen fn mfOptions(use: Decl) -> Option<mf.Row> {
+    let mut names: Array<String> = []
     for o in use.opts {
+        if names.includes(o.name) {
+            return Some(mf.DuplicateOption(o.name.copy()))
+        }
+        names.push(o.name.copy())
         let values = optionValues(use.func, o.name)
         if values == "" {
-            let mut names: Array<String> = []
-            for known in optionsOf(use.func) {
-                names.push("`\{known.name}`")
+            let mut known: Array<String> = []
+            for has in optionsOf(use.func) {
+                known.push("`\{has.name}`")
             }
-            return Some(mf.UnknownOption(use.func.copy(), o.name.copy(), String.join(names, ", ")))
+            return Some(mf.UnknownOption(use.func.copy(), o.name.copy(), String.join(known, ", ")))
         }
         if !optionTakes(values, o.value) {
             let wants = if values == "digits" {
@@ -2145,6 +2151,13 @@ test "readMessage refuses what MessageFormat 2 has and std/i18n does not" {
         ).contains("at most the maximum, 2, not `5`"),
     )
     assertEq(argsText("{$n :number minimumFractionDigits=2 maximumFractionDigits=2}"), "n:number:")
+    assert(
+        argsText("{$n :number select=plural select=exact}").contains("`select` is written twice"),
+    )
+    assertEq(
+        argsText(".input {$n :number select=plural}\n{{{$n :number select=exact}}}"),
+        "n:number:",
+    )
     assert(
         argsText("{$n :currency currencyDisplay=name}").contains("one of `narrowSymbol`, `symbol`"),
     )
