@@ -283,7 +283,8 @@ fn written(c: ForeignCall, loaded: Bool) -> String {
     let mut slot = 0
     let mut functions = ""
     let mut lent = ""
-    let mut copied = false
+    // Another thread may be gone or make the next call before the program reads the text.
+    let mut copied = c.waits
     for a in c.args {
         b.arg(a, slot)
         if let Callback(number, args, result) = a {
@@ -463,7 +464,7 @@ fn entry(c: ForeignCall, loaded: Bool, lent: String) -> String {
 }
 
 /// The statement that makes the `call` of `c`, what checks its type, and what hands its result
-/// back. `copied` says whether an argument is a copy, in which a text it answers may lie. `slot`
+/// back. `copied` says whether a text it answers may end with the call. `slot`
 /// follows those of the arguments.
 fn made(c: ForeignCall, call: String, copied: Bool, slot: Int64) -> (String, String, String) {
     let name = named(c.callee)

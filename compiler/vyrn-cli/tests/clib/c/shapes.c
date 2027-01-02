@@ -1,6 +1,7 @@
 #include "shapes.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -102,6 +103,11 @@ double gate_total(const double* xs, size_t n) {
     }
     atomic_store(&gate, false);
     return total(xs, n);
+}
+const char* spelled(int n) {
+    static _Thread_local char text[16];
+    snprintf(text, sizeof text, "%d", n);
+    return text;
 }
 static int64_t (*held)(int64_t);
 void keep(int64_t (*by)(int64_t)) { held = by; }

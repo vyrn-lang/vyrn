@@ -49,3 +49,6 @@ int64_t apart(int64_t (*by)(int64_t));
 /* `gate_total` waits for `open_gate`, which another thread calls. */
 void open_gate(void);
 double gate_total(const double* xs, size_t n);
+
+/* Its text belongs to the thread of the call. */
+const char* spelled(int n);

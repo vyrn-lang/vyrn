@@ -1,13 +1,18 @@
 /// A call of C on another thread, `effects waits`.
 
 import { print } from "std/io"
-import { both, sleep } from "std/task"
+import { both, joinAll, sleep } from "std/task"
 import { Duration } from "std/time/duration"
 
 extern "shapes" fn open_gate()
 extern "shapes" fn gate_total(xs: Array<Float64>) -> Float64 effects waits
 extern "shapes" fn scale(xs: modify Array<Int32>) effects waits
 extern "text" fn strstr(text: String, part: String) -> Option<String> effects waits
+extern "shapes" fn spelled(n: Int32) -> String effects waits
+
+fn spells(n: Int32) -> String {
+    return await spelled(n)
+}
 
 fn opens() -> Int64 {
     await sleep(Duration.millis(1))
@@ -17,10 +22,20 @@ fn opens() -> Int64 {
 }
 
 fn main() -> Int64 {
+    // A thread may make another call before the program reads the text of its last one.
+    let mut all: Array<Task<String>> = []
+    for n in 0..40 { all.push(fork spells(Int32(n))) }
+    let mut right = 0
+    for text in await joinAll(all) {
+        if text == right.toString() { right += 1 }
+    }
+    print("\{right} texts")
     let got = await both(fork gate_total([1.5, 2.5]), fork opens())
     print(got.first)
     let mut xs: Array<Int32> = [1, 2]
     await scale(xs)
-    print("\{xs} \{await strstr("hello world", "wor") ?? "none"} \{await strstr("a", "b") ?? "none"}")
+    print(
+        "\{xs} \{await strstr("hello world", "wor") ?? "none"} \{await strstr("a", "b") ?? "none"}",
+    )
     return 0
 }

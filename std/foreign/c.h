@@ -62,8 +62,7 @@ VYRN_UNUSED static void vyrn_free(void* p, uint64_t count, uint64_t number) {
 }
 
 /* Says at `to` where the text `p` stands, for the module to copy it. With `copied` the text may
-   lie in an argument that ends with the call, so it is a copy that `vyrn_free` frees; 0 if there
-   is no memory for it. */
+   end with the call, so it is a copy that `vyrn_free` frees; 0 if there is no memory for it. */
 VYRN_UNUSED static int vyrn_keep(const char* p, int copied, uint64_t* to) {
     size_t n = strlen(p);
     if (copied && n) {

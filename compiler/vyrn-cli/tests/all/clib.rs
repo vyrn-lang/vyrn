@@ -44,6 +44,7 @@ two 3
 
 /// What `tests/clib/waits.vyrn` prints.
 const WAITS: &str = "\
+40 texts
 another task runs
 4.0
 [2, 4] world none
