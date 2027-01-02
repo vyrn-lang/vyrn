@@ -1,7 +1,7 @@
 import { print } from "std/io"
 import { JsonField, JsonReader, Json, JsonNumber, JNum } from "std/json"
 type U = JsonField | JsonReader
-fn show(u: U) -> String { return match u { JsonField(key, value) => key.copy(), JsonReader(src, n, pos, depth, err) => src.copy() } }
+fn show(u: U) -> String { return match u { JsonField(key, value) => key.copy(), JsonReader(src, n, pos, depth, err, ahead, ends) => src.copy() } }
 fn main() -> Int64 {
     let u: U = JsonField { key: "k", value: JNum(JsonNumber.of(1)) }
     print(show(u))

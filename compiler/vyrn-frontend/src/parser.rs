@@ -1253,6 +1253,8 @@ impl Params {
 
 /// What [`Build::peek`] returns where the next event holds no token.
 static NO_TOKEN: Tok = Tok::Eof;
+/// What [`Build::peek`] returns for a reserved word that names a field.
+static FIELD_NAME: Tok = Tok::Ident(Spelling::Static(""));
 /// What a split leaves of a `>=`.
 static REST_EQ: Tok = Tok::Eq;
 static REST_GE: Tok = Tok::GtEq;
@@ -1438,6 +1440,7 @@ impl<'a> Build<'a> {
             | Event::Rest(i)
             | Event::Tail(i)
             | Event::Word(i)
+            | Event::Name(i)
             | Event::Bound(i)
             | Event::Open(_, i) => &self.toks()[i as usize],
             other => unreachable!("no token at {other:?}"),
@@ -1449,6 +1452,7 @@ impl<'a> Build<'a> {
     fn peek(&self) -> &Tok {
         match self.event() {
             Event::Token(i) | Event::Word(i) | Event::Bound(i) => &self.toks()[i as usize].tok,
+            Event::Name(_) => &FIELD_NAME,
             Event::Rest(i) => match self.toks()[i as usize].tok {
                 Tok::GtEq => &REST_EQ,
                 Tok::ShrEq => &REST_GE,
@@ -1558,6 +1562,7 @@ impl<'a> Build<'a> {
             Some(Event::Token(i) | Event::Word(i) | Event::Bound(i)) => {
                 &self.toks()[*i as usize].tok
             }
+            Some(Event::Name(_)) => &FIELD_NAME,
             _ => &NO_TOKEN,
         }
     }
@@ -1565,10 +1570,15 @@ impl<'a> Build<'a> {
     /// Consumes the next event's token with its payload.
     #[inline]
     fn advance(&mut self) -> Tok {
-        let (Event::Token(i) | Event::Word(i) | Event::Bound(i)) = self.event() else {
-            unreachable!("no token to take at {:?}", self.event())
+        let event = self.event();
+        let (Event::Token(i) | Event::Word(i) | Event::Name(i) | Event::Bound(i)) = event else {
+            unreachable!("no token to take at {event:?}")
         };
         self.at += 1;
+        if let Event::Name(_) = event {
+            let word = self.toks()[i as usize].tok.keyword_text();
+            return Tok::Ident(Spelling::Static(word.expect("a reserved word")));
+        }
         match &mut self.src {
             Src::Read(toks, _) => toks[i as usize].tok.clone(),
             Src::Take(toks, _) => std::mem::replace(&mut toks[i as usize].tok, Tok::Eof),
@@ -1662,6 +1672,7 @@ impl<'a> Build<'a> {
         (events.iter().rev()).find_map(|e| match *e {
             Event::Token(i)
             | Event::Word(i)
+            | Event::Name(i)
             | Event::Bound(i)
             | Event::Rest(i)
             | Event::Tail(i) => Some(&self.toks()[i as usize]),
@@ -1785,7 +1796,9 @@ impl<'a> Build<'a> {
         skips: &[std::ops::Range<usize>],
     ) {
         let start = match self.event() {
-            Event::Token(_) | Event::Word(_) | Event::Open(..) => (self.line(), self.col()),
+            Event::Token(_) | Event::Word(_) | Event::Name(_) | Event::Open(..) => {
+                (self.line(), self.col())
+            }
             _ => (0, 0),
         };
         let doc = self.take_docs();
@@ -1797,7 +1810,7 @@ impl<'a> Build<'a> {
         match self.peek() {
             Tok::Fn => {
                 let skimmed = bodies.len();
-                let mut f = self.function(None, start, skips, bodies);
+                let (mut f, _) = self.function(None, start, skips, bodies);
                 f.is_gen = is_gen;
                 f.doc = doc;
                 f.exported = exported;
@@ -1856,20 +1869,36 @@ impl<'a> Build<'a> {
             _ if self.at_word("extern") && matches!(self.peek_next(), Tok::Str(_)) => {
                 self.at += 1;
                 let library = self.plain_str();
+                let record = matches!(self.peek_nth(2), Tok::Eq);
+                if matches!(self.peek(), Tok::Type) && record {
+                    let mut ds = self.type_decl();
+                    crate::foreign::place(&mut ds[0], library);
+                    annotations.append(&mut ds[0].annotations);
+                    ds[0].annotations = annotations;
+                    ds[0].doc = doc;
+                    ds[0].exported = exported;
+                    ds[0].export_to = export_to;
+                    program.type_decls.extend(ds);
+                    return;
+                }
                 if matches!(self.peek(), Tok::Type) {
                     let line = self.line();
                     self.at += 1;
                     let mut t = crate::foreign::type_decl(self.ident(), line);
-                    t.doc = doc;
+                    (t.doc, t.exported, t.export_to) = (doc, exported, export_to);
                     self.eat_semi();
                     program.type_decls.push(t);
                     return;
+                }
+                if matches!(self.peek(), Tok::Impl) {
+                    return self.foreign_impl(program, library);
                 }
                 // `extern_function` steps over two words, and one stands here.
                 self.at -= 1;
                 let mut f = self.extern_function(false);
                 f.doc = doc;
-                f.foreign = Some(Box::new(crate::foreign::Foreign::new(library, &f.name)));
+                let callee = crate::foreign::Callee::Function(f.name.to_string());
+                f.foreign = Some(Box::new(crate::foreign::Foreign::new(library, callee)));
                 program.functions.push(f);
             }
             _ if self.at_word("extern") => {
@@ -2380,6 +2409,38 @@ impl<'a> Build<'a> {
         self.consts.close(mark);
     }
 
+    /// `impl T { .. }` after `extern "library"`: the functions of a type of `library`.
+    fn foreign_impl(&mut self, program: &mut Program, library: String) {
+        let (line, col) = (self.line(), self.col());
+        self.at += 1;
+        let of = self.ident();
+        let ty = Type::Named(of.as_str().into());
+        self.eat(&Tok::LBrace);
+        loop {
+            let doc = self.take_docs();
+            if self.eat(&Tok::RBrace) {
+                break;
+            }
+            // `intrinsic_function` steps over two words, and one stands here.
+            let line = self.line();
+            self.at -= 1;
+            let mut f = self.intrinsic_function(Some((&ty, &of)));
+            f.line = line;
+            let name = f.name.rsplit('.').next().unwrap_or_default().to_string();
+            let callee = crate::foreign::Callee::Member {
+                of: of.clone(),
+                name,
+            };
+            (f.doc, f.is_intrinsic, f.is_extern) = (doc, false, true);
+            f.foreign = Some(Box::new(crate::foreign::Foreign::new(
+                library.clone(),
+                callee,
+            )));
+            program.functions.push(f);
+        }
+        (program.impls).push(crate::foreign::release(library, of, (line, col)));
+    }
+
     /// The rest of [`Build::impl_block`], after its binder.
     fn impl_members(
         &mut self,
@@ -2397,6 +2458,7 @@ impl<'a> Build<'a> {
                 .map_or_else(|| ty.to_string(), std::borrow::Cow::into_owned);
             let head = Some(((line, col), (self.line(), self.col())));
             self.eat(&Tok::LBrace);
+            let mut places = Vec::new();
             loop {
                 let start = (self.line(), self.col());
                 let doc = self.take_docs();
@@ -2405,8 +2467,8 @@ impl<'a> Build<'a> {
                 }
                 let skimmed = bodies.len();
                 let owner = Some((&ty, key.as_str()));
-                let mut f = match self.at_word("intrinsic") {
-                    true => self.intrinsic_function(owner),
+                let (mut f, place) = match self.at_word("intrinsic") {
+                    true => (self.intrinsic_function(owner), None),
                     false => self.function(owner, start, skips, bodies),
                 };
                 if let Some(b) = bodies.get_mut(skimmed) {
@@ -2418,11 +2480,34 @@ impl<'a> Build<'a> {
                 for (p, bs) in &type_bounds {
                     f.type_bounds.extend(p, bs.iter().cloned());
                 }
+                if place.is_some() {
+                    self.defaults.clear();
+                    places.push(f);
+                    continue;
+                }
                 let claim = claim_of(&mut f);
                 let shorter = self.shorter(&f, bodies.len() > skimmed);
                 program.functions.push(f);
                 program.functions.extend(shorter);
                 program.functions.extend(claim);
+            }
+            if !places.is_empty() {
+                program.impls.push(ImplBlock {
+                    protocol: crate::ast::OWN.to_string(),
+                    type_params,
+                    type_bounds,
+                    ty,
+                    assoc: Vec::new(),
+                    consts: Vec::new(),
+                    methods: Vec::new(),
+                    places,
+                    proofs: Vec::new(),
+                    derived: false,
+                    implied: false,
+                    module: None,
+                    line,
+                    col,
+                });
             }
             return;
         }
@@ -2890,6 +2975,7 @@ impl<'a> Build<'a> {
                     sum: None,
                     limit: None,
                     released: false,
+                    library: None,
                     exported: false,
                     export_to: Default::default(),
                     module: None,
@@ -2916,6 +3002,7 @@ impl<'a> Build<'a> {
                 sum: None,
                 limit: t.limit,
                 released: false,
+                library: None,
                 name,
                 exported: false,
                 export_to: Default::default(),
@@ -3004,7 +3091,11 @@ impl<'a> Build<'a> {
             let ty = b.type_();
             let ty = if lazy { Type::Lazy(Box::new(ty)) } else { ty };
             local.extend(b.rules(false).map(|r| (name.clone(), r)));
-            fields.push(Field { name, ty });
+            fields.push(Field {
+                name,
+                ty,
+                placed: false,
+            });
         });
         if let Some(mut prev) = outer {
             prev.extend(local);
@@ -3330,30 +3421,33 @@ impl<'a> Build<'a> {
         start: (usize, usize),
         skips: &[std::ops::Range<usize>],
         bodies: &mut Vec<SkimmedBody>,
-    ) -> Function {
+    ) -> (Function, Option<Capability>) {
         let line = self.line();
         self.at += 1;
         let col = self.col();
-        let name: Name = match (owner, self.advance()) {
-            (Some((_, key)), Tok::Ident(f)) => owned_name(key, &f).into(),
-            (None, Tok::Ident(f)) => f.into(),
-            (_, other) => unreachable!("the grammar's name is {other:?}"),
+        let Tok::Ident(written) = self.advance() else {
+            unreachable!("the grammar has a name here")
         };
         let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         let params = self.params(owner.map(|(ty, _)| ty));
         let annotations = std::mem::take(&mut self.member_anns);
         // No `-> Type` means Unit.
-        let ret = match self.eat(&Tok::Arrow) {
-            true => self.type_(),
-            false => Type::Unit,
+        let (place, ret) = match self.eat(&Tok::Arrow) {
+            true => (self.result_capability(), self.type_()),
+            false => (None, Type::Unit),
+        };
+        // A projection is found by its receiver's impls, as one of a protocol is.
+        let name: Name = match owner {
+            Some((_, key)) if place.is_none() => owned_name(key, &written).into(),
+            _ => written.into(),
         };
         let (clause_bounds, ret_clause) = self.where_clause();
         let effects = self.effects().unwrap_or_default();
         let body = self.skimmable_block((line, col), start, skips, bodies);
         let proof = self.proof_block();
         self.consts.close(mark);
-        Function {
+        let f = Function {
             name,
             exported: false,
             export_to: Default::default(),
@@ -3381,7 +3475,8 @@ impl<'a> Build<'a> {
             proof,
             annotations,
             rules: None,
-        }
+        };
+        (f, place)
     }
 
     /// The function each call of `f` that leaves arguments out calls
@@ -5496,6 +5591,8 @@ mod tests {
             &["fn(Int64) -> Bool"],
             &["port: 1, host: h"],
             &["n: Array<Int64>, m: read T"],
+            &["n: Int64 = 3"],
+            &["n: Int64, at: Place = here()"],
             &["Some(x) => x"],
             &["A => 1, B => { 2 }"],
         ];
@@ -5532,6 +5629,7 @@ mod tests {
             &["import * as a from ", "(1)"],
             &["Array<", ">"],
             &["", ": ", ""],
+            &["", ": ", " = ", ""],
             &["", " => ", ""],
             &["// ", "\nfn f() {}"],
             &["\"\\{", "}\""],

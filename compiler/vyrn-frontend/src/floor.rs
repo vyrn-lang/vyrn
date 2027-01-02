@@ -35,7 +35,7 @@ pub enum Capability {
     Env,
     /// A host function imported by name: a call to an `extern fn` import.
     Extern,
-    /// A C library: a call to an `extern "library" fn`.
+    /// A foreign library: a call to an `extern "library" fn`.
     Foreign,
     /// An outbound request: `std/fetch`'s host wait.
     Net,
@@ -89,7 +89,7 @@ impl Capability {
             Capability::Args => "it reads the command line",
             Capability::Env => "it reads the environment",
             Capability::Extern => "it imports a host function",
-            Capability::Foreign => "it calls a C library",
+            Capability::Foreign => "it calls a library of another language",
             Capability::Net => "it makes outbound requests",
             Capability::Socket => "it opens a network socket",
             Capability::Process => "it runs programs or takes signals",
@@ -105,7 +105,7 @@ impl Capability {
             Capability::Args => "no command line",
             Capability::Env => "no environment",
             Capability::Extern => "no host to import from",
-            Capability::Foreign => "no C libraries",
+            Capability::Foreign => "no libraries of other languages",
             Capability::Net => "no network",
             Capability::Socket => "no port to listen on",
             Capability::Process => "no other programs",

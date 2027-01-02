@@ -11,44 +11,62 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 // them too, and a second reader of a pin is a second answer.
 pub use vyrn_frontend::hash::sha256_hex;
 use vyrn_frontend::loader::DiskResolver;
-pub use vyrn_frontend::manifest::{cache_dir, pinned_blob, vendor_dir, write_blob, Lock};
+pub use vyrn_frontend::manifest::{cache_dir, pinned_blob, vendor_dir, write_blob, Folder, Lock};
+
+/// `rest`, a specifier after `github:`, as the repository and each ref it may name with the path
+/// after it.
+fn github(rest: &str) -> Result<(&str, Vec<(&str, &str)>), String> {
+    // github:owner/repo@ref/path(.vyrn)
+    let (repo, rest) = rest
+        .split_once('@')
+        .ok_or("github specifier needs `@ref`")?;
+    // The ref and the path share `/`: `feature/2/api/src/x.vyrn` may name
+    // ref `feature` or `feature/2`. `@ref=<ref>/<path>` names the split;
+    // without it every `/` boundary is a candidate ref, shortest first.
+    let refs = match rest.strip_prefix("ref=") {
+        Some(explicit) => vec![explicit.split_once('/').unwrap_or((explicit, ""))],
+        None => (rest.match_indices('/'))
+            .map(|(i, _)| (&rest[..i], &rest[i + 1..]))
+            .chain([(rest, "")])
+            .collect(),
+    };
+    Ok((repo, refs))
+}
+
+/// The commit one of `refs` names in the repository `repo` of GitHub, and the path after it.
+fn resolved<'a>(
+    repo: &str,
+    refs: &[(&'a str, &'a str)],
+    spec: &str,
+) -> Result<(String, &'a str), String> {
+    // Already a commit: immutable, no network.
+    if let Some((r, path)) = refs.first().filter(|(r, _)| is_commit(r)) {
+        return Ok((r.to_string(), path));
+    }
+    let url = format!("https://github.com/{repo}");
+    ls_remote_ref(&url, refs, spec, ls_remote_once)
+}
+
+fn is_commit(r: &str) -> bool {
+    r.len() == 40 && r.bytes().all(|b| b.is_ascii_hexdigit())
+}
 
 /// Turns a remote specifier into an immutable URL. A floating github ref is
 /// pinned to a commit via `git ls-remote`, which uses the network.
 pub fn resolve_to_url(spec: &str) -> Result<String, String> {
     if let Some(rest) = spec.strip_prefix("github:") {
-        // github:owner/repo@ref/path(.vyrn)
-        let at = rest.find('@').ok_or("github specifier needs `@ref`")?;
-        let (owner_repo, rest) = rest.split_at(at);
-        let rest = &rest[1..];
-        // The ref and the path share `/`: `feature/2/api/src/x.vyrn` may name
-        // ref `feature` or `feature/2`. `@ref=<ref>/<path>` names the split;
-        // without it every `/` boundary is a candidate ref, shortest first.
-        let (r, path, candidates) = if let Some(explicit) = rest.strip_prefix("ref=") {
-            let slash = explicit
-                .find('/')
-                .ok_or("`@ref=<ref>/<path>` needs the file path after the ref")?;
-            let (r, path) = (&explicit[..slash], &explicit[slash..]);
-            (r, path, vec![r])
-        } else {
-            let slash = rest.find('/').ok_or("github specifier needs a file path")?;
-            let (r, path) = (&rest[..slash], &rest[slash..]);
-            let candidates: Vec<&str> = rest.match_indices('/').map(|(i, _)| &rest[..i]).collect();
-            (r, path, candidates)
-        };
-        let sha = if r.len() == 40 && r.bytes().all(|b| b.is_ascii_hexdigit()) {
-            // Already a commit: immutable, no network.
-            r.to_string()
-        } else {
-            ls_remote_ref(
-                &format!("https://github.com/{owner_repo}"),
-                &candidates,
-                spec,
-                ls_remote_once,
-            )?
-        };
+        let (repo, mut refs) = github(rest)?;
+        refs.retain(|(_, path)| !path.is_empty());
+        if refs.is_empty() {
+            return Err(match rest.contains("@ref=") {
+                true => "`@ref=<ref>/<path>` needs the file path after the ref",
+                false => "github specifier needs a file path",
+            }
+            .to_string());
+        }
+        let (sha, path) = resolved(repo, &refs, spec)?;
         return Ok(format!(
-            "https://raw.githubusercontent.com/{owner_repo}/{sha}{path}"
+            "https://raw.githubusercontent.com/{repo}/{sha}/{path}"
         ));
     }
     if let Some(rest) = spec.strip_prefix("gist:") {
@@ -76,17 +94,17 @@ pub fn resolve_to_url(spec: &str) -> Result<String, String> {
 /// Exactly one live ref wins; several refuse as ambiguous, because a guess
 /// pins an arbitrary branch; none reports the shortest reading's failure.
 /// `probe` is the network edge, so the choice is testable offline.
-fn ls_remote_ref(
+fn ls_remote_ref<'a>(
     url: &str,
-    candidates: &[&str],
+    candidates: &[(&'a str, &'a str)],
     spec: &str,
     mut probe: impl FnMut(&str, &str) -> Result<String, String>,
-) -> Result<String, String> {
-    let mut live: Vec<(&str, String)> = Vec::new();
+) -> Result<(String, &'a str), String> {
+    let mut live: Vec<(&str, (String, &str))> = Vec::new();
     let mut first_err = String::new();
-    for r in candidates {
+    for (r, path) in candidates {
         match probe(url, r) {
-            Ok(sha) => live.push((r, sha)),
+            Ok(sha) => live.push((r, (sha, path))),
             Err(e) => {
                 if first_err.is_empty() {
                     first_err = e;
@@ -154,6 +172,91 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
         ));
     }
     Ok(out.stdout)
+}
+
+/// Brings the files of the package `spec` ([`manifest::Package`]) to this machine: what `lock`
+/// pins, else what its ref names now, which is then pinned.
+///
+/// The archive is a blob as a module's text is, so the cache, `vyrn vendor` and the hash of the
+/// lock hold for it too.
+pub fn fetch_package(spec: &str, lock: &mut Lock, offline: bool) -> Result<(), String> {
+    let pin = lock.entries.get(spec).cloned();
+    if offline {
+        return Err(format!(
+            "the library `{spec}` is not {}, and this is an offline build",
+            if pin.is_some() {
+                "cached"
+            } else {
+                "in vyrn.lock"
+            }
+        ));
+    }
+    let folder = match &pin {
+        Some((url, _)) => Folder::of_url(url),
+        None => {
+            let rest = spec.strip_prefix("github:").unwrap_or(spec);
+            let (repo, refs) = github(rest)?;
+            let (commit, dir) = resolved(repo, &refs, spec)?;
+            let dir = dir.trim_end_matches('/');
+            Folder::of_url(
+                &format!("https://github.com/{repo}/tree/{commit}/{dir}").trim_end_matches('/'),
+            )
+        }
+    };
+    let folder = folder.ok_or_else(|| format!("`{spec}` names no directory of a repository"))?;
+    let bytes = archive(&folder)?;
+    let got = sha256_hex(&bytes);
+    match pin {
+        Some((url, sha)) if got != sha => {
+            return Err(upstream_changed(spec, &url, &got, &sha, "vyrn update"))
+        }
+        Some(_) => {}
+        None => {
+            lock.entries
+                .insert(spec.to_string(), (folder.url(), got.clone()));
+            lock.dirty = true;
+        }
+    }
+    write_blob(&cache_dir(), &got, &bytes)
+}
+
+/// The files of `folder` as the tar that git writes of them, the same bytes on every host.
+fn archive(folder: &Folder) -> Result<Vec<u8>, String> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let at = std::env::temp_dir().join(format!("vyrn-package-{}-{n}", std::process::id()));
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("--literal-pathspecs")
+            .args(args)
+            // A repository that wants a password is an error, not a question.
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_DIR", &at)
+            .output()
+            .map_err(|e| format!("cannot run git: {e}"))?;
+        match out.status.success() {
+            true => Ok(out.stdout),
+            false => Err(format!(
+                "cannot fetch {}: {}",
+                folder.url(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            )),
+        }
+    };
+    let bytes = (|| {
+        git(&["init", "-q", "--bare"])?;
+        git(&["fetch", "-q", "--depth", "1", &folder.repo, &folder.commit])?;
+        // No setting of this machine changes a line ending or a file's mode.
+        let mut args = vec!["-c", "core.autocrlf=false", "-c", "core.eol=lf"];
+        args.extend(["-c", "tar.umask=0022", "archive", "--format=tar"]);
+        args.push(&folder.commit);
+        if !folder.dir.is_empty() {
+            args.extend(["--", &folder.dir]);
+        }
+        git(&args)
+    })();
+    let _ = std::fs::remove_dir_all(&at);
+    bytes
 }
 
 /// The CLI's module resolver: local paths from disk; remote keys through
@@ -335,7 +438,7 @@ mod tests {
         // One live ref wins, whatever its length.
         let sha = ls_remote_ref(
             url,
-            &["feature", "feature/2"],
+            &[("feature", "2/x.vyrn"), ("feature/2", "x.vyrn")],
             "github:o/r@feature/2/x.vyrn",
             |_, r| match r {
                 "feature/2" => Ok("b".repeat(40)),
@@ -343,11 +446,11 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(sha, "b".repeat(40));
+        assert_eq!(sha, ("b".repeat(40), "x.vyrn"));
         // Two live refs refuse, naming both and the way out.
         let e = ls_remote_ref(
             url,
-            &["feature", "feature/2"],
+            &[("feature", "2/x.vyrn"), ("feature/2", "x.vyrn")],
             "github:o/r@feature/2/x.vyrn",
             |_, _| Ok("c".repeat(40)),
         )
@@ -356,7 +459,7 @@ mod tests {
         assert!(e.contains("`feature/2`"), "{e}");
         assert!(e.contains("@ref="), "{e}");
         // None lives: the shortest reading's failure is what is reported.
-        let e = ls_remote_ref(url, &["main", "main/dev"], "spec", |_, r| {
+        let e = ls_remote_ref(url, &[("main", "dev"), ("main/dev", "")], "spec", |_, r| {
             Err(format!("cannot resolve ref `{r}`"))
         })
         .unwrap_err();

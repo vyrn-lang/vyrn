@@ -21,12 +21,14 @@ void meter_close(meter *m);
 `vyrn.json` gives the library a name and lists its files:
 
 ```json
-"c": {
-    "meter": { "headers": ["meter.h"], "include": ["c"], "sources": ["c/meter.c"] }
+"libraries": {
+    "meter": { "by": "std/foreign/c", "headers": ["meter.h"], "include": ["c"], "sources": ["c/meter.c"] }
 }
 ```
 
-`sources` are C files that are compiled into the program. For a library that is installed on the machine, write `"link": ["sqlite3"]` instead.
+`by` names the module that builds the library, here the one for C. `sources` are C files that are compiled into the program.
+
+For a library that is installed on the machine, write `"link": ["sqlite3"]` instead.
 
 ## Declare its functions {#declare}
 
@@ -49,9 +51,53 @@ extern "meter" fn meter_close(m: meter)
 
 clang compares each declaration with the header. With one argument too many, the program does not build, and the error names the line of the declaration.
 
+## Pass a struct {#structs}
+
+Declare a C struct as a record with the same fields, in the same order:
+
+```vyrn
+extern "meter" type reading = { at: Int64, value: Float64 }
+extern "meter" fn meter_add_all(m: meter, readings: Array<reading>)
+extern "meter" fn meter_last(m: meter) -> reading
+```
+
+C reads the array in place, without a copy. In Vyrn it is an ordinary record: `reading { at: 0, value: 20.5 }` builds one.
+
+clang checks the fields against the header.
+
+## Give C a function {#callbacks}
+
+```vyrn
+extern "meter" fn meter_each(m: meter, see: fn(Float64))
+```
+
+In C, the parameter is a function pointer, `void (*see)(double)`. C can call it until `meter_each` returns:
+
+```vyrn
+meter_each(m, value -> print(value))
+```
+
+If C calls it later, or on another thread, the program ends with a message.
+
+## Let other tasks run {#waits}
+
+A call blocks all tasks until it returns. For a function that takes long, write `effects waits`. The call then runs on another thread, and you `await` it:
+
+```vyrn
+extern "meter" fn meter_scan(from: Int32, to: Int32) -> Float64 effects waits
+
+fn scan() -> Float64 {
+    return await meter_scan(0, 1000)
+}
+```
+
+Calls can then run at the same time. Check in the documentation of the library that it allows this, because the compiler cannot.
+
+Another thread costs about 25 microseconds, so leave short calls as they are.
+
 ## Wrap it in a type {#wrap}
 
-A declaration cannot be exported. The module exports a type instead:
+A function cannot be exported. The module exports a type instead:
 
 ```vyrn
 export type Meter = { at: meter }
@@ -99,9 +145,11 @@ fn main() -> Int64 {
 
 - C code can write outside its memory. Vyrn cannot prevent that.
 - C must not keep a `String` or an array after the call, because Vyrn frees it.
-- A call to C blocks all tasks until it returns.
-- A declaration cannot take a function or a struct. Write a small C function for it and add the file to `sources`.
+- A web page has no thread for `effects waits`, so a build for a page refuses it.
+- Calls with `effects waits` can run at the same time. The library must allow it.
 
 A program that calls C needs `clang` to build and to run with `vyrn run`. It cannot be built for WebAssembly.
+
+For a library in Rust, see [Rust crates](/guide/rust-crates.html).
 
 A dependency can only use C if your own `vyrn.json` allows it. See [Projects and dependencies](/tooling/projects.html#c).

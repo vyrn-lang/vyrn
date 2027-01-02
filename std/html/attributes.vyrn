@@ -27,6 +27,7 @@
 
 import {
     EventHandler, Html, Attr, toHtmlString, Cls, Id, A, On, Key, Empty, Text, Raw, El,
+    attr, cls,
 } from "std/html"
 import { onPlain } from "std/html/events"
 import { assertEq } from "std/assert"
@@ -159,13 +160,24 @@ fn attrName(a: Attr) -> String {
     }
 }
 
+/// What is left of `own` and `a`, which share a name: both for a class, and `a` otherwise.
 fn merged(own: Attr, a: Attr) -> Attr {
-    if let Cls(c) = a {
-        if let Cls(mine) = own {
-            return Cls(if mine == "" { c.copy() } else { mine + " " + c })
-        }
+    if attrName(a) != "class" {
+        return a.copy()
     }
-    return a.copy()
+    let mine = attrValue(own)
+    return Cls(if mine == "" { attrValue(a) } else { mine + " " + attrValue(a) })
+}
+
+/// The value `a` prints, or `""` for an event.
+fn attrValue(a: Attr) -> String {
+    return match a {
+        Cls(v) => v.copy(),
+        Id(v) => v.copy(),
+        A(_, v) => v.copy(),
+        Key(v) => v.copy(),
+        On(_, _) => "",
+    }
 }
 
 type Calm = {}
@@ -234,6 +246,16 @@ test "a caller's class joins, its attribute replaces, and its event adds" {
         )),
     )
     assertEq(toHtmlString(adorn(Text("t"), [Cls("x")])), "t")
+}
+
+test "a class joins in each form it has" {
+    let forms: Array<fn(String) -> Attr> = [v -> cls(v.copy()), v -> attr("class", v.copy())]
+    for own in forms {
+        for extra in forms {
+            let out = adorn(El("a", [own("btn")], []), [extra("wide")])
+            assertEq(toHtmlString(out), "<a class=\"btn wide\"></a>")
+        }
+    }
 }
 
 test "the text of a tag goes to each hole, at any depth" {

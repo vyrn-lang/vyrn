@@ -280,6 +280,7 @@ next.age = next.age + 1
 ```
 
 - Compatibility is by shape. A value with more fields fits where fewer are wanted, with no cast; two record types with the same fields are interchangeable. Width applies at the top of a value only: a record inside an array, an `Option`, `Result` or union's record, a `Map`, a function type or another record's field must have the same fields as the one expected. Copy explicitly, for example with `xs.map(..)`.
+- A field may have the name of a keyword, as `type` of a JSON object does: `{ type: String }`, `Accessor { type: "VEC3" }`, `accessor.type` with the word on the line of its dot, and `Accessor { type: kind }` in a pattern. A keyword names nothing else, so a pattern gives such a field another name, and the `where` of the whole record cannot read it. The field's own `where` can, as `value`.
 - A type argument counts even where no field mentions it: a `Handle<Order>` is no `Handle<Person>`, at the top of a value or inside one, as in `Array<Handle<Order>>`. Two arguments with the same fields are interchangeable, so the brand is the argument's shape. A record type with the same fields and no argument fits in either direction, which is how `Handle { .. }` builds a handle of any brand.
 - A record is built by position too: `User("Ada", 36)` is `User { name: "Ada", age: 36 }`, and `Nil` alone builds `type Nil = {}`. A field whose type is one literal, as `kind` is in `type Circle = { kind: "circle", r: Int64 }`, has one value, so either form leaves it out: `Circle(2)`, `Circle { r: 2 }`. `User(name: "Ada", age: 36)` is refused: names go in braces. A variable of the type's name hides it.
 - A field of a `mut` binding is assigned in place.
@@ -437,7 +438,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 }
 ```
 
-- A part of a result clause that passes the function its own name is about the function and not about a value: `fn weigh(x: Float32, w: Float32) -> Float32 where Gpu<Float32>.runs(weigh)` promises that a GPU can run `weigh`. A member writes its type too, `where Gpu<Float32>.runs(Vec.twice)`. The compiler settles such a part while the program compiles, no return checks it, and a caller assumes nothing from it. It stands between the `&&` of the clause beside parts about the result, `where Gpu.runs(larger) && value >= 0`, may use `||` and `!` within itself, and names no parameter and no `value` (`compiler/vyrn-cli/tests/check/a_promise_about_a_function_names_no_value.vyrn`). The function may have `where` clauses and `modify` parameters, but no type parameters, because a generic function is no value. What the called function answers has to follow from constants and from `translates(f, with)` of `std/generator/checked-code`, which is true if the translator `with` accepts `f`; any other answer is refused with ``the `where` clause of `f` hands on the function itself, and no constant decides it``. `Gpu.runs` and `Shader.runs` are such functions of std, and a library writes its own in the same way (`compiler/vyrn-cli/tests/check/a_library_asks_its_own_translator_of_a_function.vyrn`). A broken promise is refused at the function with the translator's reason: ``` `weigh` breaks its `where` clause: a device cannot run `weigh`: it calls `wide` at line 8, which has a result of `Float64`, which no kernel holds ```.
+- A part of a result clause that passes the function its own name is about the function and not about a value: `fn weigh(x: Float32, w: Float32) -> Float32 where Gpu<Float32>.runs(weigh)` promises that a GPU can run `weigh`. A member writes its type too, `where Gpu<Float32>.runs(Vec.twice)`. The compiler settles such a part while the program compiles, no return checks it, and a caller assumes nothing from it. It stands between the `&&` of the clause beside parts about the result, `where Gpu.runs(larger) && value >= 0`, may use `||` and `!` within itself, and names no parameter and no `value` (`compiler/vyrn-cli/tests/check/a_promise_about_a_function_names_no_value.vyrn`). The function may have `where` clauses and `modify` parameters, but no type parameters, because a generic function has a body for each type. What the called function answers has to follow from constants and from `translates(f, with)` of `std/generator/checked-code`, which is true if the translator `with` accepts `f`; any other answer is refused with ``the `where` clause of `f` hands on the function itself, and no constant decides it``. `Gpu.runs` and `Shader.runs` are such functions of std, and a library writes its own in the same way (`compiler/vyrn-cli/tests/check/a_library_asks_its_own_translator_of_a_function.vyrn`). A broken promise is refused at the function with the translator's reason: ``` `weigh` breaks its `where` clause: a device cannot run `weigh`: it calls `wide` at line 8, which has a result of `Float64`, which no kernel holds ```.
 - A result clause of an `intrinsic` or `extern` function may state a frame, `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, where `s` is a `modify` parameter, `k` a parameter and `f` a function of the opaque-atom grammar. It is a conjunct, never under `||` or `!`. A call keeps each atom `f(s, j)` the caller holds where `j` is a literal other than `k`, or where the clause states the atom at `k` with the same truth. A frame without the guard, `forall j: K, f(s, j) == f(old(s), j)`, keeps every key: a call keeps each atom `f(s, j)` the caller holds, whatever `j` is. A body may state that one, and the fact judgment shows it: each write of `s` is a call that keeps every key of it too, or one whose frame keeps each key but its own `k`, where the atom at `k` held before the call and its clause states it after with the same truth, as `m[k] = v` at a key `m` holds; any other write is refused (`compiler/vyrn-cli/tests/check/a_function_that_keeps_every_key_of_its_map.vyrn`). A body's guarded frame is refused, because the prover cannot show it and a `forall` is no run-time check. Any other `forall` is refused, but for the one below.
 - A result clause may state what the result has at each key an argument has, `forall j: K, f(s, j) ==> g(value, j)`, where `s` is a parameter the function does not write and `f` and `g` are functions of the opaque-atom grammar: `Map.map` states `forall j: K, self.has(j) ==> value.has(j)`. A caller that holds `f(s, j)` holds `g` of the result at `j`. A body shows it at each `return` by a call whose clause states it, or by a `for` over every key that ends each turn with `g` of its key; a `break`, a turn that may leave a key out or a later write that may drop one is refused (`compiler/vyrn-cli/tests/check/a_loop_over_every_key_keeps_the_keys.vyrn`). A private function needs no such clause: its callers read what each of its returns shows, and `vyrn why --cost` and the editor print it on the function. So `stamp(redact(users), 7)` has each key of `users` (`examples/keptkeys.vyrn`). `Map.keys` states that every key is an element, `forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)`, a form only an `intrinsic` or `extern` function may state.
 - A `let` with a type may state a clause in the same grammar over `value` and the local names before it: `let mut ys: Array<Person> where sorted<ByAge>(value) = sort<ByAge>(raw)`. It is a promise. Every write of the binding keeps it: the `let`'s value, an assignment, a store into a part, a `push` and a call that modifies it. A comparison is checked after each write unless the compiler proves it, and a failure traps with ``validation failed for the `where` clause of `i` ``. A fact is never checked, so a write that may break it is refused at the write: ``the push on line 8 may break the promise of `ys` on line 6, `sorted<ByAge>(value)` ``. `insertSorted` keeps the order. A comparison over another name, as `let i: Int64 where value < xs.length`, is proven after each write of that name while the binding is read later, and a write the compiler cannot prove it after is refused, because the check would sit on a value the write did not touch: `` `xs` may break the promise of `i` on line 6, which is read later ``. So `xs.push(v)` keeps it, `xs.pop()` is refused while `i` is read after it, and a `pop` after the last read of `i` is accepted.
@@ -953,7 +954,7 @@ The words are the ones a `fn` parameter's bound uses ([Function types](#function
 - A call of a `fn` parameter with no bound of its own counts what every function of that type in the program does. So `fn f(g: fn(Int64) -> Int64, n: Int64) -> Int64 effects trap { return g(n) }` is accepted in one program and refused in another. A bound on `g`, `g: fn(Int64) -> Int64 effects trap`, makes the clause hold in every program, and each call of `f` is then checked against it. A library should state the bound.
 - A generic function is checked at each type the program uses it with, and the first type that does more is reported.
 - A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion. `device` is the effect of work that a GPU does if the program has one, otherwise the CPU. `lane` is the effect of reading what a device holds, as `a[i]` of a `DeviceArray` does. Only a function given to a parameter whose bound has `lane`, as `fill`'s has, and a turn of an `await parallel` loop may have it: `main`, a `test`, an `export extern fn` and the first value of module state may not.
-- A method, an `export extern fn` and a protocol's member take the clause too. An `extern fn` does not.
+- A method, an `export extern fn` and a protocol's member take the clause too. An `extern fn` of the host does not, and one of a library takes `effects waits` alone (C libraries, below).
 - A protocol's member with the clause, `fn score(self) -> Int64 effects pure`, limits the member of every impl. An impl needs no clause of its own, and one it writes may allow less, never more. An impl that does more is refused at its own function: `` `Places.place` has effects of at most `alloc`, `trap`, `unbounded` in every impl, and `Loud.place` also has `write-output` ``.
 - A default argument runs at the call, so its effects are the caller's.
 - The clause is a limit on the body, not a promise a caller reads: a call, and a function value made from the function, have the effects the body has, also where the clause allows more.
@@ -993,6 +994,7 @@ A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }
 - Where the body reads nothing of a record but fields that own no heap (`book.id`, `book.name.byteLength`), it captures those fields and not the record. So a closure that outlives the call may read `book.id` of a parameter or a loop variable, which only lend the record ([capture_field.vyrn](../examples/capture_field.vyrn)). A `String` field owns heap: copy it into a binding first.
 - The body gives the return type where none is expected, as in the binding above or for the `U` of `xs.map(f)`. The `return`s of a block join as the arms of a `match` do.
 - A written type is the expected one, or the lambda is refused: it converts nothing.
+- A function's name is a value too, as in `xs.map(twice)`. A generic function takes its types from the `fn` type expected there, so it is the lambda `x -> twice(x)`: `let f: fn(Int64) -> Int64 = twice` is accepted, and `let f = twice` is refused. A function with a `modify`, a `consume` or a `fn`-typed parameter, or a parameter with a `where` clause, is no such value if it is generic.
 - Module state is not captured: a lambda reads it live.
 - A `fn`-typed parameter is resolved per call site at compile time, and so is one that a lambda captures where the lambda is passed on: `each(n, i -> f(f(i)))` in a function that takes `f` calls `f` directly and makes no function value. A function that passes itself a lambda over its own parameter makes a value of it after the first turn. A stored function value becomes one tagged value per signature, with one case per lambda, so every call is a direct call and no function pointer exists at run time.
 
@@ -1299,6 +1301,7 @@ impl Index for Window {
 // w[2] reads self.data[self.start + 2] in place
 ```
 
+- A type's own `impl` may have projections too, without a protocol. They only read: `fn parts(self) -> read Parts { return self.inner }` in `impl Model` lends the parts, so `m.parts().names[0]` and `for n in m.parts().names` copy nothing, and `inner` stays private. A name that a prelude protocol projects, such as `at`, belongs in an `impl` of that protocol.
 - The body of a projection may read the type parameters of its impl, as `N` in `impl<T, N: UInt32> Index for Ring<T, N>` (`examples/sizedplaces.vyrn`).
 - A projection may return `x.nth(i)`, the element of an array or the key of a `Map` in place, so a container that holds one is walked by `for` without a copy: `fn nth(self, i: Int64) -> read K { return self.items.nth(i) }`. An `nth` that computes its value is no place, and is refused there.
 - The inlined body reads as the module that wrote it: a projection may use private fields and functions of its module, and every module indexes and walks the container.
@@ -1393,7 +1396,7 @@ import { squareOf } from squares()
 
 ### Code quotes
 
-A generator returns `Code`, a value only generation has. `vyrn"..."` and `vyrn"""..."""` are code quotes, legal only in generation. The quote's text is parsed when the generator itself is checked, so a typo in it is a diagnostic in the generator's file. It parses as declarations, statements, an expression, a type, or one item of a record literal, a `match` or a parameter list. A quote holds holes only; logic lives in ordinary functions that return `Code`.
+A generator returns `Code`, a value only generation has. `vyrn"..."` and `vyrn"""..."""` are code quotes, legal only in generation. The quote's text is parsed when the generator itself is checked, so a typo in it is a diagnostic in the generator's file. It parses as declarations, statements, an expression, a type, or one item of a record literal, a `match` or a parameter list, where a parameter may have a default. A quote holds holes only; logic lives in ordinary functions that return `Code`.
 
 ```vyrn
 import { join } from "std/generator/code"
@@ -1488,7 +1491,7 @@ export contract Page {
 
 ## Host interop
 
-`extern fn name(..) -> R` declares a function the WebAssembly host supplies from the `vyrn` import namespace. Only a call crosses the boundary; on a target with no such host, the call traps with ``extern `name` is not available on this target``. An extern has no `effects` clause: its effect is `extern`. The clock and entropy are `intrinsic fn` declarations in `std/time` and `std/random`, so only std reads them.
+`extern fn name(..) -> R` declares a function the WebAssembly host supplies from the `vyrn` import namespace. Only a call crosses the boundary; on a target with no such host, the call traps with ``extern `name` is not available on this target``. Such a function has no `effects` clause: its effect is `extern`. The clock and entropy are `intrinsic fn` declarations in `std/time` and `std/random`, so only std reads them.
 
 `export extern fn name(..) { .. }` is an ordinary function that is also exported to the host, so a browser timer or button can call it. The host may call it while it answers a call of an `extern fn`. So a call of an `extern fn` counts as a write of every module state that an export of the program writes before it first waits: what the caller still reads there needs a `.copy()`.
 
@@ -1500,7 +1503,7 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 
 ### C libraries
 
-`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.json` says what `name` is under its `c` key ([tooling.md](tooling.md), Packages): the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name. The project's entry may take its description `from` the directory of a dependency that has its own C.
+`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.json` says what `name` is under its `libraries` key ([tooling.md](tooling.md), Packages): the module that builds it, `std/foreign/c` for C, and what that module reads, such as the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name. The project's entry may take its description `from` the directory of a dependency that has its own C.
 
 ```vyrn
 extern "sqlite3" type sqlite3
@@ -1517,7 +1520,7 @@ impl Owned for Database {
 }
 ```
 
-The declaration is what the program trusts, so it is never exported: one module holds it and exports functions that call it. `Database` above is such a surface, whose field no other module reads and whose `release` closes it once.
+The declaration is what the program trusts, so a function or a C type is never exported: one module holds it and exports functions that call it. `Database` above is such a surface, whose field no other module reads and whose `release` closes it once. A type whose library ends its values, as Rust does, is different (Rust crates, below).
 
 | In the declaration | In C |
 |---|---|
@@ -1530,14 +1533,67 @@ The declaration is what the program trusts, so it is never exported: one module 
 | `T`, a C type | `T*`, never `NULL` |
 | `Option<T>` | `T*`, and `None` is `NULL` |
 | `modify T`, `modify Option<T>` | `T**` |
+| `R`, a C record (below) | the struct `R`, by value, also as a result |
+| `modify R` | `R*`, read and written |
+| `Array<R>`, `modify Array<R>` | as an array of a number: `const R*` or `R*`, and the number of elements |
+| `fn(A) -> R` (below) | a function pointer `R (*)(A)` |
 | a result `String`, `Array<UInt8>` or an `Option` of one | `const char*`, copied up to its NUL. A `String` must be UTF-8, and `NULL` needs the `Option` |
+
+C has no form for an `Option` of a number, a `Result`, another array as a result or an `extern impl`, and `std/foreign/c` refuses each at its line.
 
 - clang compiles each call against the library's own header and refuses, at the declaration's line, a wrong number of arguments, another pointer type, an integer the parameter or the result cannot hold, and a missing or invented result. It does not tell the elements of an `Array<Int64>` or an `Array<UInt64>`, or what a `modify Int64` points at, from another pointer: C has two 64-bit integers and the declaration does not say which.
 - A program cannot read through a C type, make one, compare two or write one as text or JSON.
 - What stays trusted: C keeps inside the memory it is lent, does not keep it after the call, and a pointer is still open when it is passed.
-- A signature takes no function and no struct by value. A few lines of the project's own C, under `sources`, stand between.
-- A C call holds its thread, so other tasks wait. Its effect is `foreign`: `std/parallel` and a generator refuse it.
-- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it; both need clang, except for the library of `std/gpu`, which `vyrn` holds. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
+- A parameter may be a function: `extern "work" fn fold(n: Int64, by: fn(Int64, Int64) -> Int64) -> Int64`. The library calls it while its own call runs. The function takes numbers, texts, arrays, records and types of the library, and an `Option` only of such a type. It returns a number, a `Bool`, a `String` or nothing. In C it takes no array and returns no `String`, because C does not say how long the one is and who frees the other.
+- What the library lends to such a function is copied into the program's memory first. Numbers and pointers are not. A function the library calls may use the library again, may change module state that the call is not lent, and may not wait: a call that gives one that waits is refused.
+- A function that stops the program (an index out of bounds, `panic`) ends all of it, also in a program that listens, because the library's own functions cannot go on.
+- C may keep a function pointer or call it from another thread, and no declaration shows it. Such a call ends the program with a message. So does a `NULL` for a parameter that is no `Option`.
+- `extern "shapes" type color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }` declares a record that C has too, the struct `color`. Its fields are integers, `Float32`, `Float64`, `Bool`, a fixed array of these, and a C record declared above it. They keep the order they are written in, as in C, so an array of them is C's array and crosses without a copy. clang refuses, at the record's line, a field of another name, type or place and a struct with more fields. In Vyrn it is a record as any other: a literal builds it, its fields are read and written, and `==`, `print`, `toJson` and a map's key take it. Only a module that says `export extern "shapes" type` gives it to others.
+- A C record fits no other record, and no other record fits it, even one with the same fields: a record of Vyrn has its fields in the order that takes the least memory (`compiler/vyrn-cli/tests/check/a_record_of_c_fits_no_other_record.vyrn`). Build the one from the fields of the other.
+- A call holds its thread, so other tasks wait. Its effect is `foreign`: `std/parallel` and a generator refuse it.
+- `extern "work" fn compress(data: Array<UInt8>) -> Int64 effects waits` makes each call on another thread. The call waits, so it is written `await compress(data)`, other tasks run meanwhile, and `both` runs two such calls at once. It costs about 25 microseconds more than a direct call, so it is for a function that takes longer than that.
+- The function that waits keeps what it lends until the call ends: a `modify` argument is written nowhere else, and module state is passed as a `.copy()`. Nothing can stop a library, so a task cancelled during the call ends when the call does, and a program that ends waits for it in `vyrn run`.
+- Such a function takes no function parameter. Calls of one library may then run at the same time, and from different threads. C cannot say whether it allows that, so read its documentation before you write the clause.
+- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it. Both need clang for C. The library of `std/gpu` needs nothing, because `vyrn` holds it. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
+
+### Rust crates
+
+`"by": "std/foreign/rust"` builds a library from Rust crates with Cargo ([tooling.md](tooling.md), Packages). The declarations are those of C, and more has a form:
+
+```vyrn
+export extern "regex" type Regex
+
+extern "regex" impl Regex {
+    fn new(pattern: String) -> Result<Regex, String>
+    fn isMatch(self, text: String) -> Bool
+    fn replaceAll(self, text: String, with: String) -> String
+}
+```
+
+`extern "name" impl T { .. }` declares functions of the type `T` of a library, each without a body: `Regex.new(p)` and `r.isMatch(t)` call Rust's `Regex::new` and `is_match`. It also says that the library ends the values of `T`. So a `Regex` is released as any value that owns memory, Rust's `Drop` runs then, and the module may export the type. `extern "name" impl T {}` says only that.
+
+| In the declaration | In Rust |
+|---|---|
+| a number, `Bool` | the type of that size. `usize` and `isize` are `Int64` or `UInt64`, `char` is `UInt32`, and a value that does not fit ends the program |
+| `String` | `&str` |
+| `Array<T>`, `modify Array<T>` of a number or a record | `&[T]`, `&mut [T]`, read and written in place |
+| `modify` of a number or a record | `&mut T` |
+| `T`, `modify T`, `consume T`, a type of the crate | `&T`, `&mut T`, `T` |
+| a record | the struct, by value |
+| `Option<X>` of a number, a `String` or a type of the crate | `Option` of the same |
+| a result `String` | anything that converts into a `String` |
+| a result `Array<T>` | a `Vec<T>`, a slice, or anything else that gives one `T` after another |
+| a result `Option<X>`, `Result<X, Y>` | the same. `Result<Bool, Y>` is also Rust's `Result<(), Y>`, and a `String` as `Y` is the text of any error |
+
+- A name follows the style of each language: `isMatch` calls `is_match`, and the field `maxSpeed` is `max_speed`. A type keeps its name.
+- rustc compiles each call and refuses, at the declaration's line, a function that is not there, another number of arguments, another type, and a function that wants to keep what it is lent.
+- A result `String` or `Array<T>` is copied once into the program's memory, and Rust frees its own.
+- A record is the crate's struct if one has its name, and otherwise a struct that `std/foreign/rust` writes, which the project's own Rust files call `crate::Name`. Where Rust orders the fields in another way, the record is refused and the message says what to change: `#[repr(C)]`, or the fields in Rust's order.
+- A function parameter is a closure, which fits `impl Fn`, `impl FnMut` and `impl FnOnce`. It may return a `String`. rustc refuses a crate that keeps it or gives it to another thread. A `&dyn Fn` or a `Box<dyn Fn>` needs a line of the project's own Rust, under `sources`.
+- With `effects waits`, rustc refuses, at the declaration's line, a type of the crate that may not cross to another thread, such as one that holds an `Rc`.
+- A panic ends the program with `the Rust function f panicked at`, the place in the crate, its message and the place of the declaration.
+- A crate needs Cargo and a linker: clang, or on Linux and macOS the `cc` that Rust itself needs.
+- What stays trusted is what the crate's own `unsafe` code does.
 
 ## Input and output
 

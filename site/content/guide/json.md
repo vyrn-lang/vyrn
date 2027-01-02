@@ -13,7 +13,7 @@ Records, unions, arrays and maps can be written as JSON and read from it:
 
 1. `type Email` A rule, written as a pattern.
 2. `fromJson<Signup>(text)` Reads the text and checks each field.
-3. `Invalid(issues)` All problems, with the field each one belongs to.
+3. `Invalid(issues)` The problems, with the field each one belongs to.
 4. `toJson(` The value as text.
 
 | Vyrn | JSON |
@@ -24,7 +24,7 @@ Records, unions, arrays and maps can be written as JSON and read from it:
 | a union case with fields | `{"Paid":{"seats":3}}` |
 | a union case without fields | `"Free"` |
 
-Fields of the JSON that the type does not have are ignored.
+Fields of the JSON that the type does not have are ignored. Once a document has 1,000 issues, the remaining elements of its arrays and maps are not checked.
 
 ## A tag inside the object {#tag}
 

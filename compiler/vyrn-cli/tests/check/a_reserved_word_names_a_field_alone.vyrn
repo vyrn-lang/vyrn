@@ -1,0 +1,14 @@
+type Pair = { type: Int64, count: Int64 }
+
+fn given(type: Int64) -> Int64 {
+    return 1
+}
+
+fn taken(p: Pair) -> Int64 {
+    let Pair { type } = p
+    let type = 1
+    let broken = p.
+    return broken
+}
+
+type Ruled = { type: Int64, count: Int64 } where type > count

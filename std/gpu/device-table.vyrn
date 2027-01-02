@@ -2,6 +2,8 @@
 
 export module to "std/gpu", "std/gpu/kernels", "std/parallel/turns"
 
+import { calledAside } from "std/runtime/foreign-work"
+
 /// The words of a table that asks a device's host for a text: whether there is one, its bytes, and
 /// the text, eight bytes to a word, and where it ends.
 let textKnown = 4
@@ -65,10 +67,6 @@ export to "std/gpu/kernels" fn askElement<T>(
     return arrayAsk(xs, work)
 }
 
-/// Calls a function of a C library on a thread of the host and waits for it while the program runs
-/// other tasks. `request` is 24 bytes: the function's address and its two arguments.
-intrinsic fn hostForeign(request: Array<UInt8>) -> Array<UInt8> effects waits
-
 fn asked(what: Int64, how: Int64) -> Array<Int64> {
     let mut work: Array<Int64> = []
     for k in 0..textEnd() {
@@ -84,10 +82,6 @@ export to "std/gpu/kernels", "std/parallel/turns" fn stepped(answer: Array<Int64
     if answer[waitAt] == 0 {
         return false
     }
-    let mut request: Array<UInt8> = []
-    for k in 0..24 {
-        request.push(UInt8(answer[waitAt + k / 8] >> (k % 8 * 8) & 255))
-    }
-    let done = await hostForeign(request)
+    await calledAside(answer, waitAt)
     return true
 }

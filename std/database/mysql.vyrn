@@ -700,12 +700,12 @@ fn greeted(line: modify Line) -> Result<Greeting, SqlError> {
     }
     // The nonce comes in two parts, of 8 and 12 bytes.
     let first = i + 5
-    let mut nonce = b.slice(first, first + 8)
     let can = intAt(b, first + 9, 2) | intAt(b, first + 14, 2) << 16
     let second = first + 27
     if second + 12 > m.end {
         return Err(strange())
     }
+    let mut nonce = b.slice(first, first + 8)
     nonce.append(b.slice(second, second + 12))
     if can & 16777216 == 0 || can & 524288 == 0 {
         return Err(SqlOffline("the server is older than MySQL 5.7 or MariaDB 10.2"))

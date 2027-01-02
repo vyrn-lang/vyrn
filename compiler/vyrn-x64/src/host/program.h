@@ -23,7 +23,7 @@ _Static_assert(offsetof(w2c_prog, w2c_memory.pages) == 24, "PAGES");
 _Static_assert(offsetof(w2c_prog, globals) == 56, "GLOBALS");
 
 /* What the host calls, in the order of `program::ENTRIES`. */
-enum { START, OVERFLOW, WAKE, TRAPPED, MALLOC, TURNS, PAR_ROOM, PAR_RUN, PAR_END, ENTRIES };
+enum { START, STOP, WAKE, TRAPPED, MALLOC, TURNS, PAR_ROOM, PAR_RUN, PAR_END, ENTRIES };
 
 /* The head of the program, as `program::head` writes it. Each place is counted from it. */
 struct program {
@@ -35,6 +35,7 @@ struct program {
     u32 nesting;
     u32 data;
     u32 entries[ENTRIES];  /* 0 for one the program does not have */
+    u32 callbacks;         /* where the places of the functions stand that a library calls */
 };
 
 #ifdef _WIN32
@@ -60,8 +61,8 @@ static const struct program* program(void) {
 static inline void w2c_prog_0x5Fstart(w2c_prog* i) {
     CALL(START, void (*)(w2c_prog*))(i);
 }
-static inline void w2c_prog_0x5F_vyrn_overflow(w2c_prog* i) {
-    CALL(OVERFLOW, void (*)(w2c_prog*))(i);
+static inline void w2c_prog_0x5F_vyrn_stop(w2c_prog* i, guest why) {
+    CALL(STOP, void (*)(w2c_prog*, guest))(i, why);
 }
 static inline void w2c_prog_0x5F_vyrn_wake(w2c_prog* i, u64 id, u32 status, u64 payload) {
     CALL(WAKE, void (*)(w2c_prog*, u64, u32, u64))(i, id, status, payload);
@@ -110,21 +111,22 @@ static int instantiate_worker(w2c_prog* i) {
                            (const unsigned char*)p + p->data);
 }
 
-/* A function only a browser page has: its message, by its place. */
-void vyrn_x64_missing(u32 at) {
-    fputs((const char*)program() + at, stderr);
-    exit(1);
-}
-
 /* What `toolchain::wasi_host_c` defines for a program that uses all of it. */
 #define VYRN_INSTANTIATE(inst) instantiate(inst)
 #define VYRN_INSTANTIATE_WORKER(inst) instantiate_worker(inst)
 #define VYRN_WAKE 1
+#define VYRN_STOPS 1
+static void stop(const char* why);
 #ifdef VYRN_FULL
+#define VYRN_LIBS 1
 #define VYRN_OPS(OP) OP(socket) OP(process) OP(tls) OP(foreign)
-#define VYRN_C 1
+#elif defined(VYRN_LIBS)
+#define VYRN_OPS(OP) OP(socket) OP(process) OP(foreign)
 #else
 #define VYRN_OPS(OP) OP(socket) OP(process)
+#endif
+#ifdef VYRN_LIBS
+#define VYRN_FOREIGN 1
 #endif
 #define VYRN_SOCKET 1
 #define VYRN_PAR 1

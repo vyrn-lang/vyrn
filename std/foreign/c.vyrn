@@ -1,0 +1,639 @@
+/// Builds the C libraries that `vyrn.json` names, and calls their functions.
+///
+/// It writes one C function per call, which includes the library's own headers, and clang
+/// compiles it with flags that make a conversion that loses a value or changes a pointer an
+/// error. So clang holds each declaration to the header, at the declaration's line. It cannot
+/// hold a 64-bit integer that an array lends or a call writes: `long` and `long long` are two
+/// types of one size, and which one the header says is not in the declaration, so that address
+/// crosses as `void*`.
+
+import { readFile } from "std/files"
+import {
+    Always,
+    Answer,
+    answered,
+    Argument,
+    BuildStep,
+    Callback,
+    built,
+    Either,
+    Elements,
+    FloatKind,
+    ForeignCall,
+    ForeignLibrary,
+    ForeignPointer,
+    FreeFunction,
+    inputFolder,
+    KeptElements,
+    KeptText,
+    LentText,
+    Maybe,
+    MaybeScalar,
+    MaybeText,
+    Member,
+    named,
+    Nothing,
+    outputFile,
+    passed,
+    Place,
+    PlaceKind,
+    PointerPlace,
+    RecordKind,
+    refusedAt,
+    refusedLibrary,
+    Returned,
+    ReturnedPointer,
+    Scalar,
+    ScalarKind,
+    Setting,
+    Shape,
+    slots,
+    under,
+    usedFiles,
+    Whole,
+    WrittenFile,
+} from "std/foreign"
+import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
+
+/// Writes the C that calls `lib` and builds it with the library's own sources.
+///
+/// The keys it reads, each an array of strings:
+///
+/// - `headers`: the headers that declare what the program calls, as `#include` takes them
+/// - `sources`: C files compiled into the program
+/// - `include` and `search`: the folders searched for headers and for libraries
+/// - `link`: the system's libraries, as `-l` takes them
+/// - `define`: macros defined before the headers, `NAME` or `NAME=VALUE`
+export gen fn library(lib: ForeignLibrary) -> Translation {
+    let mut search: Array<String> = []
+    let mut headers = ""
+    let mut link: Array<String> = []
+    let mut names: Array<String> = []
+    let mut sources: Array<String> = []
+    for s in lib.settings {
+        match s.name {
+            "headers" => {
+                for h in s.values {
+                    headers = "\{headers}#include \{quoted(h)}\n"
+                }
+            }
+            "sources" => { sources = paths(s) }
+            "include" => {
+                for p in paths(s) {
+                    search.push("-I\{p}")
+                }
+            }
+            "search" => {
+                for p in paths(s) {
+                    link.push("-L\{p}")
+                    if lib.host != "windows" {
+                        link.push("-Wl,-rpath,\{p}")
+                    }
+                }
+            }
+            "link" => { names = s.values.map(l -> "-l\{l}") }
+            "define" => {
+                for d in s.values {
+                    search.push("-D\{d}")
+                }
+            }
+            _ => {
+                return refusedLibrary(
+                    "`\{s.name}` is no key of a C library (headers, sources, include, search, link, define)",
+                )
+            }
+        }
+    }
+    for n in names {
+        link.push(n.copy())
+    }
+    return match readFile("std/foreign/c.h") {
+        Ok(helpers) => steps(lib, search, "\{helpers}\{headers}", sources, link),
+        Err(e) => refusedLibrary("its helpers cannot be read: \{e}"),
+    }
+}
+
+/// Answers the steps that compile the calls of `lib`, whose C begins with `head`, and `sources`.
+fn steps(
+    lib: ForeignLibrary,
+    search: Array<String>,
+    head: String,
+    sources: Array<String>,
+    link: Array<String>,
+) -> Translation {
+    for c in lib.calls {
+        if let Some(why) = foreign(c) {
+            return refusedAt(c.file, c.line, why)
+        }
+    }
+    let calls = String.join(lib.records.map(checked))
+        + String.join(lib.calls.map(c -> written(c, lib.loaded)))
+    let mut each = [
+        compiled(
+            lib.host,
+            joined(search, strict()),
+            inputFolder() + "/calls.c",
+            "\{if lib.loaded { "#define VYRN_LOADED 1\n" } else { "" }}\{head}\{calls}",
+        ),
+    ]
+    for s in sources {
+        each.push(compiled(lib.host, search, s, ""))
+    }
+    return built(each, link)
+}
+
+/// Why C has no function such as `c` declares, if it has none.
+fn foreign(c: ForeignCall) -> Option<String> {
+    let name = named(c.callee)
+    if let FreeFunction(_) = c.callee {} else {
+        return Some(
+            "`extern impl` of `\{name}`: a type of C has no functions of its own. Declare each as an `extern fn`",
+        )
+    }
+    for a in c.args {
+        if let MaybeScalar(_) = a {
+            return Some(
+                "`\{name}` takes an Option of a number, and C has none. Take the number and a Bool",
+            )
+        }
+        if let Callback(_, args, result) = a {
+            if let KeptText = result {
+                return Some(
+                    "`\{name}` calls a function that returns a String, and C does not say who frees it. Return a number",
+                )
+            }
+            for p in args {
+                if let Elements(_, _) = p {
+                    return Some(
+                        "`\{name}` calls a function that takes an array, and C does not say how long it is. Take a foreign type",
+                    )
+                }
+            }
+        }
+    }
+    if let Either(_, _) = c.result {
+        return Some(
+            "`\{name}` returns a Result, and C has none. Return what the C function returns",
+        )
+    }
+    let (back, maybe) = returned(c.result)
+    let array = "`\{name}` returns an array, and C does not say how long it is. Lend it a `modify Array` to fill"
+    let plain = "`\{name}` returns an Option of a value that is no pointer, and C has none"
+    return match back {
+        KeptText => None,
+        ReturnedPointer(_, _) => None,
+        KeptElements(kind) => if isByte(kind) { None } else { Some(array) },
+        Nothing => if maybe { Some(plain) } else { None },
+        Scalar(_) => if maybe { Some(plain) } else { None },
+        Whole(_) => if maybe { Some(plain) } else { None },
+    }
+}
+
+/// The value that `a` hands back, and whether it is an `Option` of it.
+fn returned(a: Answer) -> (Returned, Bool) {
+    return match a {
+        Always(of) => (of.copy(), false),
+        Maybe(of) => (of.copy(), true),
+        Either(ok, _) => (ok.copy(), false),
+    }
+}
+
+fn isByte(kind: PlaceKind) -> Bool {
+    return match kind {
+        IntKind(bits, signed) => bits == 8 && !signed,
+        FloatKind(_) => false,
+        BoolKind => false,
+        RecordKind(_) => false,
+    }
+}
+
+/// The paths of the setting `s`.
+fn paths(s: Setting) -> Array<String> {
+    return s.values.map(p -> under(s.folder, p))
+}
+
+/// The step that compiles `input`, or `text` if that is not empty.
+///
+/// The object is position-independent, so one serves the program and the library `vyrn run` loads.
+fn compiled(host: String, flags: Array<String>, input: String, text: String) -> BuildStep {
+    let here: Array<String> = if host == "windows" { [] } else { ["-fPIC", "-pthread"] }
+    let files = ["-c", "-o", outputFile(), "-MD", "-MT", "o", "-MF", usedFiles(), input.copy()]
+    return BuildStep {
+        tool: "clang",
+        args: joined(joined(["-O2", "-ffp-contract=off"], here), joined(flags, files)),
+        offline: [],
+        files: if text == "" { [] } else { [WrittenFile { name: "calls.c", text: text.copy() }] },
+        kept: [],
+    }
+}
+
+fn joined(a: Array<String>, b: Array<String>) -> Array<String> {
+    let mut out = a.copy()
+    for s in b {
+        out.push(s.copy())
+    }
+    return out
+}
+
+/// What holds a declaration to its header.
+fn strict() -> Array<String> {
+    return [
+        "-std=gnu2x",
+        "-Werror=conversion",
+        "-Werror=sign-conversion",
+        "-Werror=float-conversion",
+        "-Werror=int-conversion",
+        "-Werror=incompatible-pointer-types",
+        "-Werror=incompatible-pointer-types-discards-qualifiers",
+        "-Werror=implicit-function-declaration",
+        "-Wno-pointer-sign",
+    ]
+}
+
+/// Checks that C puts each member of the record `r` where the program has it.
+fn checked(r: Shape) -> String {
+    let at = "#line \{r.line} \{quoted(r.file)}\n"
+    return String.join(r.members.map(m -> at + checkedMember(r.name, m)))
+        + "\{at}_Static_assert(sizeof(\{r.name}) == \{r.size} && _Alignof(\{r.name}) <= 8, \"\{r.name} has other fields in C\");\n"
+}
+
+fn checkedMember(record: String, m: Member) -> String {
+    let at = "((\{record}*)0)->\{m.name}"
+    let (one, count) = if m.count == 0 {
+        (at.copy(), "")
+    } else {
+        ("\{at}[0]", "sizeof(\{at}) / sizeof(\{at}[0]) == \{m.count} && ")
+    }
+    let test = match m.kind {
+        RecordKind(of) => "__builtin_types_compatible_p(__typeof__(\{one}), \{of})",
+        IntKind(bits, signed) => "sizeof(\{one}) == \{bits / 8} && VYRN_IS_INTEGER(\{one}, \{if signed { "1" } else { "0" }})",
+        FloatKind(bits) => "sizeof(\{one}) == \{bits / 8} && VYRN_IS_FLOAT(\{one})",
+        BoolKind => "VYRN_IS_BOOL(\{one})",
+    }
+    return "_Static_assert(__builtin_offsetof(\{record}, \{m.name}) == \{m.at} && \{count}\{test}, \"\{record}.\{m.name} has another type or place in C\");\n"
+}
+
+/// The C of one call as its arguments are read.
+type Body = { name: String, before: String, args: Array<String>, after: String }
+
+/// The function of the call `c`, with the call itself at the declaration's line. `VYRN_AT` ends
+/// what it says with the declaration's place.
+fn written(c: ForeignCall, loaded: Bool) -> String {
+    let mut b = Body { name: named(c.callee), before: "", args: [], after: "" }
+    let mut slot = 0
+    let mut functions = ""
+    let mut lent = ""
+    let mut copied = false
+    for a in c.args {
+        b.arg(a, slot)
+        if let Callback(number, args, result) = a {
+            let of = "\{c.entry}_\{slot}"
+            functions = functions + calledBack(of, b.name, args, result, loaded)
+            b.before = "\{b.before}const struct vyrn_lent o\{slot} = \{of}_lent;\n\{of}_lent = vyrn_lend(s, \{slot}, \{number});\n"
+            b.after = "\{of}_lent = o\{slot};\n\{b.after}"
+            b.args.push("\{of}_call")
+            lent = "\{lent}\{of}_lent.call = 0; "
+        }
+        if let LentText = a { copied = true }
+        if let MaybeText = a { copied = true }
+        slot = slot + slots(a)
+    }
+    let inside = lent != "" && !loaded
+    let call = "\{b.name}(\{String.join(b.args, ", ")})"
+    let (value, check, result) = made(c, call, copied, slot)
+    return """
+        #undef VYRN_AT
+        #define VYRN_AT \{quoted(" (\{c.file}:\{c.line})")}
+        \{functions}VYRN_UNUSED static inline const char* \{c.entry}_call(unsigned char* m, uint64_t* s) {
+        (void)m;
+        (void)s;
+        \{b.before}\{if inside { "vyrn_lent++;\n" } else { "" }}#line \{c.line} \{quoted(c.file)}
+        \{value};
+        \{if inside { "vyrn_lent--;\n" } else { "" }}\{check}\{b.after}\{result}return 0;
+        }
+        \{entry(c, loaded, lent)}
+
+        """
+}
+
+/// The function `of`_call that the library calls for a function of the program. `\{of}_lent` says
+/// which one the running call lends.
+fn calledBack(
+    of: String,
+    name: String,
+    args: Array<Argument>,
+    result: Returned,
+    loaded: Bool,
+) -> String {
+    let mut params: Array<String> = []
+    let mut before = ""
+    let mut types = "void*, uint64_t"
+    let mut given = "l->program, l->at"
+    let mut slots = "0"
+    for i in 0..args.length {
+        let p = "a\{i}"
+        let ty = match args[i] {
+            Scalar(kind) => spelled(kind),
+            LentText => "const char*",
+            Whole(r) => r.copy(),
+            ForeignPointer(t, _, _, _) => "\{t}*",
+            MaybeText => "void*",
+            MaybeScalar(_) => "void*",
+            Place(_) => "void*",
+            Elements(_, _) => "void*",
+            PointerPlace(_, _) => "void*",
+            Callback(_, _, _) => "void*",
+        }
+        params.push("\{ty} \{p}")
+        if let LentText = args[i] { before = before + present(name, p) }
+        if let ForeignPointer(_, maybe, _, _) = args[i] {
+            if !maybe { before = before + present(name, p) }
+        }
+        for (ty, v) in numbersOf(args[i], p) {
+            types = "\{types}, \{ty}"
+            given = "\{given}, (\{ty})\{v}"
+            slots = match ty {
+                "float" => "\{slots}, vyrn_bits32(\{v})",
+                "double" => "\{slots}, vyrn_bits64(\{v})",
+                _ => "\{slots}, (uint64_t)\{v}",
+            }
+        }
+    }
+    let (back, carrier) = match result {
+        Scalar(kind) => (spelled(kind), carried(kind)),
+        Nothing => ("void", "void"),
+        KeptText => ("void", "void"),
+        ReturnedPointer(_, _) => ("void", "void"),
+        Whole(_) => ("void", "void"),
+        KeptElements(_) => ("void", "void"),
+    }
+    let give = if back == "void" { "" } else { "return (\{back})" }
+    let value = match carrier {
+        "void" => "",
+        "float" => "return vyrn_float32(s[0]);",
+        "double" => "return vyrn_float64(s[0]);",
+        _ => "\{give}s[0];",
+    }
+    let call = if loaded {
+        "uint64_t s[] = { \{slots} }; vyrn_back(l, s); \{value}"
+    } else {
+        "\{give}((\{carrier} (*)(\{types}))(uintptr_t)l->call)(\{given});"
+    }
+    return """
+        static _Thread_local struct vyrn_lent \{of}_lent;
+        static \{back} \{of}_call(\{if params.length == 0 { "void" } else { String.join(params, ", ") }}) {
+        const struct vyrn_lent* l = &\{of}_lent;
+        if (!l->call) vyrn_stray("\{name} calls a function of the program after its own call ended, or on another thread" VYRN_AT);
+        \{before}\{call}
+        }
+
+        """
+}
+
+/// Ends the program if the function `name` gives the pointer `p` as NULL to a function of it.
+fn present(name: String, p: String) -> String {
+    return "if (!\{p}) vyrn_leave(\"\{name} gives NULL to a function of the program, whose declaration has no Option\" VYRN_AT);\n"
+}
+
+/// The numbers that the value `p` of C crosses as to a function of the program, each with its type.
+fn numbersOf(a: Argument, p: String) -> Array<(String, String)> {
+    let mut numbers: Array<(String, String)> = []
+    match a {
+        Scalar(kind) => { numbers.push((carried(kind), p.copy())) }
+        LentText => {
+            numbers.push(("uint64_t", "(uint64_t)(uintptr_t)\{p}"))
+            numbers.push(("uint64_t", "(uint64_t)strlen(\{p})"))
+        }
+        Whole(_) => {
+            numbers.push(("uint64_t", "(uint64_t)(uintptr_t)&\{p}"))
+            numbers.push(("uint64_t", "1"))
+            numbers.push(("uint64_t", "sizeof \{p}"))
+        }
+        ForeignPointer(_, _, _, _) => { numbers.push(("uint64_t", "(uint64_t)(uintptr_t)\{p}")) }
+        MaybeText => {}
+        MaybeScalar(_) => {}
+        Place(_) => {}
+        Elements(_, _) => {}
+        PointerPlace(_, _) => {}
+        Callback(_, _, _) => {},
+    }
+    return numbers
+}
+
+/// The C type that `kind` crosses as on the way to a function of the program and back.
+fn carried(kind: ScalarKind) -> String {
+    return match kind {
+        IntKind(bits, _) => if bits == 64 { "uint64_t" } else { "int32_t" },
+        FloatKind(_) => spelled(kind),
+        BoolKind => "int32_t",
+    }
+}
+
+/// The function of `c` that the program calls, which has the shape `std/foreign` says.
+fn entry(c: ForeignCall, loaded: Bool, lent: String) -> String {
+    if loaded && lent != "" {
+        return "VYRN_EXPORT const char* \{c.entry}(unsigned char* m, uint64_t* s) { jmp_buf out; jmp_buf* outer = vyrn_out; vyrn_out = &out; const char* why = \"\"; if (setjmp(out)) { \{lent}} else { why = \{c.entry}_call(m, s); } vyrn_out = outer; return why; }"
+    }
+    if loaded && c.waits {
+        return "VYRN_EXPORT const char* \{c.entry}(unsigned char* m, uint64_t* s) { s[0] = vyrn_later(\{c.entry}_call, m, s, \{passed(c).length}); return s[0] ? 0 : VYRN_MEMORY; }"
+    }
+    if loaded {
+        return "VYRN_EXPORT const char* \{c.entry}(unsigned char* m, uint64_t* s) { return \{c.entry}_call(m, s); }"
+    }
+    let mut params = ""
+    let mut slots: Array<String> = []
+    let all = passed(c)
+    for i in 0..all.length {
+        let bits = all[i]
+        let (ty, slot) = if bits == 0 { ("uint64_t", "a\{i}") } else {
+            (spelled(FloatKind { bits: bits }), "vyrn_bits\{bits}(a\{i})")
+        }
+        params = "\{params}, \{ty} a\{i}"
+        slots.push(slot)
+    }
+    if slots.length == 0 { slots.push("0") }
+    let bits = answered(c)
+    let (ty, back) = if bits == 0 { ("uint64_t", "s[0]") } else {
+        (spelled(FloatKind { bits: bits }), "vyrn_float\{bits}(s[0])")
+    }
+    if c.waits {
+        return "uint64_t \{c.entry}(unsigned char* m\{params}) { uint64_t s[] = { \{String.join(slots, ", ")} }; uint64_t job = vyrn_later(\{c.entry}_call, m, s, \{all.length}); if (!job) vyrn_stop(VYRN_MEMORY); return job; }"
+    }
+    return "\{ty} \{c.entry}(unsigned char* m\{params}) { uint64_t s[] = { \{String.join(slots, ", ")} }; vyrn_made(\{c.entry}_call(m, s)); return \{back}; }"
+}
+
+/// The statement that makes the `call` of `c`, what checks its type, and what hands its result
+/// back. `copied` says whether an argument is a copy, in which a text it answers may lie. `slot`
+/// follows those of the arguments.
+fn made(c: ForeignCall, call: String, copied: Bool, slot: Int64) -> (String, String, String) {
+    let name = named(c.callee)
+    let (back, maybe) = returned(c.result)
+    let missing =
+        "if (!r) return \"\{name} gave NULL, and its declaration has no Option\" VYRN_AT;\n"
+    return match back {
+        Nothing => (
+            call.copy(),
+            "_Static_assert(__builtin_types_compatible_p(__typeof__(\{call}), void), \"\{name} returns a value, and its declaration none\");\n",
+            ""
+        ),
+        Whole(of) => ("*(\{of}*)(m + (size_t)s[\{slot}]) = \{call}", "", ""),
+        ReturnedPointer(of, _) => (
+            "const \{of}* r = \{call}",
+            "",
+            if maybe {
+                "*(uint64_t*)(m + (size_t)s[\{slot}]) = (uint64_t)(uintptr_t)r;\ns[0] = r != 0;\n"
+            } else {
+                "\{missing}s[0] = (uint64_t)(uintptr_t)r;\n"
+            }
+        ),
+        Scalar(kind) => (
+            "\{spelled(kind)} r = \{call}",
+            "",
+            match kind {
+                FloatKind(bits) => "s[0] = vyrn_bits\{bits}(r);\n",
+                IntKind(_, _) => "s[0] = (uint64_t)r;\n",
+                BoolKind => "s[0] = (uint64_t)r;\n",
+            }
+        ),
+        KeptText => text(name, call, copied, maybe, slot),
+        KeptElements(_) => text(name, call, copied, maybe, slot),
+    }
+}
+
+/// `answered` for a text that ends in a NUL.
+fn text(
+    name: String,
+    call: String,
+    copied: Bool,
+    maybe: Bool,
+    slot: Int64,
+) -> (String, String, String) {
+    let missing = if maybe {
+        ""
+    } else {
+        "if (!r) return \"\{name} gave NULL, and its declaration has no Option\" VYRN_AT;\n"
+    }
+    return (
+        "const void* r = \{call}",
+        "_Static_assert(VYRN_IS_TEXT(\{call}), \"\{name} returns no text\");\n",
+        """
+        \{missing}if (r && !vyrn_keep(r, \{if copied { "1" } else { "0" }}, (uint64_t*)(m + (size_t)s[\{slot}]))) return VYRN_MEMORY VYRN_AT;
+        s[0] = r != 0;
+
+        """
+    )
+}
+
+impl Body {
+    /// The C text that refuses an argument with a NUL in it.
+    fn holdsNul(self) -> String {
+        return "\"\{self.name} takes a text that holds a NUL, where C would end it\" VYRN_AT"
+    }
+
+    /// Adds the argument `a`, which begins at slot `s`.
+    fn arg(modify self, a: Argument, s: Int64) {
+        let i = self.args.length
+        let at = "(m + (size_t)s[\{s}])"
+        let (before, arg) = match a {
+            Scalar(kind) => (
+                match kind {
+                    FloatKind(bits) => "\{spelled(kind)} p\{i} = vyrn_float\{bits}(s[\{s}]);\n",
+                    BoolKind => "_Bool p\{i} = s[\{s}] != 0;\n",
+                    IntKind(_, _) => "\{spelled(kind)} p\{i} = (\{spelled(kind)})s[\{s}];\n",
+                },
+                "p\{i}"
+            ),
+            LentText => (
+                """
+                if (memchr(\{at}, 0, (size_t)s[\{s + 1}])) return \{self.holdsNul()};
+                char b\{i}[256];
+                const char* p\{i} __attribute__((cleanup(vyrn_drop_text))) =
+                    vyrn_text(\{at}, s[\{s + 1}], b\{i});
+                if (!p\{i}) return VYRN_MEMORY VYRN_AT;
+
+                """,
+                "p\{i}"
+            ),
+            MaybeText => (
+                """
+                if (memchr(m + (size_t)s[\{s + 1}], 0, (size_t)s[\{s + 2}])) return \{self.holdsNul()};
+                char b\{i}[256];
+                const char* p\{i} __attribute__((cleanup(vyrn_drop_text))) =
+                    s[\{s}] ? vyrn_text(m + (size_t)s[\{s + 1}], s[\{s + 2}], b\{i}) : 0;
+                if (s[\{s}] && !p\{i}) return VYRN_MEMORY VYRN_AT;
+
+                """,
+                "p\{i}"
+            ),
+            MaybeScalar(_) => ("", "0"),
+            Elements(kind, writes) => (
+                """
+                if (s[\{s + 1}] > 0x7fffffff) return VYRN_LONG VYRN_AT;
+                \{array(kind, writes)} p\{i} = (\{array(kind, writes)})\{at};
+                unsigned _BitInt(31) n\{i} = (unsigned _BitInt(31))s[\{s + 1}];
+
+                """,
+                "p\{i}, n\{i}"
+            ),
+            Place(kind) => ("\{lent(kind)}* p\{i} = (\{lent(kind)}*)\{at};\n", "p\{i}"),
+            Whole(of) => ("\{of} p\{i} = *(const \{of}*)\{at};\n", "p\{i}"),
+            ForeignPointer(of, _, _, _) => (
+                "\{of}* p\{i} = (\{of}*)(uintptr_t)s[\{s}];\n",
+                "p\{i}"
+            ),
+            Callback(_, _, _) => ("", ""),
+            PointerPlace(of, _) => (
+                """
+                uint64_t* a\{i} = (uint64_t*)\{at};
+                \{of}* p\{i} = (\{of}*)(uintptr_t)*a\{i};
+
+                """,
+                "&p\{i}"
+            ),
+        }
+        if let PointerPlace(_, maybe) = a {
+            let missing = if maybe {
+                ""
+            } else {
+                "if (!p\{i}) return \"\{self.name} gave NULL, and its declaration has no Option\" VYRN_AT;\n"
+            }
+            self.after = "\{self.after}\{missing}*a\{i} = (uint64_t)(uintptr_t)p\{i};\n"
+        }
+        self.before = self.before + before
+        // `written` writes the function that the library calls.
+        if arg != "" { self.args.push(arg) }
+    }
+}
+
+/// The C type of a scalar.
+fn spelled(kind: ScalarKind) -> String {
+    return match kind {
+        IntKind(bits, signed) => "\{if signed { "" } else { "u" }}int\{bits}_t",
+        FloatKind(bits) => if bits == 64 { "double" } else { "float" },
+        BoolKind => "_Bool",
+    }
+}
+
+/// The C type of a scalar behind an address: `long` or `long long`, if the declaration cannot say.
+fn lent(kind: PlaceKind) -> String {
+    return match kind {
+        RecordKind(of) => of.copy(),
+        IntKind(bits, signed) => if bits == 64 {
+            "void"
+        } else {
+            spelled(IntKind { bits: bits, signed: signed })
+        },
+        FloatKind(bits) => spelled(FloatKind { bits: bits }),
+        BoolKind => spelled(BoolKind {}),
+    }
+}
+
+/// The C type of an array the program lends.
+fn array(kind: PlaceKind, writes: Bool) -> String {
+    return "\{if writes { "" } else { "const " }}\{lent(kind)}*"
+}
+
+/// `s` as a C string literal.
+fn quoted(s: String) -> String {
+    return "\"\{s.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+}

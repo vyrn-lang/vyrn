@@ -4,12 +4,21 @@
 /// ```vyrn
 /// import { print } from "std/io"
 /// import { env } from "std/env"
+/// import { exists } from "std/files"
 /// import { readEnvFile } from "std/dotenv"
 ///
 /// fn main() -> Int64 {
-///     let file: Map<String, String> = match readEnvFile(".env") {
-///         Ok(m) => m,
-///         Err(_) => [:],
+///     let mut file: Map<String, String> = [:]
+///     if exists(".env") {
+///         match readEnvFile(".env") {
+///             Ok(settings) => {
+///                 file = settings
+///             }
+///             Err(why) => {
+///                 print(why)
+///                 return 1
+///             }
+///         }
 ///     }
 ///     let port = file["PORT"] ?? "8080"
 ///     print(env("PORT") ?? port.copy())
@@ -17,10 +26,12 @@
 /// }
 /// ```
 ///
+/// A line ends in `\n`, `\r\n` or `\r`, and in a value it is a `\n`.
+///
 /// A blank line and one that starts with `#` say nothing, and `export` before a
 /// name is skipped. A value ends at the line's end or at a `#` after a blank,
-/// without the blanks around it. In `'..'` it is taken literally, and in
-/// `".."` `\n`, `\r`, `\t`, `\"` and `\\` are escapes; either may span lines. A
+/// without the blanks around it. In `'..'` or in backquotes it is taken literally,
+/// and in `".."` `\n`, `\r`, `\t`, `\"` and `\\` are escapes; each may span lines. A
 /// `$` is a `$`: no value reads another variable. A name set twice has its last
 /// value.
 
@@ -30,6 +41,14 @@ import { readFile } from "std/files"
 /// The variables `text` sets, or a message with the number of the first line that is
 /// wrong.
 export fn parseEnvFile(text: String) -> Result<Map<String, String>, String> {
+    if text.contains("\r") {
+        return parsed(text.replace("\r\n", "\n").replace("\r", "\n"))
+    }
+    return parsed(text)
+}
+
+/// `parseEnvFile` of a text whose lines end in `\n`.
+fn parsed(text: String) -> Result<Map<String, String>, String> {
     let mut out: Map<String, String> = [:]
     // Some editors on Windows start a file with a byte order mark.
     let mut at = if text.startsWith("\u{FEFF}") { 3 } else { 0 }
@@ -43,7 +62,9 @@ export fn parseEnvFile(text: String) -> Result<Map<String, String>, String> {
             if from + 6 < end
                     && (text.slice(from, from + 6) ?? "") == "export"
                     && blank(text[from + 6]) {
-                from = blanks(text, from + 6)
+                // `export = x` sets a variable of that name.
+                let after = blanks(text, from + 6)
+                from = if after < end && text[after] == '=' { from } else { after }
             }
             let mut to = from
             while to < end && text[to] != '=' {
@@ -57,18 +78,17 @@ export fn parseEnvFile(text: String) -> Result<Map<String, String>, String> {
             if v.next < 0 {
                 return Err("line \{start}: the quote is not closed")
             }
-            let rest = blanks(text, v.next)
-            if rest < text.byteLength
-                    && text[rest] != '\n'
-                    && text[rest] != '\r'
-                    && text[rest] != '#' {
-                return Err("line \{start}: text after the closing quote")
-            }
             while at < v.next {
                 if text[at] == '\n' {
                     row = row + 1
                 }
                 at = at + 1
+            }
+            let rest = blanks(text, v.next)
+            if rest < text.byteLength
+                    && text[rest] != '\n'
+                    && text[rest] != '#' {
+                return Err("line \{row}: text after the closing quote")
             }
             out[name] = consume v.text
         }
@@ -94,7 +114,7 @@ type Value = { text: String, next: Int64 }
 
 /// The value that starts at byte `at`.
 fn valueAt(text: String, at: Int64) -> Value {
-    if at < text.byteLength && (text[at] == '\'' || text[at] == '"') {
+    if at < text.byteLength && (text[at] == '\'' || text[at] == '"' || text[at] == '`') {
         return quoted(text, at)
     }
     let end = lineEnd(text, at)
@@ -197,8 +217,19 @@ test "names, values, comments and quotes" {
     )
     assertEq(told("A='x \\n # y' # c\nB=\"q\\\"\\n\\$z\"\nA=2"), "A=[2] B=[q\"\n\\$z]")
     assertEq(told("K=\"one\ntwo\"\nL=3"), "K=[one\ntwo] L=[3]")
+    assertEq(told("export = 1\nexport\tA=2"), "export=[1] A=[2]")
     assertEq(told(""), "")
     assertEq(told("\u{FEFF}A=1"), "A=[1]")
+}
+
+test "a value in backquotes holds both other quotes" {
+    assertEq(told("A=`x \"y\" 'z' \\n` # c\nB=a`b`"), "A=[x \"y\" 'z' \\n] B=[a`b`]")
+    assertEq(told("A=`x"), "line 1: the quote is not closed")
+}
+
+test "every line end ends a line, and is a newline in a value" {
+    assertEq(told("A=1\rB=2\r\nC='x\r\ny'\n\r\nD=\"\\r\""), "A=[1] B=[2] C=[x\ny] D=[\r]")
+    assertEq(told("A=1\r\rB"), "line 3: expected `NAME=value`")
 }
 
 test "a line that sets nothing is refused by its number" {
@@ -206,6 +237,7 @@ test "a line that sets nothing is refused by its number" {
     assertEq(told("1A=1"), "line 1: expected `NAME=value`")
     assertEq(told("A=\"x\ny\"\nB='open\n"), "line 3: the quote is not closed")
     assertEq(told("A='x' y"), "line 1: text after the closing quote")
+    assertEq(told("A='x\n\nx' y"), "line 3: text after the closing quote")
     assert(match readEnvFile("no/such.env") {
         Ok(_) => false,
         Err(_) => true,

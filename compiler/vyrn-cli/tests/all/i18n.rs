@@ -68,7 +68,7 @@ fn emit_gen_shows_the_synthesized_translation_module() {
     assert!(
         src.contains("export type TransKey = String where value =~ \"(")
             && src.contains("home\\\\.title")
-            && src.contains("cart\\\\.items"),
+            && !src.contains("cart\\\\.items"),
         "TransKey finite regex:\n{src}"
     );
 
@@ -78,15 +78,17 @@ fn emit_gen_shows_the_synthesized_translation_module() {
     );
 
     assert!(
-        src.contains("export fn tCartItems<T1: Figures>(count: T1) -> String"),
+        src.contains(
+            "export fn tCartItems<T1: Figures>(count: T1, locale: Locale = locale()) -> String"
+        ),
         "plural fn:\n{src}"
     );
     assert!(
-        src.contains("export fn tGreeting(name: String) -> String"),
+        src.contains("export fn tGreeting(name: String, locale: Locale = locale()) -> String"),
         "string-arg fn:\n{src}"
     );
     assert!(
-        src.contains("export fn tStatus(state: TStatusState) -> String"),
+        src.contains("export fn tStatus(state: TStatusState, locale: Locale = locale()) -> String"),
         "select fn:\n{src}"
     );
 
@@ -105,17 +107,19 @@ fn emit_gen_shows_the_synthesized_translation_module() {
     );
 
     assert!(
-        src.contains("export fn t(key: TransKey) -> String"),
+        src.contains("export fn t(key: TransKey, locale: Locale = locale()) -> String"),
         "t():\n{src}"
     );
 
     // Every key also exports an un-prefixed alias for `import * as t`.
     assert!(
-        src.contains("export fn cartItems<T1: Figures>(count: T1) -> String"),
+        src.contains(
+            "export fn cartItems<T1: Figures>(count: T1, locale: Locale = locale()) -> String"
+        ),
         "un-prefixed plural fn:\n{src}"
     );
     assert!(
-        src.contains("export fn greeting(name: String) -> String"),
+        src.contains("export fn greeting(name: String, locale: Locale = locale()) -> String"),
         "un-prefixed string-arg fn:\n{src}"
     );
 }
@@ -434,7 +438,10 @@ fn a_catalogue_links_beside_a_program_s_own_i18n() {
     let dir = scratch("catalogue");
     write(&dir.join("locales/en.json"), "{ \"hi\": \"hello\" }");
     std::fs::create_dir_all(dir.join("errors")).unwrap();
-    write(&dir.join("errors/en.json"), "{ \"bad\": \"bad {$what}\" }");
+    write(
+        &dir.join("errors/en.json"),
+        "{ \"bad\": \"bad {$locale}\" }",
+    );
     write(
         &dir.join("app.vyrn"),
         "import { i18n, catalogue } from \"std/i18n\"\n\
@@ -513,6 +520,236 @@ fn main() -> Int64 { show() t.setLocale(t.Uk) show() return 0 }
     );
 }
 
+/// Two readers at once each get their own language, and the program's stays.
+#[test]
+fn a_message_that_takes_its_language_shares_it_with_no_task() {
+    let out = printed(
+        "tasks",
+        &[
+            ("en", r#"{ "hi": "Hello, {$name}!" }"#),
+            ("uk", r#"{ "hi": "Вітаю, {$name}!" }"#),
+        ],
+        r#"
+import { sleep, both } from "std/task"
+import { Duration } from "std/time/duration"
+fn answer(who: String, lang: t.Locale) -> String {
+    let before = t.hi(who, locale: lang)
+    await sleep(Duration.millis(10))
+    return "\{before} \{t.hi(who, locale: lang)} \{t.hi(who)}"
+}
+fn main() -> Int64 {
+    let r = await both(fork answer("Ada", t.En), fork answer("Olha", t.Uk))
+    print(r.first)
+    print(r.second)
+    return 0
+}
+"#,
+    );
+    assert_eq!(
+        out.unwrap(),
+        "Hello, Ada! Hello, Ada! Hello, Ada!\nВітаю, Olha! Вітаю, Olha! Hello, Olha!\n"
+    );
+}
+
+/// The language is the last argument of each function of a message, whatever else it
+/// takes and in whichever order a language reads it, and a call without it is as before.
+#[test]
+fn every_function_of_a_message_takes_its_language() {
+    let out = printed(
+        "last",
+        &[
+            (
+                "en",
+                r#"{ "title": "Cart", "gift": "{$from} to {$to}", "tagged": "{#b}{$n :number}{/b} by {$who}{#br/}",
+                    "items": ".input {$count :number} .match $count one {{{$count} item of {$of :integer}}} * {{{$count} items of {$of :integer}}}" }"#,
+            ),
+            (
+                "uk",
+                r#"{ "title": "Кошик", "gift": "для {$to} від {$from}", "tagged": "{$who}:{#br/} {#b}{$n :number}{/b}",
+                    "items": ".input {$count :number} .match $count one {{{$of :integer}: {$count} товар}} few {{{$of :integer}: {$count} товари}} * {{{$of :integer}: {$count} товарів}}" }"#,
+            ),
+        ],
+        r#"
+type Ink = { shown: String }
+impl FromString for Ink { fn fromString(s: consume String) -> Ink { return Ink { shown: s } } }
+fn all(inks: Array<Ink>) -> String { return String.join(inks.map(i -> i.shown.copy()), "") }
+fn bold(inks: Array<Ink>) -> Ink { return Ink { shown: "*" + all(inks) + "*" } }
+fn show(lang: t.Locale) {
+    print(t.title(locale: lang))
+    print(t.tTitle(lang))
+    print(t.t("title", locale: lang))
+    print(t.gift("Ada", "Olha", locale: lang))
+    print(t.gift(to: "Olha", locale: lang, from: "Ada"))
+    print(t.items(3, 1234.0, locale: lang))
+    print(t.tItems(count: UInt8(1), locale: lang, of: 9))
+    print(all(t.tagged(bold, 1234, "Ada", () -> Ink { shown: "/" }, locale: lang)))
+    print(t.taggedText(1234, "Ada", locale: lang))
+}
+fn main() -> Int64 {
+    show(t.En)
+    show(t.Uk)
+    print(t.title() + t.t("title") + t.gift("a", "b"))
+    t.setLocale(t.Uk)
+    print(t.title() + t.t("title") + t.gift("a", "b") + t.title(locale: t.En))
+    return 0
+}
+"#,
+    );
+    assert_eq!(
+        out.unwrap(),
+        "Cart\nCart\nCart\nAda to Olha\nAda to Olha\n3 items of 1,234\n1 item of 9\n*1,234* by Ada/\n1,234 by Ada\n\
+         Кошик\nКошик\nКошик\nдля Olha від Ada\nдля Olha від Ada\n1 234: 3 товари\n9: 1 товар\nAda:/ *1 234*\nAda: 1 234\n\
+         CartCarta to b\nКошикКошикдля b від aCart\n"
+    );
+}
+
+/// `locale` is the argument that says the language, so a message has no other of that
+/// name. A `catalogue` has no such argument.
+#[test]
+fn a_message_with_an_argument_or_a_tag_named_locale_is_refused() {
+    for (tag, message, said) in [
+        ("localearg", "in {$locale}", "`{$locale :string}`"),
+        (
+            "localetag",
+            "in {#locale}it{/locale}",
+            "`{#locale}..{/locale}`",
+        ),
+    ] {
+        let err = printed(
+            tag,
+            &[("en", &format!(r#"{{ "a": {{ "b": "{message}" }} }}"#))],
+            "fn main() -> Int64 { return 0 }\n",
+        )
+        .unwrap_err();
+        assert!(
+            err.contains(&format!("en.json:1:15: key `a.b` has {said}, and `locale` is the argument that says the language of a message: give it another name")),
+            "{err}"
+        );
+    }
+}
+
+/// `t` answers with a text, so it takes no key whose message needs a value.
+#[test]
+fn a_key_whose_message_takes_a_value_is_no_key_of_t() {
+    let locales = [("en", r#"{ "hi": "Hello, {$name}!", "ok": "{#b}Yes{/b}" }"#)];
+    let out = printed(
+        "tkey",
+        &locales,
+        "fn main() -> Int64 { print(t.t(\"ok\")) print(\"\\{t.transKey(\"hi\") == None}\") return 0 }\n",
+    );
+    assert_eq!(out.unwrap(), "Yes\ntrue\n");
+    let err = printed(
+        "tkeyarg",
+        &locales,
+        "fn main() -> Int64 { print(t.t(\"hi\")) return 0 }\n",
+    )
+    .unwrap_err();
+    assert!(err.contains("\"hi\" does not satisfy"), "{err}");
+}
+
+/// What a translation file names is refused at its message, and never in the written code.
+#[test]
+fn a_name_the_module_cannot_have_is_refused_at_its_message() {
+    for (tag, json, said) in [
+        (
+            "dash",
+            r#""my-key": "a""#,
+            "3:11: key `my-key` makes no name of a function",
+        ),
+        (
+            "dashpart",
+            r#""a": { "b c": "a" }"#,
+            "3:15: key `a.b c` makes no name of a function",
+        ),
+        (
+            "word",
+            r#""a": "{$type}""#,
+            "3:6: key `a` has `{$type :string}`, and `type` is a word of Vyrn",
+        ),
+        (
+            "wordtag",
+            r#""a": "{#self/}""#,
+            "3:6: key `a` has `{#self/}`, and `self` is a word of Vyrn",
+        ),
+        (
+            "none",
+            r#""a": "{$None}""#,
+            "3:6: key `a` has `{$None :string}`, and `None` is a word of Vyrn",
+        ),
+        (
+            "own",
+            r#""a": "{$tA}""#,
+            "3:6: key `a` has `{$tA :string}`, and `tA` is a function of the key",
+        ),
+        (
+            "text",
+            r#""a": "x", "a__En": "y""#,
+            "3:20: key `a__En` takes the name of the text of key `a` in the locale `en`",
+        ),
+        (
+            "types",
+            r#""a": ".input {$bC :string} .match $bC x {{}} * {{}}", "a.b": ".input {$c :string} .match $c x {{}} * {{}}""#,
+            "3:62: `{$c}` of key `a.b` has the type `TABC`, and so has `a`",
+        ),
+        (
+            "kind",
+            r#""a": [1]"#,
+            "3:6: locale `en` is not a usable locale file \u{2014} `a` is no message",
+        ),
+        (
+            "json",
+            r#""a": "b" "c""#,
+            "3:10: locale `en` is not a usable locale file",
+        ),
+    ] {
+        let json = format!("{{\n  \"ok\": \"Ok\",\n{json} }}");
+        let err = printed(tag, &[("en", &json)], "fn main() -> Int64 { return 0 }\n").unwrap_err();
+        assert!(err.contains(&format!("en.json:{said}")), "{err}");
+        assert!(!err.contains("expected identifier"), "{err}");
+    }
+}
+
+/// A key that is a word of the language, or a number, keeps its function with the `t`.
+#[test]
+fn a_key_that_is_a_word_or_a_number_has_its_function() {
+    let out = printed(
+        "wordkey",
+        &[("en", r#"{ "continue": "Go on", "type": "Type {$n :integer}", "404": "Lost", "__note": "x" }"#)],
+        "fn main() -> Int64 { print(t.tContinue()) print(t.tType(3)) print(t.t404()) print(t.t(\"404\")) return 0 }\n",
+    );
+    assert_eq!(out.unwrap(), "Go on\nType 3\nLost\nLost\n");
+}
+
+#[test]
+fn a_locale_file_that_names_no_type_of_its_own_is_refused() {
+    for (tag, files, said) in [
+        (
+            "filetype",
+            vec!["en", "locale"],
+            "locale.json:1:1: `locale.json` makes the type `Locale`",
+        ),
+        (
+            "filestring",
+            vec!["string"],
+            "string.json:1:1: `string.json` makes the type `String`",
+        ),
+        (
+            "filenumber",
+            vec!["12"],
+            "12.json:1:1: `12.json` makes no name of a type",
+        ),
+        (
+            "filetwice",
+            vec!["pt-BR", "pt_BR"],
+            "pt_BR.json:1:1: `pt-BR.json` and `pt_BR.json` both make the type `PtBR`",
+        ),
+    ] {
+        let locales: Vec<_> = files.iter().map(|f| (*f, r#"{ "a": "x" }"#)).collect();
+        let err = printed(tag, &locales, "fn main() -> Int64 { return 0 }\n").unwrap_err();
+        assert!(err.contains(said), "{err}");
+    }
+}
+
 #[test]
 fn a_tag_one_language_leaves_out_is_named() {
     let err = printed(
@@ -561,6 +798,95 @@ fn main() -> Int64 { show(t.En) show(t.Uk) show(t.DeCH) return 0 }
     );
 }
 
+/// A NaN and an infinity are no number of a plural rule, as in `Intl.PluralRules`.
+#[test]
+fn what_is_no_number_has_the_plural_other() {
+    let out = printed(
+        "nan",
+        &[(
+            "ar",
+            r#"{ "n": ".input {$n :number} .match $n one {{one}} two {{two}} few {{few}} many {{many}} * {{other}}" }"#,
+        )],
+        r#"fn main() -> Int64 {
+    print("\{t.n(0.0 / 0.0)} \{t.n(1.0 / 0.0)} \{t.n(-1.0 / 0.0)} \{t.n(11)} \{t.n(3)}")
+    return 0
+}
+"#,
+    );
+    assert_eq!(out.unwrap(), "other other other many few\n");
+}
+
+/// The key `0` holds for a zero with a sign, which a calculation gives.
+#[test]
+fn a_zero_with_a_sign_is_the_key_0() {
+    let out = printed(
+        "zero",
+        &[(
+            "en",
+            r#"{ "n": ".input {$n :number} .match $n 0 {{none}} * {{some}}", "i": ".input {$n :integer} .match $n 0 {{none}} * {{some}}" }"#,
+        )],
+        "fn main() -> Int64 { print(\"\\{t.n(-0.0)} \\{t.i(-0.4)} \\{t.n(-0.4)}\") return 0 }\n",
+    );
+    assert_eq!(out.unwrap(), "none none some\n");
+}
+
+/// The word before the last item follows the sound of it in Spanish and its script in
+/// Hebrew, as in `Intl.ListFormat`.
+#[test]
+fn the_last_item_of_a_list_chooses_the_word_before_it() {
+    let list = r#"{ "m": "{$xs :list}" }"#;
+    let out = printed(
+        "lists",
+        &[("en", list), ("es-MX", list), ("he", list)],
+        r#"fn main() -> Int64 {
+    for last in ["Irene", "historia", "hielo", "Ana", "דן"] {
+        print("\{t.m(["A", "B", last.copy()], locale: t.EsMX)} \{t.m(["A", last.copy()], locale: t.He)}")
+    }
+    print("[\{t.m([], locale: t.EsMX)}] \{t.m(["A"], locale: t.He)} \{t.m(["A", "I"])}")
+    return 0
+}
+"#,
+    );
+    assert_eq!(
+        out.unwrap(),
+        "A, B e Irene A ו-Irene\nA, B e historia A ו-historia\nA, B y hielo A ו-hielo\n\
+         A, B y Ana A ו-Ana\nA, B y דן A ודן\n[] A A and I\n"
+    );
+}
+
+/// A variant of a category its language does not have is dead text, and a warning says so.
+#[test]
+fn a_variant_that_no_number_reaches_is_a_warning() {
+    let dir = scratch("dead");
+    let plural = |select: &str| {
+        format!(
+            "{{\n  \"n\": \".input {{$n :number{select}}} .match $n one {{{{a}}}} few {{{{b}}}} * {{{{c}}}}\"\n}}"
+        )
+    };
+    write(&dir.join("locales/en.json"), &plural(""));
+    write(&dir.join("locales/uk.json"), &plural(""));
+    write(&dir.join("locales/vi.json"), &plural(" select=exact"));
+    write(
+        &dir.join("app.vyrn"),
+        "import { i18n } from \"std/i18n\"\nimport * as t from i18n(\"./locales\")\nfn main() -> Int64 { return t.n(2).byteLength }\n",
+    );
+    let out = vyrn()
+        .arg("check")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    for says in [
+        "en.json:2:8: warning: the variant `few` of key `n` never shows: a number of `en` is `one`, `other`",
+        "vi.json:2:8: warning: the variant `one` of key `n` never shows: under `select=exact` only an integer and `*` are keys",
+        "vi.json:2:8: warning: the variant `few` of key `n` never shows",
+    ] {
+        assert!(err.contains(says), "{err}");
+    }
+    assert!(!err.contains("uk.json"), "{err}");
+}
+
 /// A program over `./signup` and its locales, where `edit` changes the two files first.
 fn signed_up(tag: &str, edit: fn(String) -> String) -> Result<String, String> {
     let dir = scratch(tag);
@@ -604,6 +930,7 @@ fn show(json: String) {
         Invalid(issues) => {
             for i in issues { print("\{i.path}: \{issueText(i)}") }
             print("[\{issueAt(issues, "age")}] [\{issueAt(issues, "from")}]")
+            print("\{issueText(issues[0], locale: En)} [\{issueAt(issues, "age", locale: En)}]")
         }
     }
 }
@@ -636,10 +963,20 @@ fn main() -> Int64 {
 fn a_failed_rule_is_said_in_the_reader_s_language() {
     assert_eq!(
         signed_up("rules", |s| s).unwrap(),
-        "name: Enter it\nage: 18 years\nseats: 1 to 8\n: The start must be first\n[18 years] []\n\
-         name: Вкажіть\nage: 18 років\nseats: 1 до 8\n: Початок має бути першим\n[18 років] []\n\
-         name: Неправильно\nage: Вкажіть\nuntil: missing required field `until`\n[Вкажіть] []\n"
+        "name: Enter it\nage: 18 years\nseats: 1 to 8\n: The start must be first\n[18 years] []\nEnter it [18 years]\n\
+         name: Вкажіть\nage: 18 років\nseats: 1 до 8\n: Початок має бути першим\n[18 років] []\nEnter it [18 years]\n\
+         name: Неправильно\nage: Вкажіть\nuntil: missing required field `until`\n[Вкажіть] []\nNot valid [Enter it]\n"
     );
+}
+
+/// The message of a rule without a name may have tags, as that of a named one may.
+#[test]
+fn the_message_of_a_rule_without_a_name_may_have_tags() {
+    let out = signed_up("ruletags", |s| {
+        s.replace("Not valid", "Not {#b}valid{/b}")
+            .replace("Неправильно", "{#b}Неправильно{/b}")
+    });
+    assert!(out.unwrap().ends_with("\nNot valid [Enter it]\n"));
 }
 
 #[test]
@@ -656,7 +993,7 @@ fn a_message_of_a_rule_is_checked_against_the_rule() {
     refused(
         "rulevalue",
         |s| s.replace("$max", "$most"),
-        "locales/uk.json:1:1: `{$most}` is no value of `SignUp.seats.available`, which has `min`, `max`\n",
+        "locales/uk.json:2:41: `{$most}` is no value of `SignUp.seats.available`, which has `min`, `max`\n",
     );
     refused(
         "rulekind",

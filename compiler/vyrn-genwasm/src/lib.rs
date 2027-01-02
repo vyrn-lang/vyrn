@@ -204,8 +204,9 @@ fn serve(
                 // a changed listing or kind misses.
                 names.sort();
                 let joined = names.join("\n").into_bytes();
-                reads.push((format!("{resolved}/"), Some(joined.clone())));
-                Ok(Served::Bytes(0, joined))
+                reads.push((format!("{resolved}/"), Some(joined)));
+                // `splitNames` of `std/runtime` reads it: no name holds a NUL.
+                Ok(Served::Bytes(0, names.join("\0").into_bytes()))
             }
             Err(_) => {
                 // Recorded as absent, so the entry misses when it appears.
@@ -460,8 +461,15 @@ fn named<'a>(ty: &'a Type, p: &'a Program) -> Option<&'a str> {
 /// The types a gen fn's leading parameters take from the call's reflected
 /// values (`GenInputs::reflected`), as `moduleInterface` answers one: a
 /// `toJson` generator's `TypeArg`, an annotation's `TypeCode` and
-/// `ModuleInterface`, and a translator's `CheckedCode`.
-const REFLECTED: [&str; 4] = ["TypeArg", "TypeCode", "ModuleInterface", "CheckedCode"];
+/// `ModuleInterface`, a translator's `CheckedCode`, and the
+/// `ForeignLibrary` of `std/foreign`.
+const REFLECTED: [&str; 5] = [
+    "TypeArg",
+    "TypeCode",
+    "ModuleInterface",
+    "CheckedCode",
+    "ForeignLibrary",
+];
 
 /// How many leading parameters of `f` take a reflected value.
 fn reflected(f: &Function, program: &Program) -> usize {

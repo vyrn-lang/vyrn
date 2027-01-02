@@ -13,7 +13,8 @@ empty means the issue is already recorded. `Option<T>` cannot serve: with
 `T = Option<U>` it has no wire form. Every message is the canonical wording,
 byte for byte. A refused document yields its `json.parse` Issue alone, and a
 record's Issues follow its members' declaration order, whatever the
-document's key order.
+document's key order. Once a document has 1,000 Issues, the rest of its
+arrays and maps is read for its grammar alone.
 
 The tree accessors (`fieldsOf`, `fieldAt` and the rest) serve programs that
 read a `Json` from `parseJson`.
@@ -118,6 +119,20 @@ The path of a value a decoder reads: `path` itself when `idx` is `-2`,
 `path[idx]` for an element, and `path.seg` for a member when `idx` is `-1`.
 A decoder builds it only for an Issue or for its own members, so a value
 that decodes builds no path.
+
+Every record in an array copies the array's path, and a stranger chooses the
+keys in it. So a value whose path would pass 1,000 bytes has the path of the
+nearest value around it that stays below.
+
+## full
+
+```vyrn
+fn full(iss: Array<Issue>) -> Bool
+```
+
+Whether `iss` holds as many Issues as one document may cause. The elements
+and entries that follow are then read past: a wrong one of 3 bytes causes an
+Issue for each member of its type.
 
 ## openDoc
 
@@ -257,7 +272,16 @@ fn tagAt(p: modify JsonReader, key: String) -> String
 
 The value of the member `key` of the object at the cursor, a string's text or
 the number or keyword as written, and `""` if it has none. The cursor
-stays, and a document refused on the way is refused again by the decode.
+stays, unless the document is refused on the way.
+
+## pushTag
+
+```vyrn
+fn pushTag(p: modify JsonReader, iss: modify Array<Issue>, path: String, key: String, expected: String, tag: String) -> Unit
+```
+
+Records why the tag `tag`, as `tagAt` answers it, names no member of the union at
+the cursor: the field `key` at `path` is missing or is none of `expected`.
 
 ## takeIssues
 
@@ -313,7 +337,8 @@ fn dFloat64(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: mo
 ```
 
 A JSON number, rounded once: decimal to `Float64` to `Float32` rounds twice and
-is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`.
+is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`. A
+number past the largest float is refused, because no JSON writes `inf` back.
 
 ## dFloat32
 

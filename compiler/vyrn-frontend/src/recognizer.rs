@@ -54,6 +54,8 @@ pub enum Event {
     Tail(u32),
     /// A rule consumed this identifier as a word: a contextual word.
     Word(u32),
+    /// A rule consumed this reserved word as a field's name.
+    Name(u32),
     /// A rule consumed this identifier as a type name the declaration binds.
     Bound(u32),
     /// The string just consumed has a hole: this index of the run's [`HoleRun`]s.
@@ -213,6 +215,8 @@ pub struct Recognized {
     /// The tokens a rule consumed as a word, sorted, with those of text a recovery
     /// dropped.
     pub words: Vec<usize>,
+    /// The reserved words a rule consumed as a field's name, sorted.
+    pub names: Vec<usize>,
     /// The `<` of each list of type arguments a call gives, sorted.
     pub type_args: Vec<usize>,
 }
@@ -253,9 +257,17 @@ fn run<'t>(
         })
         .collect();
     type_args.sort_unstable();
+    let mut names: Vec<usize> = (r.events.iter())
+        .filter_map(|e| match e {
+            Event::Name(i) => Some(*i as usize),
+            _ => None,
+        })
+        .collect();
+    names.sort_unstable();
     Recognized {
         errors,
         words,
+        names,
         type_args,
     }
 }
@@ -627,6 +639,20 @@ impl<'t> Recognizer<'t> {
         hit
     }
 
+    /// Consumes the identifier or the reserved word here as a field's name.
+    #[inline]
+    fn field_name(&mut self) -> bool {
+        match self.peek() {
+            Tok::Ident(_) => self.take(),
+            t if t.is_word() => {
+                self.record(Event::Name(self.cur.at));
+                self.bump();
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// Consumes the identifier `word` and records it as a word.
     #[inline]
     fn word(&mut self, word: &str) -> bool {
@@ -844,6 +870,8 @@ impl<'t> Recognizer<'t> {
                     self.answers_to(name(start.at));
                 }
             }
+            Hook::OName => self.method = name(start.at),
+            Hook::OFn => self.projection = false,
             Hook::PMethod => self.close_member(),
             Hook::Recv => {
                 self.receiver = match self.cur == start {

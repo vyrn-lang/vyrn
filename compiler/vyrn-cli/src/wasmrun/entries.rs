@@ -8,7 +8,7 @@ use wasmtime::{Memory, MemoryType};
 
 /// The store the entries of a session run in.
 pub struct Entries {
-    store: Store<Host>,
+    store: Opened,
     /// Made with the first entry, whose module says how wide an address is.
     memory: Option<Memory>,
     run: Run,
@@ -62,6 +62,7 @@ impl Entries {
             lanes: None,
             halts: None,
             outside: None,
+            jumped: false,
             resident: true,
             debugged: false,
             stops: true,
@@ -70,7 +71,7 @@ impl Entries {
         let gen = vyrn_genwasm::GenState::default();
         let store = wasi::store(engine(Gauge::Stop), &policy, &run.argv, gen, extra)?;
         Ok(Entries {
-            store,
+            store: Opened::new(store),
             memory: None,
             run,
         })
@@ -88,7 +89,7 @@ impl Entries {
     /// Runs the entry `bytes`, and what it left waiting. `Err` is a failure of this host.
     pub fn run(&mut self, bytes: &[u8]) -> Result<Ended, String> {
         let module = compile(bytes, Gauge::Stop)?;
-        let foreign = module.foreign(&self.run)?;
+        let foreign = module.foreign()?;
         let policy = policy(&self.run, Gauge::Stop)?;
         let store = &mut self.store;
         let asked = (module.module.imports()).find_map(|i| i.ty().memory().cloned());
@@ -133,7 +134,7 @@ impl Entries {
         let start = (inst.get_func(&mut *store, "_start")).ok_or("the module exports no _start")?;
         let top = stack_top(store, &inst);
         store.data_mut().x.waits.begin();
-        let ran = enter(store, start, &[], &mut []).and_then(|()| settle_waits(store, &inst));
+        let ran = enter(&mut *store, start, &[], &mut []).and_then(|()| settle_waits(store, &inst));
         let ran = ran.map_err(|e| settle(e, store, &inst, top));
         let failed = ran.is_err();
         let ended = match wasi::exit_code(ran) {

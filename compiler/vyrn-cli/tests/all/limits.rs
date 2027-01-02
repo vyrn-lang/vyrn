@@ -621,7 +621,8 @@ fn a_catastrophic_backtracking_pattern_traps_at_its_budget() {
 }
 
 /// A metric says one thing: a second declaration that differs traps, and so do
-/// a counter that falls and buckets out of order.
+/// a counter that falls, buckets out of order and a label whose name the text form
+/// does not take.
 #[test]
 fn a_metric_that_contradicts_itself_traps() {
     for (name, body, says) in [
@@ -639,6 +640,11 @@ fn a_metric_that_contradicts_itself_traps() {
             "metricbounds",
             "    let h = Histogram.of(\"x\", \"one\", [2.0, 1.0])\n",
             "the bounds of the histogram x do not rise",
+        ),
+        (
+            "metriclabel",
+            "    Counter.of(\"x\", \"one\").add(1.0, [\"page name\": \"a\"])\n",
+            "`page name` is no name of a label",
         ),
     ] {
         let src = format!(

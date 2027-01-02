@@ -583,6 +583,50 @@ import { Listen, serve } from "std/web/server"
     }
 }
 
+/// The system tells a native server once that a connection has news. Bytes that came while
+/// the handler waited, room after an answer larger than the connection takes at once, and
+/// an end that came with the last bytes are all met without being told again.
+#[test]
+fn a_connection_meets_news_that_came_before_it_waited() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    if req.path == "/wait" {
+        await sleep(Duration.millis(200))
+    }
+    let n = if req.path == "/large" { 6000000 } else { 1 }
+    return Response.text(200, "text/plain", "x".repeat(n))
+}
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+import { Request, Response } from "std/http"
+"#;
+    for s in servers(src) {
+        let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+        c.set_read_timeout(Some(Duration::from_secs(20)))
+            .expect("a limit");
+        let get = |path: &str, size: usize| {
+            let head = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nX: ");
+            let pad = "p".repeat(size - head.len() - 4);
+            format!("{head}{pad}\r\n\r\n")
+        };
+        c.write_all(get("/wait", 1024).as_bytes()).expect("write");
+        std::thread::sleep(Duration::from_millis(50));
+        let many = get("/", 1024).repeat(64) + &get("/large", 1024).repeat(2);
+        c.write_all(many.as_bytes()).expect("write");
+        std::thread::sleep(Duration::from_millis(500));
+        for k in 0..67 {
+            let got = next_response(&mut c);
+            let least = if k > 64 { 6_000_000 } else { 1 };
+            assert!(got.starts_with("HTTP/1.1 200 ") && got.len() > least, "{k}");
+        }
+        c.write_all(get("/", 1024).as_bytes()).expect("write");
+        c.shutdown(std::net::Shutdown::Write).expect("no more");
+        let mut got = String::new();
+        c.read_to_string(&mut got).expect("read to the end");
+        assert!(got.ends_with("\r\n\r\nx"), "{got}");
+    }
+}
+
 /// A wait never ends before its time, though the host counts milliseconds: 100
 /// waits of 0.9 ms take 90 at least. A server refuses a limit of no time, and a
 /// sum of durations past what one holds traps.

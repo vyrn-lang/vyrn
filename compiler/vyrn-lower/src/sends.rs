@@ -151,7 +151,7 @@ pub(crate) fn hosts_alone(program: &Program) -> QuickSet<String> {
     }
 }
 
-/// Makes `program` one for a web page, which gives the functions of the C libraries `given` and of
+/// Makes `program` one for a web page, which gives the functions of the foreign libraries `given` and of
 /// no other ([`vyrn_frontend::ast::Host::no_device`]).
 pub fn place_in_page(program: &mut Program, given: &[String]) {
     let calls: Vec<&str> = (program.functions.iter())

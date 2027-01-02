@@ -195,6 +195,7 @@ struct Cold {
     blocks: Vec<Block>,
 }
 
+#[derive(Default)]
 pub struct Code {
     pub bytes: Vec<u8>,
     pub relocs: Vec<Reloc>,
@@ -250,7 +251,7 @@ fn on_stack<T: Target>(params: &[ValType]) -> Result<usize, String> {
 pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let ty = &m.types[m.funcs[k] as usize];
     let (mut locals, ops) = inline::body(m, k)?;
-    let ops = once(ops, &mut locals, ty.params().len());
+    let ops = once(ops, &mut locals, ty.params().len(), |f| m.reads(f));
     let ops = split(ops, &mut locals, ty.params().len());
     let ops = tidy(ops, locals.len(), ty.params().len());
     let ops = sink(ops, locals.len(), ty.params().len());
@@ -663,10 +664,16 @@ impl<T: Target> Gen<'_, '_, T> {
         }
     }
 
-    /// Whether the program ends after the arm from `from` to `to`, and each jump out of the
-    /// arm is one without values. `more` blocks around the arm are still to open.
+    /// Whether the program ends after the arm from `from` to `to`, and each way out of the
+    /// arm is a jump without values. `more` blocks around the arm are still to open.
     fn parts(&self, ops: &[Operator], from: usize, to: usize, more: u32) -> bool {
-        if !self.lost.is(from) {
+        // An arm that runs on past its end has no jump to what comes next, even if the
+        // program ends there.
+        let leaves = matches!(
+            ops[to - 1],
+            Operator::Unreachable | Operator::Br { .. } | Operator::BrTable { .. }
+        );
+        if !leaves || !self.lost.is(from) {
             return false;
         }
         let mut depth = more;
@@ -2494,7 +2501,7 @@ impl<T: Target> Gen<'_, '_, T> {
     }
 }
 
-/// Where the instance holds the memory's size in pages (`object.rs` lays it out).
+/// Where the instance holds the memory's size in pages (`host/program.h` lays it out).
 pub const PAGES: i32 = 24;
 /// Where its first global is, each 8 bytes.
 pub const GLOBALS: i32 = 56;

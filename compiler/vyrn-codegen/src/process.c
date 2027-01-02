@@ -225,6 +225,11 @@ static void stop_signal(struct job* j) {
 
 /* ---- a child process ---- */
 
+/* How many bytes a child may write to one stream. One that writes more is killed:
+   without a limit it would use up the memory of the program that waits. */
+#define MOST_OUTPUT ((size_t)256 << 20)
+#define TOO_LONG "it wrote more than 256 MiB to one stream"
+
 /* Pipes are made and handed to a child under this: a child another thread
    starts between the two would keep an end open. */
 static lock_t g_starts = LOCK_INIT;
@@ -444,6 +449,7 @@ struct moves {
     struct job* job;
     HANDLE from;
     struct buf to;
+    int over; /* whether it read more than MOST_OUTPUT */
 };
 
 static int stopped(struct job* j) {
@@ -467,12 +473,18 @@ static DWORD WINAPI reads(LPVOID arg) {
     struct moves* m = arg;
     uint8_t part[65536];
     DWORD n;
-    while (!stopped(m->job) && ReadFile(m->from, part, sizeof part, &n, NULL) && n) put(&m->to, part, n);
+    while (!stopped(m->job) && ReadFile(m->from, part, sizeof part, &n, NULL) && n) {
+        put(&m->to, part, n);
+        if (m->to.n <= MOST_OUTPUT) continue;
+        m->over = 1;
+        TerminateProcess(m->job->child, 137);
+        SetEvent(m->job->asked);
+    }
     return 0;
 }
 
 static void wait_child(struct job* j, struct buf* reply) {
-    struct moves in = {j, NULL, {0}}, out = {j, j->out, {0}}, err = {j, j->err, {0}};
+    struct moves in = {j, NULL, {0}, 0}, out = {j, j->out, {0}, 0}, err = {j, j->err, {0}, 0};
     if (j->out) {
         HANDLE t[3];
         t[0] = CreateThread(NULL, 0, feed, &in, 0, NULL);
@@ -494,10 +506,14 @@ static void wait_child(struct job* j, struct buf* reply) {
     GetExitCodeProcess(j->child, &code);
     char digits[16];
     snprintf(digits, sizeof digits, "%lu", (unsigned long)code);
-    says(reply, "ok");
-    says(reply, digits);
-    field(reply, out.to.p, out.to.n);
-    field(reply, err.to.p, err.to.n);
+    if (out.over || err.over) {
+        fails(reply, TOO_LONG);
+    } else {
+        says(reply, "ok");
+        says(reply, digits);
+        field(reply, out.to.p, out.to.n);
+        field(reply, err.to.p, err.to.n);
+    }
     free(out.to.p);
     free(err.to.p);
 }
@@ -711,6 +727,7 @@ static void take(int* fd, struct buf* b) {
 static void wait_child(struct job* j, struct buf* reply) {
     struct buf out = {0}, err = {0};
     size_t fed = 0;
+    int over = 0;
     /* A child that closed its input answers a write with EPIPE, not a signal. */
     sigset_t set;
     sigemptyset(&set);
@@ -727,6 +744,11 @@ static void wait_child(struct job* j, struct buf* reply) {
         if (p[3].revents) break;
         if (p[1].revents) take(&j->out, &out);
         if (p[2].revents) take(&j->err, &err);
+        if (out.n > MOST_OUTPUT || err.n > MOST_OUTPUT) {
+            over = 1;
+            kill(j->child, SIGKILL);
+            break;
+        }
         if (p[0].revents) {
             ssize_t n = write(j->in, j->input.p + fed, j->input.n - fed);
             if (n > 0)
@@ -744,6 +766,8 @@ static void wait_child(struct job* j, struct buf* reply) {
     while (got && errno == EINTR);
     if (got) {
         fails(reply, "the system did not say how the program ended");
+    } else if (over) {
+        fails(reply, TOO_LONG);
     } else {
         char digits[16];
         snprintf(digits, sizeof digits, "%d", si.si_code == CLD_EXITED ? si.si_status : 128 + si.si_status);

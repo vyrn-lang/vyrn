@@ -12,7 +12,9 @@
 /// latency cost most programs do not want.
 import { randomSeed } from "std/random"
 import { assert, assertEq } from "std/assert"
-import { FileError, NotFound, readFile, writeFile, renameFile, removeFile, exists } from "std/files"
+import {
+    FileError, NotFound, createPrivate, readFile, renameFile, removeFile, exists,
+} from "std/files"
 
 export type Missing = {}
 
@@ -60,7 +62,8 @@ export fn loadFileOr<T>(path: String, decode: fn(String) -> Validation<T>, other
 ///
 /// The temp is `<path>.tmp.<seed>` with a per-call seed, so concurrent writers
 /// never share a temp; the last rename wins. A failure removes the temp; a
-/// crash can leave one behind.
+/// crash can leave one behind. Only the owner can read the temp. The file keeps
+/// the permissions it had, and a new one gets the usual ones.
 export fn writeAtomic(path: String, content: String) -> Result<Bool, FileError> {
     let u: UInt64 = UInt64(randomSeed())
     return writeAtomicTemp("\{path}.tmp.\{u.toString()}", path, content)
@@ -69,7 +72,7 @@ export fn writeAtomic(path: String, content: String) -> Result<Bool, FileError> 
 /// `writeAtomic` with the temp named by the caller, so a test can reach the
 /// rename failure.
 fn writeAtomicTemp(tmp: String, path: String, content: String) -> Result<Bool, FileError> {
-    let done = match writeFile(tmp, content) {
+    let done = match createPrivate(tmp, content) {
         Ok(written) => renameFile(tmp, path),
         Err(why) => Err(why),
     }

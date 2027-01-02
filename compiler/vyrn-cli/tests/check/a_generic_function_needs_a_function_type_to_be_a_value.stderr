@@ -1,0 +1,1 @@
+a_generic_function_needs_a_function_type_to_be_a_value.vyrn:4:5: `twice` is generic, and nothing here says which types it takes: pass it to a `fn`-typed parameter, or annotate the binding (e.g. `let f: fn(Int64) -> Int64 = twice`)
