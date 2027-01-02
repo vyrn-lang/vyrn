@@ -5,7 +5,7 @@
 
 import { printError, writeStdout } from "std/io"
 import { appendFile } from "std/files"
-import { controlAt, escaped, oneLine } from "std/text"
+import { controlAt, escaped, oneLine } from "std/text/escapes"
 import { assert, assertEq } from "std/assert"
 
 /// The level of a detail only a debugging session needs.
