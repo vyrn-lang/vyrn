@@ -182,12 +182,17 @@ fn checkedMember(record: String, m: Member) -> String {
     return "_Static_assert(__builtin_offsetof(\{record}, \{m.path}) == \{m.at} && sizeof(\{one}) == \{size} && \{count} == \{m.count} && \{test}, \"\{record}.\{m.path} has another type or place in C\");\n"
 }
 
-/// The C of one call as its arguments are read.
-type Body = { before: String, args: Array<String>, after: String }
+/// The C of one call as its arguments are read. `place` is the declaration's, behind a message.
+type Body = { before: String, args: Array<String>, after: String, place: String }
 
 /// The function of the call `c`, with the call itself at the declaration's line.
 fn written(c: ForeignCall) -> String {
-    let mut b = Body { before: "", args: [], after: "" }
+    let mut b = Body {
+        before: "",
+        args: [],
+        after: "",
+        place: quoted(" (\{c.file}:\{c.line})"),
+    }
     let mut slot = 0
     let mut copied = false
     for a in c.args {
@@ -260,7 +265,7 @@ impl Body {
                 char b\{i}[256];
                 const char* p\{i} __attribute__((cleanup(vyrn_drop_text))) =
                     vyrn_text(\{at}, s[\{s + 1}], b\{i});
-                if (!p\{i}) return VYRN_MEMORY;
+                if (!p\{i}) return VYRN_MEMORY \{self.place};
 
                 """,
                 "p\{i}"
@@ -268,7 +273,7 @@ impl Body {
             MaybeText => ("const char* p\{i} = s[\{s + 1}] ? (const char*)\{at} : 0;\n", "p\{i}"),
             Elements(kind, writes) => (
                 """
-                if (s[\{s + 1}] > 0x7fffffff) return VYRN_LONG;
+                if (s[\{s + 1}] > 0x7fffffff) return VYRN_LONG \{self.place};
                 \{array(kind, writes)} p\{i} = (\{array(kind, writes)})\{at};
                 unsigned _BitInt(31) n\{i} = (unsigned _BitInt(31))s[\{s + 1}];
 

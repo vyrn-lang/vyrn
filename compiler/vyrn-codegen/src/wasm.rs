@@ -921,7 +921,7 @@ impl Module {
             if !seen.insert(name) {
                 return Err(format!(
                     "duplicate export `{name}`\n  \
-                     note: `_start`, `__vyrn_malloc`, `__vyrn_free`, `{OVERFLOW_EXPORT}`, \
+                     note: `_start`, `__vyrn_malloc`, `__vyrn_free`, `{STOP_EXPORT}`, \
                      `{SP_EXPORT}` and `{NESTING_EXPORT}` are taken by the runtime; rename the \
                      function"
                 ));
@@ -1413,11 +1413,12 @@ pub const LINES_EXPORT: &str = "__vyrn_line_counts";
 /// The custom section that names the lines of [`LINES_EXPORT`]'s counters.
 pub const LINES_SECTION: &str = "vyrn:coverage";
 
-/// The export name of the function a host calls after the engine raised a
-/// stack overflow, with [`SP`] restored: it flushes standard output and traps
-/// [`vyrn_frontend::trap::STACK_EXHAUSTED`] as a check does. Every module the
-/// direct backend writes exports it.
-pub const OVERFLOW_EXPORT: &str = "__vyrn_overflow";
+/// The export name of the function with which a host ends the program, because the engine or what
+/// the program called cannot go on. It writes out what `print` holds, and then traps as a check
+/// does: with the line at its argument, the block of a String, or for 0 with
+/// [`vyrn_frontend::trap::STACK_EXHAUSTED`]. A host restores [`SP`] before it says 0. Every module
+/// the direct backend writes exports it.
+pub const STOP_EXPORT: &str = "__vyrn_stop";
 
 /// The export name of an immutable global holding the address of the `i32`
 /// word that counts the open regions.

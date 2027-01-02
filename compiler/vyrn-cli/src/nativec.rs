@@ -627,13 +627,8 @@ pub fn ready(module: &[u8], foreign: &[vyrn_codegen::foreign::Row]) -> Result<Ve
     }
     let threads = vyrn_frontend::par::threads();
     let stack = vyrn_frontend::trap::RUN_STACK_BYTES as u64;
-    vyrn_x64::program::finish(HOSTS, module, threads, stack, |name| {
-        let prefix = vyrn_frontend::trap::PREFIX;
-        format!(
-            "{prefix}{}\n",
-            vyrn_frontend::trap::extern_unavailable(name)
-        )
-    })
+    let missing = vyrn_frontend::trap::extern_unavailable;
+    vyrn_x64::program::finish(HOSTS, module, threads, stack, missing)
 }
 
 /// Writes `bytes` to `path` whole, through a temporary and a rename, so a concurrent build

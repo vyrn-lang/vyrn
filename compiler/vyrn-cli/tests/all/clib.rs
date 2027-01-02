@@ -38,9 +38,8 @@ fn clang() -> Option<()> {
     require_tools("clang", "CLANG", found).map(drop)
 }
 
-/// A program over `c/shapes.h`, in a directory of its own, and what the command
-/// `args` says of it: whether it succeeded, and stderr.
-fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String) {
+/// A program over `c/shapes.h`, in a directory of its own.
+fn placed(tag: &str, program: &str) -> Scratch {
     let dir = scratch(tag);
     let manifest = std::fs::read_to_string(library().join("vyrn.json")).expect("read vyrn.json");
     let c = library().join("c").to_string_lossy().replace('\\', "/");
@@ -48,6 +47,12 @@ fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String) {
         .replace("\"c/shapes.c\"", &format!("{:?}", format!("{c}/shapes.c")));
     std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
     std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
+    dir
+}
+
+/// What the command `args` says of [`placed`]'s program: whether it succeeded, and stderr.
+fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String) {
+    let dir = placed(tag, program);
     let out = (vyrn().args(args).arg("main.vyrn"))
         .current_dir(&dir)
         .output()
@@ -472,13 +477,23 @@ fn a_value_that_breaks_its_declaration_ends_the_program() {
     for (library, sig, call, says) in rows {
         let program = format!(
             "extern \"{library}\" fn {sig}\n\
-             fn main() -> Int64 {{\n    print({call})\n    return 0\n}}\n\
+             fn main() -> Int64 {{\n    print(\"before\")\n    print({call})\n    return 0\n}}\n\
              import {{ print }} from \"std/io\"\n"
         );
-        let (ok, said) = said("clib-value", &program, &["run"]);
-        assert!(!ok, "{sig} runs");
-        assert!(said.contains(says), "{sig}:\n{said}");
+        ends(&placed("clib-value", &program), says);
     }
+}
+
+/// The host ends such a program, and not a check of its own. A project would refuse it.
+#[test]
+fn a_page_s_function_ends_a_program_that_printed() {
+    let program = "extern fn pageTitle() -> Int64\n\
+                   fn main() -> Int64 {\n    print(\"before\")\n    return pageTitle()\n}\n\
+                   import { print } from \"std/io\"\n";
+    let says = "error: extern `pageTitle` is not available on this target\n";
+    let dir = scratch("clib-page");
+    std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
+    ends(&dir, says);
 }
 
 /// A build is deterministic, so a generator calls no C.
