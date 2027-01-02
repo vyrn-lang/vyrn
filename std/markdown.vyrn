@@ -64,7 +64,8 @@ export fn markdownHtml(md: String, look: MarkdownLook) -> String {
 export fn markdownLine(text: String, look: MarkdownLook) -> String {
     let refs: Map<String, Target> = [:]
     let mut out: Array<UInt8> = []
-    inlines(text, refs, look, false, out)
+    let mut spare = 0
+    inlines(text, refs, spare, look, false, out)
     return String.fromBytesOr(out, "")
 }
 
@@ -103,10 +104,11 @@ export fn markdownBlocks(md: String, look: MarkdownLook, open: Bool = false) -> 
         finish(r)
     }
     let mut out: Array<String> = []
+    let mut spare = spareFor(md)
     let mut n = r.nodes[0].first
     while n >= 0 {
         let mut html: Array<UInt8> = []
-        nodeHtml(r, n, look, false, open && r.nodes[n].next < 0, html)
+        nodeHtml(r, n, spare, look, false, open && r.nodes[n].next < 0, html)
         if html.length > 0 {
             out.push(String.fromBytesOr(html, ""))
         }
@@ -764,7 +766,14 @@ fn mostSpanned() -> Int64 {
     return 1000
 }
 
-fn tableHtml(r: Reader, n: Int64, look: MarkdownLook, open: Bool, out: modify Array<UInt8>) {
+fn tableHtml(
+    r: Reader,
+    n: Int64,
+    spare: modify Int64,
+    look: MarkdownLook,
+    open: Bool,
+    out: modify Array<UInt8>,
+) {
     let columns = r.nodes[n].info.copy()
     let rows = String.fromBytesOr(r.nodes[n].text, "").trim().split("\n")
     let mut line = 0
@@ -796,6 +805,7 @@ fn tableHtml(r: Reader, n: Int64, look: MarkdownLook, open: Bool, out: modify Ar
                 inlines(
                     cells[c],
                     r.refs,
+                    spare,
                     look,
                     open && line == rows.length - 1 && c == cells.length - 1,
                     out,
@@ -844,6 +854,7 @@ fn putEscaped(out: modify Array<UInt8>, s: String, entities: Bool) {
 fn nodeHtml(
     r: Reader,
     n: Int64,
+    spare: modify Int64,
     look: MarkdownLook,
     tight: Bool,
     open: Bool,
@@ -884,6 +895,7 @@ fn nodeHtml(
             inlines(
                 if task { text.substring(4, text.byteLength) } else { text },
                 r.refs,
+                spare,
                 look,
                 open,
                 out,
@@ -900,7 +912,7 @@ fn nodeHtml(
             put(out, write(r.nodes[n].info, String.fromBytesOr(r.nodes[n].text, "")))
         }
         'T' => {
-            tableHtml(r, n, look, open, out)
+            tableHtml(r, n, spare, look, open, out)
         }
         'X' => {}
         _ => {
@@ -922,7 +934,7 @@ fn nodeHtml(
             let close = kind == 'I' && !r.nodes[r.nodes[n].parent].loose
             let mut kid = r.nodes[n].first
             while kid >= 0 {
-                nodeHtml(r, kid, look, close, open && r.nodes[kid].next < 0, out)
+                nodeHtml(r, kid, spare, look, close, open && r.nodes[kid].next < 0, out)
                 kid = r.nodes[kid].next
             }
             put(out, "</" + tag + ">")
@@ -931,6 +943,13 @@ fn nodeHtml(
 }
 
 // ---- link definitions ----
+
+/// How many bytes the addresses and titles of definitions may add to the HTML of `md`. Three
+/// bytes, `[r]`, name a definition of any length, so without a limit the HTML would grow with
+/// the square of its text. A link past the limit stays text, as in cmark.
+fn spareFor(md: String) -> Int64 {
+    return if md.byteLength > 100000 { md.byteLength } else { 100000 }
+}
 
 /// Takes the link definitions off the start of the paragraph `n`.
 fn takeDefinitions(r: modify Reader, n: Int64) {
@@ -1257,6 +1276,7 @@ fn sortAt(s: String, at: Int64) -> Int64 {
 fn inlines(
     s: String,
     refs: Map<String, Target>,
+    spare: modify Int64,
     look: MarkdownLook,
     open: Bool,
     out: modify Array<UInt8>,
@@ -1369,7 +1389,7 @@ fn inlines(
             l.pieces.push(textPiece(s.substring(i, next)))
         } else if b == ']' {
             flush(l, s, from, i)
-            next = closeBracket(l, s, i, refs, look, open)
+            next = closeBracket(l, s, i, refs, spare, look, open)
         } else if b == '<'
                 || ((b == 'h' || b == 'w')
                     && (i == 0
@@ -1660,6 +1680,7 @@ fn closeBracket(
     s: String,
     at: Int64,
     refs: Map<String, Target>,
+    spare: modify Int64,
     look: MarkdownLook,
     open: Bool,
 ) -> Int64 {
@@ -1703,8 +1724,12 @@ fn closeBracket(
                     if let Some(t) = refs[labelKey(
                         if named { s.substring(next + 1, shut) } else { s.substring(b.from, at) },
                     )] {
-                        found = Some(t.copy())
-                        next = if shut > 0 { shut + 1 } else { next }
+                        let size = t.url.byteLength + t.title.byteLength
+                        if size <= spare {
+                            spare -= size
+                            found = Some(t.copy())
+                            next = if shut > 0 { shut + 1 } else { next }
+                        }
                     }
                 }
             }
@@ -1909,6 +1934,20 @@ test "a row that lacks many cells ends in one wide cell" {
     assert(html(head + "|x\n").endsWith(">x</td><td colspan=\"9\"></td></tr></tbody></table>"))
     assert(
         html("|a".repeat(3000) + "|\n" + "|-".repeat(3000) + "|\nx\n").contains("colspan=\"1000\""),
+    )
+}
+
+/// The size of the HTML of `n` links to one definition of `n` bytes.
+fn sizeOfNamed(n: Int64) -> Int64 {
+    return html("[r]: /" + "u".repeat(n) + "\n\n" + "[r] ".repeat(n)).byteLength
+}
+
+test "links to one definition grow with the text" {
+    assert(sizeOfNamed(40000) < 5 * sizeOfNamed(10000))
+    let once = "<a href=\"/" + "u".repeat(60000) + "\">r</a>"
+    assertEq(
+        html("[r] [r] [s]\n\n[r]: /" + "u".repeat(60000) + "\n[s]: /s"),
+        "<p>" + once + " [r] <a href=\"/s\">s</a></p>",
     )
 }
 
