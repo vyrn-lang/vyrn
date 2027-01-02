@@ -685,6 +685,7 @@ impl World {
             ask: None,
             world: self,
             state: &self.constants,
+            said: Default::default(),
         }
     }
 
