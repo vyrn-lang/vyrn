@@ -26,6 +26,8 @@
 /// }
 /// ```
 ///
+/// A line ends in `\n`, `\r\n` or `\r`, and in a value it is a `\n`.
+///
 /// A blank line and one that starts with `#` say nothing, and `export` before a
 /// name is skipped. A value ends at the line's end or at a `#` after a blank,
 /// without the blanks around it. In `'..'` it is taken literally, and in
@@ -39,6 +41,14 @@ import { readFile } from "std/files"
 /// The variables `text` sets, or a message with the number of the first line that is
 /// wrong.
 export fn parseEnvFile(text: String) -> Result<Map<String, String>, String> {
+    if text.contains("\r") {
+        return parsed(text.replace("\r\n", "\n").replace("\r", "\n"))
+    }
+    return parsed(text)
+}
+
+/// `parseEnvFile` of a text whose lines end in `\n`.
+fn parsed(text: String) -> Result<Map<String, String>, String> {
     let mut out: Map<String, String> = [:]
     // Some editors on Windows start a file with a byte order mark.
     let mut at = if text.startsWith("\u{FEFF}") { 3 } else { 0 }
@@ -69,7 +79,6 @@ export fn parseEnvFile(text: String) -> Result<Map<String, String>, String> {
             let rest = blanks(text, v.next)
             if rest < text.byteLength
                     && text[rest] != '\n'
-                    && text[rest] != '\r'
                     && text[rest] != '#' {
                 return Err("line \{start}: text after the closing quote")
             }
@@ -208,6 +217,11 @@ test "names, values, comments and quotes" {
     assertEq(told("K=\"one\ntwo\"\nL=3"), "K=[one\ntwo] L=[3]")
     assertEq(told(""), "")
     assertEq(told("\u{FEFF}A=1"), "A=[1]")
+}
+
+test "every line end ends a line, and is a newline in a value" {
+    assertEq(told("A=1\rB=2\r\nC='x\r\ny'\n\r\nD=\"\\r\""), "A=[1] B=[2] C=[x\ny] D=[\r]")
+    assertEq(told("A=1\r\rB"), "line 3: expected `NAME=value`")
 }
 
 test "a line that sets nothing is refused by its number" {
