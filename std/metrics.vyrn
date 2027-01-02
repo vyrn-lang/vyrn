@@ -316,6 +316,9 @@ fn serverText() -> String {
 
 /// The answer to a request for the metrics: those of the server, then the
 /// program's own.
+///
+/// Under `vyrn serve --workers` each worker counts its own requests, and the
+/// page shows those of the worker that answers it.
 export fn metricsPage() -> Response {
     return Response.text(
         200,
