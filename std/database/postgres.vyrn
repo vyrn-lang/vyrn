@@ -39,6 +39,7 @@ import {
     Running, Seat, SpeaksSql, changed, faultOf, held, queried, seatOf,
 } from "std/database/pool"
 import { cancel, join, timeout } from "std/task"
+import { stringFromBytes } from "std/text"
 import { monotonic } from "std/time"
 import {
     Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, openWire,
@@ -112,7 +113,7 @@ fn textAt(b: Array<UInt8>, from: Int64) -> String {
     while to < b.length && b[to] != 0 {
         to = to + 1
     }
-    return String.fromBytesOr(b.slice(from, to), "")
+    return textOf(b, from, to)
 }
 
 fn strange() -> SqlError {
@@ -208,7 +209,11 @@ fn valueAt(b: Array<UInt8>, from: Int64, to: Int64, kind: Int64) -> SqlValue {
         }
         return SqlBytes(out)
     }
-    let s = String.fromBytesOr(b.slice(from, to), "")
+    // A `SET client_encoding` may leave text that is not UTF-8.
+    let part = b.slice(from, to)
+    let Ok(s) = stringFromBytes(part) else {
+        return SqlBytes(part)
+    }
     if kind == 700 || kind == 701 {
         if let Some(x) = Float64.parse(s) {
             return SqlFloat(x)
@@ -907,6 +912,7 @@ test "a column's text is read as its type" {
     assertEq(read("\\x00ff", 17), "2 bytes, the last 255")
     assertEq(read("f", 16), "bool false")
     assertEq(read("1.50", 1700), "text 1.50")
+    assertEq(said(valueAt(['a', 233], 0, 2, 25)), "2 bytes, the last 233")
     assertEq(changedBy("INSERT 0 5"), 5)
     assertEq(changedBy("SELECT 5") + changedBy("CREATE TABLE"), 0)
 }
@@ -1052,4 +1058,13 @@ test "a message shorter than it says is an error" {
     let mut early: Array<UInt8> = []
     put(early, 'Z', ['I'])
     assertEq(await answeredBy(early, []), strange)
+}
+
+test "a reason that is not UTF-8 keeps what is ASCII" {
+    let mut early: Array<UInt8> = []
+    let mut why = bytes("SFATAL\u{0}C28P01\u{0}Mpassword pass")
+    why.push(233)
+    why.append(bytes(" refused\u{0}\u{0}"))
+    put(early, 'E', why)
+    assertEq(await answeredBy(early, []), "password pass? refused (28P01)")
 }
