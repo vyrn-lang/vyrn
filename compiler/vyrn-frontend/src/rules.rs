@@ -654,6 +654,10 @@ rules! {
         `consume`, inside a `region`. The region frees the value at its closing brace, \
         so the callee cannot own it. Move the call out of the region, or pass a value \
         that holds no heap.";
+    RegionLent { name, callee, place }
+        "`{callee}` may move an element of `{name}`, made in this `region`, into {place}, \
+        which outlives the region: the element would dangle when the region frees. Make \
+        `{name}` and its elements before the region.";
     IntLiteralOverflow { n }
         "integer literal {n} exceeds Int64's maximum \
         (9223372036854775807); only `UInt64` can hold it: \

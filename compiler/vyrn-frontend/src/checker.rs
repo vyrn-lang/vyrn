@@ -1732,8 +1732,22 @@ fn check_accum_inner(
     let dispatched = (earlier.iter()).flat_map(|r| &r.stored.dispatched);
     let dispatched = dispatched.chain(&effects.dispatched);
     let owned = earlier.into_iter().chain(&acc.record).map(|r| &r.owned);
-    let owned = owned.collect();
-    check_comptime_purity(program, &effects.through, dispatched, owned, &mut out);
+    let owned: Vec<_> = owned.collect();
+    check_comptime_purity(
+        program,
+        &effects.through,
+        dispatched.clone(),
+        Vec::clone(&owned),
+        &mut out,
+    );
+    if !effects.lent.is_empty() {
+        let globals = checker.globals.borrow();
+        let keeps = |n: &str| {
+            let held = globals.get(n);
+            held.is_none_or(|(_, b)| checker.contains_heap(&b.ty))
+        };
+        check_lent(program, &effects, dispatched, owned, keeps, &mut out);
+    }
     for d in &mut out {
         d.name_union(&program.type_decls);
         d.speak(&program.spellings);
@@ -3035,8 +3049,18 @@ impl<'a> Checker<'a> {
         let subst: QuickMap<String, Bound> = (pairs.iter())
             .filter_map(|(tp, f)| Some((tp.name.clone(), subst.remove(f)?)))
             .collect();
+        // A body that does more than name a place may keep what it is given, as
+        // `getOrInsert` keeps a key.
+        let names = |s: &Stmt| matches!(s, Stmt::Let { .. } | Stmt::Return { .. });
+        let keeps = (f.params[0].capability == Capability::Modify)
+            .then(|| f.body.written().filter(|b| !b.stmts.iter().all(names)))
+            .flatten()
+            .and_then(|_| crate::project::place_root(&args[0]));
         for (arg, p) in args[1..].iter().zip(&f.params[1..]) {
             let want = crate::types::substitute(&p.ty, &subst);
+            if let Some(root) = &keeps {
+                self.region_store_guard(root, &want, scope, line, Id::NEW)?;
+            }
             let got = self.expr(arg, scope, Some(&want), fn_ret)?;
             if !self.coercible(&got, &want) {
                 return Err(cerr!(line, ProjectionArgType, name, got, want));
@@ -5479,11 +5503,11 @@ impl<'a> Checker<'a> {
     /// reads `pending_subst` for the access site's own node.
     fn record_desugar(&self, scope: &Scope, run: impl FnOnce(&Self, &mut Scope)) {
         let mark = self.errors.borrow().len();
-        let (stored, trapped) = {
+        let ((stored, lent), trapped) = {
             let acc = self.acc.borrow();
             let s = &acc.stored;
             let at = (s.sources.len(), s.arg_sources.len(), s.dispatched.len());
-            (at, acc.trapped.len())
+            ((at, s.lent.len()), acc.trapped.len())
         };
         let saved = self.pending_subst.take();
         let mut sc = scope.clone();
@@ -5498,6 +5522,7 @@ impl<'a> Checker<'a> {
         s.sources.truncate(stored.0);
         s.arg_sources.truncate(stored.1);
         s.dispatched.truncate(stored.2);
+        s.lent.truncate(lent);
     }
 
     /// Types each statement of `block`. A statement that states a refusal no
@@ -5785,6 +5810,9 @@ impl<'a> Checker<'a> {
                         self.prove_coercion(value, &elem, *line)?;
                         self.prove_string_interpolation(value, &elem, scope, Some(ret), *line)?;
                         self.region_store_guard(name, &elem, scope, *line, *id)?;
+                        if entry {
+                            self.region_store_guard(name, &key, scope, *line, *id)?;
+                        }
                         self.record_store(name, base, leaf, value, &tys, ret, scope);
                         Ok(())
                     }
@@ -6599,11 +6627,61 @@ impl<'a> Checker<'a> {
         at: Id,
     ) -> Result<(), Diagnostic> {
         if let Some(&floor) = self.region_floor.borrow().last() {
+            // Module state, which no frame holds, outlives every region.
             let idx = scope.iter().rposition(|f| f.contains_key(name));
-            if idx.map_or(false, |i| i < floor) && self.contains_heap(stored_ty) {
+            if idx.is_none_or(|i| i < floor) && self.contains_heap(stored_ty) {
                 return Err(on_name(cerr!(line, RegionEscape, name), at.col()));
             }
         }
+        Ok(())
+    }
+
+    /// Refuses, inside a `region`, a call of `callee` that may change both an array made
+    /// there and a place that outlives the region: it can move an element from one to the
+    /// other. Notes a call that changes such an array alone ([`StoredFnEffects::lent`]).
+    fn region_modify_guard(
+        &self,
+        callee: &str,
+        given: &[(&Expr, &Type)],
+        scope: &Scope,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let Some(&floor) = self.region_floor.borrow().last() else {
+            return Ok(());
+        };
+        let gives = |t: &Type| {
+            self.reaches(t, &|t| match t.elem().is_some_and(|e| self.contains_heap(e)) {
+                true => Reach::Yes,
+                false => Reach::Parts,
+            })
+        };
+        let roots = given
+            .iter()
+            .filter_map(|(e, t)| Some((crate::project::place_root(e)?, *t)));
+        let (made, outer): (Vec<_>, Vec<_>) =
+            roots.partition(|(n, _)| scope[floor..].iter().any(|f| f.contains_key(n)));
+        let Some((name, _)) = made.into_iter().find(|(_, t)| gives(t)) else {
+            return Ok(());
+        };
+        if let Some((keeper, _)) = outer.iter().find(|(_, t)| self.contains_heap(t)) {
+            let place = format!("`{keeper}`");
+            return Err(cerr!(
+                line,
+                RegionLent,
+                name,
+                callee = DeclName(callee),
+                place
+            ));
+        }
+        let module = self.frame.borrow().here.clone();
+        let callee = callee.to_string();
+        let lent = Lent {
+            callee,
+            name,
+            module,
+            line,
+        };
+        self.acc.borrow_mut().stored.lent.push(lent);
         Ok(())
     }
 
@@ -10352,8 +10430,8 @@ impl<'a> Checker<'a> {
             // Inside a `region`, a heap element pushed into an outer buffer
             // dies before the buffer. The Assign guard catches the rebind form;
             // this catches the statement form, which the call's name places.
-            if let Expr::Var { name: aname, .. } = &args[0] {
-                self.region_store_guard(aname, &elem, scope, line, Id::NEW)?;
+            if let Some(aname) = crate::project::place_root(&args[0]) {
+                self.region_store_guard(&aname, &elem, scope, line, Id::NEW)?;
             }
             return Ok(rebuild(elem));
         }
@@ -10425,8 +10503,8 @@ impl<'a> Checker<'a> {
                     return Err(cerr!(line, ArrayOpValue, op, v, elem));
                 }
                 self.prove_coercion(value, &elem, line)?;
-                if let Expr::Var { name: aname, .. } = recv {
-                    self.region_store_guard(aname, &elem, scope, line, Id::NEW)?;
+                if let Some(aname) = crate::project::place_root(recv) {
+                    self.region_store_guard(&aname, &elem, scope, line, Id::NEW)?;
                 }
             }
             return Ok(elem);
@@ -11034,6 +11112,10 @@ impl<'a> Checker<'a> {
                     return self.judged();
                 }
             }
+            let changed = |i: usize| caps.and_then(|c| c.get(i)) == Some(&Capability::Modify);
+            let given = args.iter().zip(&atys).enumerate();
+            let given: Vec<_> = given.filter(|(i, _)| changed(*i)).map(|(_, g)| g).collect();
+            self.region_modify_guard(d.key, &given, scope, line)?;
             for (i, (arg, pty)) in args.iter().zip(params).enumerate() {
                 match caps.and_then(|c| c.get(i)) {
                     Some(&Capability::Modify) => {
@@ -11328,6 +11410,12 @@ impl<'a> Checker<'a> {
             return Ok(rty);
         }
 
+        let changed = args.iter().zip(params).enumerate();
+        let changed: Vec<_> = changed
+            .filter(|(i, _)| caps.and_then(|c| c.get(*i)) == Some(&Capability::Modify))
+            .map(|(_, g)| g)
+            .collect();
+        self.region_modify_guard(d.key, &changed, scope, line)?;
         for (i, (arg, pty)) in args.iter().zip(params).enumerate() {
             let aty = match (i, recv) {
                 // The dispatched receiver is already typed; its capability
@@ -12765,6 +12853,43 @@ fn extern_abi_type_ok(ty: &Type, allow_unit: bool) -> bool {
     ty.is_scalar() || ty.is_bytes() || (allow_unit && *ty == Type::Unit)
 }
 
+/// Refuses each call of `effects.lent` whose callee reaches module state that holds heap,
+/// where it could keep an element that dies with the region.
+fn check_lent<'a>(
+    program: &'a Program,
+    effects: &'a StoredFnEffects,
+    dispatched: impl Iterator<Item = &'a (String, String)>,
+    owned: Vec<&'a NodeMap<String>>,
+    keeps: impl Fn(&str) -> bool,
+    out: &mut Vec<Diagnostic>,
+) {
+    let fns = by_name(program);
+    let mut cx = FenceCx::new(program, &fns, &effects.through, dispatched, owned);
+    cx.globals.retain(|g| keeps(g));
+    for l in &effects.lent {
+        let mut open = vec![Name::from(l.callee.as_str())];
+        let mut seen: QuickSet<Name> = open.iter().cloned().collect();
+        while let Some(at) = open.pop() {
+            // std keeps no element of an array that it is lent.
+            let Some(f) = fns.get(at.as_str()) else {
+                continue;
+            };
+            let Some(body) = f.body.written() else {
+                continue;
+            };
+            if touches_globals(&f.params, body, &cx.globals, cx.through) {
+                let (name, callee) = (&l.name, DeclName(&l.callee));
+                let place = "module state";
+                let d = cerr!(l.line, RegionLent, name, callee, place);
+                out.push(d.in_file(l.module.clone()));
+                break;
+            }
+            let calls = cx.row(f, body).calls;
+            open.extend(calls.into_iter().filter(|c| seen.insert(c.clone())));
+        }
+    }
+}
+
 /// Refuses a `gen fn`, or a function a `where` predicate calls, that reaches,
 /// through any call chain, module state or a declaration
 /// [`crate::effects::decl_gen_refusal`] refuses, naming the effect and the chain.
@@ -13009,6 +13134,17 @@ pub struct StoredFnEffects {
     /// protocol for a bounded type parameter. A call names the method, which
     /// two protocols may share.
     pub dispatched: Vec<(String, String)>,
+    /// The calls inside a `region` that change an array made there, for [`check_lent`].
+    pub lent: Vec<Lent>,
+}
+
+/// A call inside a `region` that hands `callee` the array `name`, made there, to change.
+#[derive(Debug, Clone)]
+pub struct Lent {
+    callee: String,
+    name: String,
+    module: Option<Name>,
+    line: usize,
 }
 
 impl StoredFnEffects {
@@ -13018,6 +13154,7 @@ impl StoredFnEffects {
         self.arg_sources.extend(tail.arg_sources);
         self.through.extend(tail.through);
         self.dispatched.extend(tail.dispatched);
+        self.lent.extend(tail.lent);
     }
 
     /// Returns every function a `fn`-typed value may be, stored or passed.

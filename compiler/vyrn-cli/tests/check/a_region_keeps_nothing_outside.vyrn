@@ -1,0 +1,57 @@
+// The region frees what it made at its closing brace, so none of it may stay in module
+// state, in a map from outside or its keys, or in a place a callee can reach.
+
+type Shelf = { words: Array<String>, seen: Map<String, Int64> }
+
+let mut word = ""
+let mut rows: Array<String> = []
+let mut shelf = Shelf { words: [], seen: [:] }
+let mut total = 0
+
+fn take(from: modify Array<String>, to: modify Array<String>) {
+    match from.pop() {
+        Some(s) => to.push(s),
+        None => {},
+    }
+}
+
+fn stash(from: modify Array<String>) { deeper(from) }
+
+fn deeper(from: modify Array<String>) {
+    match from.pop() {
+        Some(s) => rows.push(s),
+        None => {},
+    }
+}
+
+fn count(from: modify Array<String>) { total += from.length }
+
+fn main() -> Int64 {
+    let mut outer = Shelf { words: [], seen: [:] }
+    let mut ids: Map<Int64, Int64> = [:]
+    for k in 0..3 {
+        region {
+            word = "word \{k}"
+            rows.push("row \{k}")
+            rows[0] = "row \{k}"
+            shelf.words.push("row \{k}")
+            shelf.seen["key \{k}"] = k
+            outer.words.push("row \{k}")
+            outer.seen["key \{k}"] = k
+            outer.seen.getOrInsert("key \{k}", 0) += k
+
+            let mut made: Array<String> = ["made \{k}"]
+            take(made, outer.words)
+            stash(made)
+
+            // These keep no heap of the region's.
+            let mut spare: Array<String> = []
+            take(made, spare)
+            count(made)
+            total = made.length
+            ids[k] = k
+            ids.getOrInsert(k, 0) += 1
+        }
+    }
+    return 0
+}

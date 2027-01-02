@@ -321,8 +321,12 @@ any release.
 
 `region { .. }` opens an arena. Every String the block allocates comes from
 the arena, and the arena is freed when the block exits. A value the region
-allocated may not be stored where it outlives the region, and may not be
-passed to a `consume` parameter inside it. A value the block returns is the
+allocated may not be stored where it outlives the region: a variable from
+outside, module state, or an entry of a map from outside, its key included. It
+may not be passed to a `consume` parameter inside the region. A function that
+changes an array made in the region could move an element out of it, so the
+call is refused if the function can also reach module state that holds heap or
+gets a `modify` argument from outside. A value the block returns is the
 caller's to release.
 
 A region that holds an `await` has an arena of its own, so other tasks and

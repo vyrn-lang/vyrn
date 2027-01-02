@@ -10,7 +10,7 @@ type Wrapped = { text: String, size: Int64 }
 
 type Boxed = Empty | Wrapped
 
-let mut held: String = ""
+let mut held = 0
 
 fn detect(tag: String) -> Int64 {
     let mut ds: Array<String> = []
@@ -74,9 +74,9 @@ fn main() -> Int64 {
     n = n + detect("dropped   ")
 
     region {
-        held = six + sixb
-        held = sixb + six
-        n = n + held.byteLength
+        let s = six + sixb
+        held = s.byteLength
+        n = n + held
     }
     n = n + detect("global    ")
 
