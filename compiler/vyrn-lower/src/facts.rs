@@ -1357,19 +1357,19 @@ impl State {
 
     /// The state's premises indexed once, for many queries.
     pub fn prover(&self) -> Prover<'_> {
-        let mut lengths: Vec<Term> = (self.facts.iter().flat_map(|f| &f.terms))
+        // The facts are in order of their terms, then their constants.
+        let mut best: Vec<&Lin> = Vec::new();
+        for p in self.facts.iter() {
+            if best.last().is_none_or(|b| b.terms != p.terms) {
+                best.push(p);
+            }
+        }
+        let mut lengths: Vec<Term> = (best.iter().flat_map(|f| &f.terms))
             .map(|(t, _)| *t)
             .filter(|t| t.is_length())
             .collect();
         lengths.sort_unstable();
         lengths.dedup();
-        let mut best: QuickMap<&[(Term, i64)], &Lin> = QuickMap::default();
-        for p in self.facts.iter() {
-            let e = best.entry(p.terms.as_slice()).or_insert(p);
-            if p.c < e.c {
-                *e = p;
-            }
-        }
         Prover {
             st: self,
             lengths,
@@ -1639,11 +1639,12 @@ impl State {
 /// (the least constant).
 pub struct Prover<'a> {
     st: &'a State,
-    /// The lengths the facts name, sorted. The premises are `st.facts`, then
-    /// the axioms of these.
+    /// The lengths the facts name, sorted. The premises are `best`, then the
+    /// axioms of these.
     lengths: Vec<Term>,
-    /// For each term list, the fact with the least constant.
-    best: QuickMap<&'a [(Term, i64)], &'a Lin>,
+    /// For each term list, the fact with the least constant, in order of the
+    /// terms. It proves what each other fact of its list does.
+    best: Vec<&'a Lin>,
 }
 
 /// A premise of a search: a fact of the state, or a length axiom held
@@ -1704,7 +1705,7 @@ impl<'a> Prover<'a> {
     /// lengths, then those of `g`'s own lengths, which may appear in no fact.
     fn premises<'g>(&'g self, g: &'g Lin) -> impl Iterator<Item = Prem<'a>> + 'g {
         let axioms = |t: &Term| [axiom(*t, 1), axiom(*t, -1)];
-        (self.st.facts.iter().map(Prem::Fact))
+        (self.best.iter().map(|p| Prem::Fact(p)))
             .chain(self.lengths.iter().flat_map(axioms))
             .chain(
                 (g.terms.iter().map(|(t, _)| t))
@@ -1817,7 +1818,8 @@ impl<'a> Prover<'a> {
     /// least constant, when that constant is at most `c`: a fact, or the
     /// axiom of a length a fact or `g` names. The first on a tie.
     fn one(&self, g: &Lin, terms: &[(Term, i64)], c: i64) -> Option<Prem<'a>> {
-        let fact = self.best.get(terms).map(|p| Prem::Fact(p));
+        let at = (self.best).binary_search_by(|p| p.terms.as_slice().cmp(terms));
+        let fact = at.ok().map(|i| Prem::Fact(self.best[i]));
         let indexed = axiom_on(terms, |t| self.lengths.binary_search(&t).is_ok());
         let indexed = fact
             .into_iter()
