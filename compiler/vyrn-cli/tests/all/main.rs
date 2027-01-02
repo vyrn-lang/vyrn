@@ -23,6 +23,8 @@ mod checker_census;
 mod cli;
 mod cli_census;
 mod clib;
+#[cfg(unix)]
+mod closed_streams;
 mod codecs;
 mod codequotes;
 mod columns;
