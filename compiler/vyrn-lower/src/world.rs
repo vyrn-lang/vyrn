@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 
 use vyrn_frontend::ast::{FnId, Function, Key, Name, Program, Type};
 use vyrn_frontend::checker;
+use vyrn_frontend::core::check::{Site, Why};
 use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St, Target};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::effects::{atom, Effects};
@@ -696,18 +697,20 @@ impl World {
     /// other check run, down to a check alone. Sound by induction on a run's
     /// steps: the first check that would fail comes after ones that held, and
     /// those are all its part's proof assumes. Past [`CAPS`] proofs that ended
-    /// at a cap, every check still open is kept.
+    /// at a cap, every check still open is kept. A check says whether the search
+    /// for its last proof did ([`Why::GaveUp`]).
     pub fn keep_unproved(&self, body: &mut Body) {
         let types = self.ownership.proto.types();
         let contracts = self.contracts();
-        let mut lost = Vec::new();
+        let mut lost: Vec<(Site, Why)> = Vec::new();
         for frame in body.frames() {
             let mut caps = 0;
             // The rows of the first are every one the walk removed.
             let mut parts = vec![None];
             while let Some(part) = parts.pop() {
                 if caps > CAPS {
-                    lost.extend(part.into_iter().flatten());
+                    let rest = part.into_iter().flatten();
+                    lost.extend(rest.map(|s| (s, Why::GaveUp)));
                     continue;
                 }
                 let size = part.as_ref().map_or(usize::MAX, Vec::len);
@@ -719,7 +722,11 @@ impl World {
                 let asked = alone.as_ref().unwrap_or(frame);
                 let left = crate::vcgen::removed(asked, types, contracts, alone.is_some());
                 caps += usize::from(left.capped);
-                lost.extend(left.failed.iter().copied());
+                let why = match left.capped && left.reads {
+                    true => Why::GaveUp,
+                    false => Why::NoProof,
+                };
+                lost.extend(left.failed.iter().map(|s| (*s, why.clone())));
                 let mut open = left.open;
                 // What failed may be a row outside the part: asking the same
                 // part again would answer the same.
@@ -727,8 +734,7 @@ impl World {
                 // With what failed run, the rest may show all of it.
                 match open.len() {
                     0 => {}
-                    1 if left.failed.is_empty() => lost.append(&mut open),
-                    1 if same => lost.append(&mut open),
+                    1 if left.failed.is_empty() || same => lost.push((open[0], why)),
                     _ if !left.failed.is_empty() && !same => parts.push(Some(open)),
                     n => {
                         parts.push(Some(open.split_off(n / 2)));
@@ -737,7 +743,9 @@ impl World {
                 }
             }
         }
-        body.keep_checks(|c| lost.contains(&c.site));
+        body.keep_checks_for(|c| {
+            (lost.iter().find(|(s, _)| *s == c.site)).map(|(_, why)| why.clone())
+        });
     }
 
     /// How many check rows a build leaves out of row `id`'s body, where the

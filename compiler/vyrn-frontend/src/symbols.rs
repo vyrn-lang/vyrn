@@ -340,22 +340,23 @@ pub struct ContractNote {
     pub text: String,
 }
 
-/// Where a function runs, if the program hands it to a translator or such a function calls it.
+/// A short note on a function, which an editor shows above it, and the rest for its hover: where
+/// it runs, or that the proofs of its checks were given up.
 #[derive(Debug, Clone)]
-pub struct RunNote {
+pub struct FnNote {
     /// The function, as its module writes it.
     pub name: String,
     /// The module that declares it; `None` for this document.
     pub file: Option<String>,
     /// 1-based line of the declaration.
     pub line: usize,
-    /// The machines, as short as a lens: `GPU, CPU`.
-    pub on: String,
-    /// The same as a sentence, with who hands the function over or calls it, for a hover.
+    /// The note, as short as a lens: `GPU, CPU`.
+    pub title: String,
+    /// The same in sentences, for a hover.
     pub why: String,
 }
 
-impl RunNote {
+impl FnNote {
     /// Whether `r` names the function of the note, both of the same document. The note may be of
     /// an earlier text of it, so only a member, whose name may stand twice, is found by its line.
     pub fn is_of(&self, r: &Resolution) -> bool {

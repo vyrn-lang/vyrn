@@ -36,7 +36,7 @@ pub fn engine() -> Box<GenEngine> {
     vyrn_lower::gen_engine(claim)
 }
 
-pub use vyrn_codegen::fncode::{places, unsettled};
+pub use vyrn_codegen::fncode::{places, proved, unsettled};
 
 /// Claims a generation run, or declines it with `None`, which the frontend
 /// reports as an error.

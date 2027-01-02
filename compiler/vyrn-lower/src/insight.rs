@@ -17,7 +17,9 @@ use vyrn_frontend::core::{
 };
 use vyrn_frontend::trap::Rule;
 
-use vyrn_frontend::symbols::{CheckProof, ContractNote, CostItem, CostLine, FnCost, Ground};
+use vyrn_frontend::symbols::{
+    CheckProof, ContractNote, CostItem, CostLine, FnCost, FnNote, Ground,
+};
 
 use crate::elide::Proof;
 use crate::facts::{Premise, Src};
@@ -417,6 +419,11 @@ pub fn said<'n>(why: &Why, body: &Body, named: &dyn Fn(FnId) -> Option<&'n str>)
              without the check"
                 .into()
         }
+        Why::GaveUp => {
+            "the compiler sees why it holds, but the search for a proof of this long function \
+             ended at its limit; in a shorter function the check may go"
+                .into()
+        }
         Why::Nonlinear => {
             "the compiler proves only sums of names and lengths times constants, and this check \
              is no such sum"
@@ -511,6 +518,9 @@ pub fn brief<'n>(
         Why::Wraps(n) => hidden(format!("{} may overflow", sum(*n, body))),
         Why::Rule => hidden("only a `where` about equal lengths can be proved".into()),
         Why::NoProof => hidden("the logic kernel has no proof of this function".into()),
+        Why::GaveUp => {
+            hidden("the search for a proof of this long function ended at its limit".into())
+        }
         Why::Nonlinear => hidden("only sums of names and lengths can be proved".into()),
     };
     Brief {
@@ -1094,6 +1104,49 @@ pub fn fn_costs(program: &Program, world: &World) -> Vec<FnCost> {
                 line: f.line,
                 lines: lines(shown),
             }
+        })
+        .collect()
+}
+
+/// A note on each function of the root file with checks that stay because the search for a proof
+/// ended at its limit ([`Why::GaveUp`]), which a build alone finds.
+pub fn given_up(program: &Program, world: &World) -> Vec<FnNote> {
+    fn lines(b: &Body, out: &mut Vec<u32>) {
+        out.extend(rows(&b.stmts).filter_map(|(s, _)| match s {
+            St::Check(c) if c.why == Why::GaveUp => Some(c.site.line as u32),
+            _ => None,
+        }));
+        b.lambdas.iter().for_each(|l| lines(l, out));
+    }
+    (crate::verdict::table(program, world).into_iter())
+        .filter_map(|v| {
+            let mut at = Vec::new();
+            lines(world.body_at(v.id)?, &mut at);
+            let n = at.len();
+            at.sort_unstable();
+            at.dedup();
+            let (from, to) = (*at.first()?, *at.last()?);
+            let (checks, stay, hold) = match n {
+                1 => ("check", "stays", "it holds"),
+                _ => ("checks", "stay", "they hold"),
+            };
+            let place = match at.len() {
+                1 => format!("on line {from}"),
+                _ => format!("between lines {from} and {to}"),
+            };
+            let f = &program.functions[v.id.index()];
+            Some(FnNote {
+                name: program.spellings.speech(None).name(&f.name),
+                file: None,
+                line: f.line,
+                title: format!("{n} {checks} {stay}"),
+                why: format!(
+                    "{n} {checks} {place} {stay}, though the compiler sees why {hold}: the \
+                     search for a proof of this long function ended at its limit. In a shorter \
+                     function {} may go.",
+                    if n == 1 { "it" } else { "they" }
+                ),
+            })
         })
         .collect()
 }

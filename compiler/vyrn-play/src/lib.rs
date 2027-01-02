@@ -45,7 +45,7 @@ use vyrn_frontend::rules::{IntoHole, Rule};
 use vyrn_frontend::runs::Act;
 use vyrn_frontend::schema::Json;
 use vyrn_frontend::symbolmap::same_file;
-use vyrn_frontend::symbols::{After, RunNote, ShownGoal};
+use vyrn_frontend::symbols::{After, FnNote, ShownGoal};
 use vyrn_frontend::{analyze_judged, fmt, parser, prelude, prelude_document, rename};
 use vyrn_frontend::{
     analyze_linked, inlay_hints, member_completions, member_context, resolve, scope_completions,
@@ -1072,7 +1072,7 @@ fn compiled(
 
 /// Where the functions of the tab `src` run. A tab that hands no function to a translator does not
 /// say it: another tab that imports it does.
-fn places(src: &str, project: &Project) -> Vec<RunNote> {
+fn places(src: &str, project: &Project) -> Vec<FnNote> {
     let files = std::sync::Arc::new(project.resolver());
     let engine = engine(files.clone());
     let of = |text: &str, root: &str| {
@@ -1478,7 +1478,7 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
         let at = (found.symbols.iter())
             .find(|s| s.file.is_none() && s.line == n.line)
             .map_or((n.line, 1), |s| (s.line, s.col));
-        lens(n.line, n.on.clone(), "references", &n.name, at, &n.why);
+        lens(n.line, n.title.clone(), "references", &n.name, at, &n.why);
     }
     let own = |s: &&Symbol| {
         let kind = matches!(s.kind, SymbolKind::Function | SymbolKind::Type);

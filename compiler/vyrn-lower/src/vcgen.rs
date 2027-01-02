@@ -582,6 +582,8 @@ pub struct Left {
     pub open: Vec<Site>,
     /// Whether the last proof ended past a cap.
     pub capped: bool,
+    /// Whether the model reads the body, so that a proof was searched for.
+    pub reads: bool,
 }
 
 impl Left {
@@ -673,6 +675,7 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts, part: b
     }
     // A body the model reads in no mode is past a cap, as few parts of it read.
     left.capped |= !reads;
+    left.reads = reads;
     left
 }
 
