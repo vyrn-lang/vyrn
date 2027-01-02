@@ -24,12 +24,33 @@ Site {
     ],
     description: "Vyrn is a systems language: types with rules, proofs at compile time, no garbage collector, one function for CPU and GPU, and your own language in the code.",
     menu: [
-        MenuRow { path: "/guide", label: "Docs" },
+        MenuRow { path: "/language", label: "Docs" },
         MenuRow { path: "/vyx", label: "Vyx" },
         MenuRow { path: "/explore", label: "Explore" },
         MenuRow { path: "/play", label: "Play" },
     ],
     areas: [
+        Area {
+            path: "/language",
+            label: "Language",
+            icon: "book",
+            shelf: Some(Shelf {
+                heading: "Language reference",
+                unit: "Page",
+                suffix: "Vyrn language reference",
+                intro: "The rules of the language, one topic on each page. Each program is checked by the compiler. To learn Vyrn step by step, start with [the guide](/guide.html).",
+                notes: [],
+            }),
+            groups: [
+                Group { name: "Values", icon: "edit", modules: [] },
+                Group { name: "Data", icon: "archive", modules: [] },
+                Group { name: "Functions", icon: "code", modules: [] },
+                Group { name: "Conditions", icon: "checkmark", modules: [] },
+                Group { name: "Abstraction", icon: "settings", modules: [] },
+                Group { name: "At the same time", icon: "clock", modules: [] },
+                Group { name: "Programs", icon: "activity", modules: [] },
+            ],
+        },
         Area {
             path: "/guide",
             label: "Guide",
@@ -125,27 +146,6 @@ Site {
             groups: [
                 Group { name: "Commands", icon: "settings", modules: [] },
                 Group { name: "Workspace", icon: "bookmark", modules: [] },
-            ],
-        },
-        Area {
-            path: "/language",
-            label: "Language",
-            icon: "book",
-            shelf: Some(Shelf {
-                heading: "Language reference",
-                unit: "Page",
-                suffix: "Vyrn language reference",
-                intro: "The rules of the language, one topic on each page. [The guide](/guide.html) explains the same features step by step. Each program here is checked by the compiler.",
-                notes: [],
-            }),
-            groups: [
-                Group { name: "Values", icon: "edit", modules: [] },
-                Group { name: "Data", icon: "archive", modules: [] },
-                Group { name: "Functions", icon: "code", modules: [] },
-                Group { name: "Conditions", icon: "checkmark", modules: [] },
-                Group { name: "Abstraction", icon: "settings", modules: [] },
-                Group { name: "At the same time", icon: "clock", modules: [] },
-                Group { name: "Programs", icon: "activity", modules: [] },
             ],
         },
         Area {
