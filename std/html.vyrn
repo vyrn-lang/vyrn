@@ -96,6 +96,20 @@ export fn cls(s: consume String) -> Attr {
     return Cls(s)
 }
 
+/// An attribute. Its value is escaped and cannot leave its quotes, but the browser still
+/// acts on it: an address may be `javascript:..`, `srcdoc` holds a page, and `style` and `onclick`
+/// hold code. Keep text from input out of the last three, and give an address from input a
+/// type that names its schemes:
+///
+/// ```vyrn
+/// import { Html, attr, el, text } from "std/html"
+///
+/// type WebUrl = String where value =~ "https?://.+"
+///
+/// fn link(to: WebUrl) -> Html {
+///     return el("a", [attr("href", to.copy())], [text(to.copy())])
+/// }
+/// ```
 export fn attr(n: consume String, v: consume String) -> Attr {
     return A(n, v)
 }
