@@ -93,6 +93,9 @@ intrinsic fn writeBytes(
     fdFlags: Int32,
 ) -> Result<Bool, Int64> effects fsWrite
 
+/// Writes the bytes of `from` to `to`. An errno below 0 is about `from`.
+intrinsic fn copyAt(from: String, to: String) -> Result<Bool, Int64> effects fsRead + fsWrite
+
 intrinsic fn renameAt(from: String, to: String) -> Result<Bool, Int64> effects fsWrite
 
 intrinsic fn fsyncAt(p: String) -> Result<Bool, Int64> effects fsWrite
@@ -149,12 +152,17 @@ export fn appendFile<B: Bytes>(p: String, b: B) -> Result<Bool, FileError> {
     return said(writeBytes(p, b.bytes(), 1, 1), "write", p)
 }
 
-/// Creates or truncates the file `to` and writes the bytes of `from` to it.
-/// The whole file is held in memory between the two.
+/// Creates or truncates the file `to` and writes the bytes of `from` to it. A file that
+/// this creates may be read, written and run by whom `from` may, less what the system
+/// takes from every new file. The whole file is held in memory between the two.
 export fn copyFile(from: String, to: String) -> Result<Bool, FileError> {
-    return match readFileBytes(from) {
-        Ok(b) => writeFile(to, b),
-        Err(why) => Err(why),
+    return match copyAt(from, to) {
+        Ok(done) => Ok(done),
+        Err(errno) => Err(if errno < 0 {
+            failed(0 - errno, "read", from)
+        } else {
+            failed(errno, "write", to)
+        }),
     }
 }
 

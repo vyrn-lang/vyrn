@@ -735,7 +735,6 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
                                                 guest out) {
     (void)w;
     (void)dirflags;
-    (void)rights_inheriting;
     if (dirfd != PREOPEN_FD) return E_BADF;
     char* name = path_at(path, path_len);
     if (!name) return E_BADF;
@@ -782,7 +781,12 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
 #ifdef _WIN32
     int mode = 0666;
 #else
-    int mode = oflags & OFLAGS_EXCL ? 0600 : 0666;
+    /* `openLike` in std/runtime: the new file gets the mode of an open one. */
+    struct desc* like = desc_of((uint32_t)rights_inheriting);
+    struct stat st;
+    int mode = oflags & OFLAGS_EXCL ? 0600
+             : like && like->kind == 1 && fstat(like->fd, &st) == 0 ? (int)(st.st_mode & 0777)
+                                                                    : 0666;
 #endif
     int fd = vh_open(name, flags | VH_BINARY, mode);
     int failed = fd < 0 ? wasi_errno(errno) : E_SUCCESS;

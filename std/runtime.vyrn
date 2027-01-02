@@ -1667,12 +1667,29 @@ fn typeUnder(fd: Int32, path: Addr) -> Int32 {
 /// ponytail: no prefix matching against the preopens' names, so an absolute
 /// guest path opens only under a preopen mounted at `/`.
 export fn openAt(path: Addr, oflags: Int32, rights: Int64, fdFlags: Int32) -> Int32 {
+    return openLike(path, oflags, rights, fdFlags, 0)
+}
+
+/// `openAt`, and a file that this creates may be used as the open file `like` may, unless
+/// that is 0. WASI has no modes, so `like` stands in the rights that a file inherits, which a
+/// file has no use for and a host may ignore.
+fn openLike(path: Addr, oflags: Int32, rights: Int64, fdFlags: Int32, like: Int32) -> Int32 {
     let plen = Addr(load64At(path, "Array.len"))
     let sc = partAt(heapBase(), "Heap.scratch")
     let mut fd: Int32 = 3
     let mut worst: Int32 = 76
     while fdPrestatGet(fd, sc) == 0 {
-        let e = pathOpen(fd, 1, path + 16, Int32(plen), oflags, rights, 0, fdFlags, sc + 8)
+        let e = pathOpen(
+            fd,
+            1,
+            path + 16,
+            Int32(plen),
+            oflags,
+            rights,
+            Int64(like),
+            fdFlags,
+            sc + 8,
+        )
         if e == 0 {
             return Int32(load32(sc + 8))
         }
@@ -1823,11 +1840,16 @@ fn readFileBytesGenAt(path: Addr) -> Result<Int64, Int64> {
     return Ok(Int64(UAddr(buf)))
 }
 
-/// `write_file_bytes`: the only file writer. Opens the file with `oflags` and
-/// `fdFlags` and writes every byte; `Ok` carries 1 (`true`). The descriptor is
-/// closed on every path, and a failed close fails the write.
+/// `write_file_bytes`: opens the file with `oflags` and `fdFlags` and writes every byte;
+/// `Ok` carries 1 (`true`). The descriptor is closed on every path, and a failed close
+/// fails the write.
 fn writeBytesAt(path: Addr, b: Addr, oflags: Int32, fdFlags: Int32) -> Result<Int64, Int64> {
-    let fd = openAt(path, oflags, 64, fdFlags)
+    return writeTo(openAt(path, oflags, 64, fdFlags), b)
+}
+
+/// Writes every byte of the array `b` to the descriptor `fd` and closes it. Below 0 `fd` is
+/// an open that failed.
+fn writeTo(fd: Int32, b: Addr) -> Result<Int64, Int64> {
     if fd < 0 {
         return failed()
     }
@@ -1847,6 +1869,28 @@ export fn writeFileBytesV(
     fdFlags: Int32,
 ) -> Result<Bool, Int64> {
     return adopt(writeBytesAt(addr(path), addr(b), oflags, fdFlags))
+}
+
+/// `copyAt`: reads all of `from` before it opens `to`, which may be the same file. An errno
+/// of `from` is negative, so the caller knows which file it is about.
+fn copyFileAt(from: Addr, to: Addr) -> Result<Int64, Int64> {
+    let fd = openAt(from, 0, 2, 0)
+    let b: Addr = if fd < 0 { 0 } else { readAll(fd) }
+    if b == 0 {
+        if fd >= 0 {
+            fdClose(fd)
+        }
+        return Err(-Int64(load32At(heapBase(), "Heap.slurped")))
+    }
+    let out = openLike(to, 9, 64, 0, fd)
+    let wrote = writeTo(out, b)
+    fdClose(fd)
+    free(b)
+    return wrote
+}
+
+export fn copyFileV(from: String, to: String) -> Result<Bool, Int64> {
+    return adopt(copyFileAt(addr(from), addr(to)))
 }
 
 /// `writeStdout(bytes)`: `print` for bytes, through the same buffered writer.

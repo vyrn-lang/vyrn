@@ -347,6 +347,56 @@ fn main() -> Int64 {
     }
 }
 
+/// A copy may be read and run by whom the original may, and a file that was there keeps its mode.
+#[cfg(unix)]
+#[test]
+fn a_copy_keeps_who_may_read_the_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let _end = deadline("a_copy_keeps_who_may_read_the_file", 120);
+    let dir = scratch("copymode");
+    let src = r#"import { copyFile } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    for to in ["secret.copy", "there.copy", "no/such.copy"] {
+        print(match copyFile("secret", to) {
+            Ok(_) => "copied",
+            Err(why) => "\{why}",
+        })
+    }
+    let _ = copyFile("tool", "tool.copy")
+    print(match copyFile("none", "none.copy") {
+        Ok(_) => "copied",
+        Err(why) => "\{why}",
+    })
+    return 0
+}
+"#;
+    let files = [("secret", 0o600), ("tool", 0o755), ("there.copy", 0o644)];
+    for mut c in both(&dir, src) {
+        for (name, mode) in files {
+            let at = dir.join(name);
+            std::fs::write(&at, name).unwrap();
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        assert_eq!(
+            said(&mut c),
+            "copied\ncopied\ncannot find `no/such.copy`\ncannot find `none`\n"
+        );
+        for (name, mode) in [
+            ("secret.copy", 0o600),
+            ("tool.copy", 0o755),
+            ("there.copy", 0o644),
+        ] {
+            let at = dir.join(name);
+            // The mask of the test takes the same from both.
+            let now = std::fs::metadata(&at).unwrap().permissions().mode() & 0o777;
+            assert_eq!(now & 0o700, mode & 0o700, "{name}");
+            assert_eq!(now & !mode, 0, "{name}");
+            std::fs::remove_file(at).unwrap();
+        }
+    }
+}
+
 /// A program with no file descriptor left still gets random bytes.
 #[cfg(target_os = "linux")]
 #[test]

@@ -772,7 +772,7 @@ fn link<X: 'static, A: Address>(
               path_len: i32,
               oflags: i32,
               rights: i64,
-              _rights_inheriting: i64,
+              like: i64,
               fdflags: i32,
               out: A|
               -> i32 {
@@ -829,9 +829,15 @@ fn link<X: 'static, A: Address>(
                 .truncate(oflags & OFLAGS_TRUNC != 0);
             let temp = oflags & OFLAGS_EXCL != 0;
             #[cfg(unix)]
-            if temp {
-                std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+            {
+                use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+                // `openLike` in std/runtime: the new file gets the mode of an open one.
+                let like = (host.files.get(&(like as i32))).and_then(|f| f.metadata().ok());
+                let usual = like.map_or(0o666, |m| m.permissions().mode() & 0o777);
+                opts.mode(if temp { 0o600 } else { usual });
             }
+            #[cfg(not(unix))]
+            let _ = like;
             match opts.open(&full) {
                 Ok(f) => {
                     if temp {
