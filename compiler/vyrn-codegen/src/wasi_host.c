@@ -814,7 +814,7 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
     char* to = path_at(new_, new_len);
     int rc;
     if (!from || !to) {
-        rc = E_NOENT;
+        rc = E_BADF;
     } else if (!under_root(from, old_len) || !under_root(to, new_len)) {
         rc = E_NOTCAPABLE;
     } else {

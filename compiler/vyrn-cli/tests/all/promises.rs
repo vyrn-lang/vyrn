@@ -397,6 +397,27 @@ fn main() -> Int64 {
     }
 }
 
+/// A path with a NUL is the same error on both hosts.
+#[test]
+fn a_rename_to_a_path_with_a_nul_is_one_error() {
+    let _end = deadline("a_rename_to_a_path_with_a_nul", 120);
+    let dir = scratch("nulname");
+    std::fs::write(dir.join("a.txt"), "a").unwrap();
+    let src = r#"import { renameFile } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    print(match renameFile("a.txt", "b\u{0}c") {
+        Ok(_) => "renamed",
+        Err(why) => "\{why}".substring(0, 12),
+    })
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "cannot write\n");
+    }
+}
+
 /// A program with no file descriptor left still gets random bytes.
 #[cfg(target_os = "linux")]
 #[test]
