@@ -651,6 +651,12 @@ fn readRequest(s: Int64, c: String, sent: consume Input) -> Result<Whole, Refuse
     let mut began: Option<Duration> = None
     let mut from = at
     while true {
+        // An empty line may come in two pieces, and the first is no end of one.
+        let start = pastLines(b, at)
+        if start > at {
+            at = start
+            from = start
+        }
         if let Some(end) = headEnd(b, from) {
             if end - at > headLimit() {
                 return Err(headTooLarge())

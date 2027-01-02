@@ -340,6 +340,11 @@ import { Request, Response } from "std/http"
         c.write_all(("\r\n".to_string() + &post("/l", "0", "")).as_bytes())
             .expect("write");
         assert!(next_response(&mut c).ends_with("\r\n\r\n/l0"));
+        c.write_all(b"\r").expect("write");
+        std::thread::sleep(Duration::from_millis(100));
+        c.write_all(("\n".to_string() + &post("/m", "0", "")).as_bytes())
+            .expect("write");
+        assert!(next_response(&mut c).ends_with("\r\n\r\n/m0"));
         // A client may ask before it sends a body.
         let asks = "POST /ask HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\
                     Expect: 100-continue\r\n\r\n";
