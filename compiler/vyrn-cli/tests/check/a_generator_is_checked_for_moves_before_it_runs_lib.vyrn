@@ -1,0 +1,7 @@
+import { panic } from "std/assert"
+
+export gen fn spell(text: String) -> Code {
+    let first = text.copy()
+    let second = first
+    return panic("\{first} is no code, and neither is \{second}")
+}

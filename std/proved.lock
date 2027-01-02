@@ -6,7 +6,6 @@ logic/arithmetic	Ordered	Int	loose reach shift next rise meet
 logic/arithmetic	Ring	Int	restore undo
 logic/lawful-equality	LawfulEq	Nat	reflexive sound
 logic/lawful-equality	LawfulEq	Int	reflexive sound
-logic/lawful-equality	LawfulEq	List	reflexive sound
 logic/lawful-equality	LawfulEq	Int8	reflexive sound
 logic/lawful-equality	LawfulEq	Int16	reflexive sound
 logic/lawful-equality	LawfulEq	Int32	reflexive sound

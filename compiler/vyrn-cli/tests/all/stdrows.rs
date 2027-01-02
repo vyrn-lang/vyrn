@@ -260,6 +260,12 @@ fn a_cold_fill_writes_each_entry_alike_in_any_order() {
     let a = tree_of("stdrows-order-a", strings_first);
     let mut b = tree_of("stdrows-order-b", json_first);
     b.std = a.std.clone();
+    // `std/arrays` loads `std/strings`, so a call of it in `std/json` writes the entry of
+    // `std/strings` while that of `std/arrays` is being written.
+    let json = a.std.join("json.vyrn");
+    let sorts = "\nfn sorted(xs: Array<Int64>) -> Array<Int64> {\n    return xs.sortWith((a, b) -> a - b)\n}\n";
+    let text = std::fs::read_to_string(&json).unwrap() + sorts;
+    std::fs::write(&json, text).unwrap();
     for t in [&a, &b] {
         let out = t.check(false);
         assert_eq!(out.0, Some(0), "{}", out.1);

@@ -461,7 +461,8 @@ pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Reco
             check_accum_inner(program, true, 0, None);
         let made = made.unwrap_or_default();
         // Both grow the program from one check, so it is typed once for them.
-        match crate::any::close(program, &made.entered) {
+        let held: Vec<crate::any::Entry> = made.entered.iter().map(|(_, e)| e.clone()).collect();
+        match crate::any::close(program, &held) {
             Ok(entered) => {
                 let asked = out.is_empty() && crate::implied::add(program, &made.asks);
                 if asked {
@@ -709,6 +710,24 @@ fn render_impl_head(imp: &crate::ast::ImplBlock) -> Hole {
     Hole::Parts(vec![
         Hole::Text(format!("impl{binder} {} for ", imp.protocol)),
         Hole::Type(imp.ty.clone()),
+    ])
+}
+
+/// The head of `imp` over each type argument: `impl<T> Show for Option<T>`.
+fn whole_head(imp: &crate::ast::ImplBlock) -> Hole {
+    let args = match &imp.ty {
+        Type::App(_, args) => args.len(),
+        t => t.children().count(),
+    };
+    let names = ["T", "U", "V", "W"].into_iter().map(String::from);
+    let more = (names.len() + 1..).map(|i| format!("T{i}"));
+    let list: Vec<String> = names.chain(more).take(args.max(1)).collect();
+    let list = list.join(", ");
+    let key = crate::types::type_key(&imp.ty).unwrap_or_default();
+    Hole::Parts(vec![
+        Hole::Text(format!("impl<{list}> {} for ", imp.protocol)),
+        Hole::Decl(key.to_string()),
+        Hole::Text(format!("<{list}>")),
     ])
 }
 
@@ -1367,7 +1386,7 @@ fn check_accum_inner(
         }
         // Each protocol the implemented one requires has an impl for the same
         // type: a bound grants what the protocol requires (`prelude::grants`).
-        if let Some(key) = crate::types::type_key(&imp.ty) {
+        if crate::types::type_key(&imp.ty).is_some() {
             let requires = match program.protocols.iter().find(|p| p.name == imp.protocol) {
                 Some(p) => p.requires.iter().map(String::as_str).collect(),
                 None => (crate::prelude::PROTOCOLS.iter())
@@ -1388,7 +1407,7 @@ fn check_accum_inner(
                 .any(|p| p.name == imp.protocol && !p.theorems.is_empty());
             for required in requires {
                 let mut asks = Vec::new();
-                let held = program.impls.get(required, &key).is_some()
+                let held = (program.impls.get(required, &imp.ty, &Declared(&types))).is_some()
                     || implied.holds(required, &imp.ty, &imp.module, &mut asks);
                 if held {
                     // A proof reads the members of what its protocol requires.
@@ -1437,6 +1456,17 @@ fn check_accum_inner(
                 ));
             }
         }
+        // The ownership passes read these three by the constructor alone.
+        let kernel = [Role::Owned, Role::Copy, Role::MustUse].map(|r| r.name());
+        if kernel.contains(&&*imp.protocol) && !imp.is_whole() {
+            out.push(cerr_at!(
+                imp.line,
+                imp.head_span(),
+                ImplPart,
+                head = render_impl_head(imp),
+                whole = whole_head(imp)
+            ));
+        }
         let tuple = matches!(imp.ty, Type::Record(_));
         // `impl P for Option` leaves the type's argument out.
         let bare = match &imp.ty {
@@ -1450,18 +1480,15 @@ fn check_accum_inner(
                 // `Option<Int64>` and `Option<String>` are disjoint, but
                 // dispatch keys on the constructor (`types::type_key`), and
                 // on the operand's where the protocol lets it differ.
-                let first = (program.impls.all(&imp.protocol, &key))
+                let first = (program.impls.of_key(&key))
+                    .filter(|f| f.protocol == imp.protocol)
                     .take_while(|f| !std::ptr::eq(*f, imp))
                     .find(|f| !decl.is_some_and(|p| told_apart(p, f, imp)));
                 if let Some(first) = first {
                     let open = [first, imp].into_iter().find(|i| i.ty.open_int().is_some());
                     let whole = match open {
                         Some(sizes) => render_impl_head(sizes),
-                        None => Hole::Parts(vec![
-                            Hole::Text(format!("impl<T> {} for ", imp.protocol)),
-                            Hole::Decl(key.to_string()),
-                            Hole::Text("<T>".into()),
-                        ]),
+                        None => whole_head(imp),
                     };
                     out.push(cerr_at!(
                         imp.line,
@@ -2231,7 +2258,8 @@ pub struct Recorded {
     /// edges.
     pub coercions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     /// Each type a value of which enters an `any P`, for [`crate::any::close`].
-    pub entered: Vec<crate::any::Entry>,
+    /// Each is with the module whose body does it, `None` for the root.
+    pub entered: Vec<(Option<Name>, crate::any::Entry)>,
 }
 
 /// Where the arguments of a call go that gives some by name.
@@ -2776,6 +2804,17 @@ impl Decls for Checker<'_> {
         self.frame.borrow().here.as_deref() == module
     }
 
+    fn reads_private(&self, d: &TypeDecl) -> bool {
+        let frame = self.frame.borrow();
+        frame.expanding || d.private_to(frame.here.as_deref())
+    }
+
+    /// The declarations are the program's own, which the flag is not set on.
+    fn released(&self, d: &TypeDecl) -> bool {
+        self.impls
+            .declares(crate::prelude::Role::Owned.name(), &d.name)
+    }
+
     fn coerced(&self, from: &Type, to: &Type) {
         let nodes = crate::types::record_node(from).zip(crate::types::record_node(to));
         let Some((from, to)) = nodes.filter(|(a, b)| a != b) else {
@@ -2796,7 +2835,8 @@ impl Decls for Checker<'_> {
             return false;
         }
         if let Some(r) = self.acc.borrow_mut().record.as_mut() {
-            let entry = (protocol.to_string(), from.clone());
+            let here = self.frame.borrow().here.clone();
+            let entry = (here, (protocol.to_string(), from.clone()));
             if !r.entered.contains(&entry) {
                 r.entered.push(entry);
             }
@@ -2932,8 +2972,8 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         let recv = self.expr(&args[0], scope, None, Some(fn_ret))?;
-        let found =
-            (self.impls.place(&recv, name)).or_else(|| self.impls.place(&self.base(&recv), name));
+        let found = (self.impls.place(&recv, name, self))
+            .or_else(|| self.impls.place(&self.base(&recv), name, self));
         let Some((imp, f)) = found else {
             return Ok(None);
         };
@@ -2949,6 +2989,7 @@ impl<'a> Checker<'a> {
         if self.recording() {
             if let Ok(Some(p)) = self.expansions.optional_site(
                 self.impls,
+                self,
                 Some(&recv),
                 name,
                 &args[0],
@@ -2989,8 +3030,8 @@ impl<'a> Checker<'a> {
     ) -> Result<Option<Type>, Diagnostic> {
         // The declared type first, because the impl is keyed by its name;
         // then the base, for a validated type.
-        let found =
-            (self.impls.place(recv, method)).or_else(|| self.impls.place(&self.base(recv), method));
+        let found = (self.impls.place(recv, method, self))
+            .or_else(|| self.impls.place(&self.base(recv), method, self));
         let Some((imp, f)) = found else {
             return Ok(None);
         };
@@ -3046,10 +3087,10 @@ impl<'a> Checker<'a> {
         Ok(subst)
     }
 
-    /// Whether the type key `key` implements `protocol`: it declares the impl,
-    /// and the impl's target dispatches ([`dispatches_on`]).
-    fn implements(&self, protocol: &str, key: &str) -> bool {
-        (self.impls.get(protocol, key)).is_some_and(|i| dispatches_on(&i.ty, self.types))
+    /// Whether `ty` itself implements `protocol`: an impl serves it, and the
+    /// impl's target dispatches ([`dispatches_on`]).
+    fn implements(&self, protocol: &str, ty: &Type) -> bool {
+        (self.impls.get(protocol, ty, self)).is_some_and(|i| dispatches_on(&i.ty, self.types))
     }
 
     /// Whether the module being checked is the home of the protocol `name`, or imports it.
@@ -3077,7 +3118,7 @@ impl<'a> Checker<'a> {
         let holds = implied.holds(protocol, ty, &here, &mut asks);
         if holds {
             asks.retain(|(p, t)| {
-                crate::types::type_key(t).is_some_and(|k| self.impls.get(p, &k).is_none())
+                crate::types::type_key(t).is_some() && self.impls.get(p, t, self).is_none()
             });
             self.acc.borrow_mut().asks.extend(asks);
         }
@@ -3098,9 +3139,8 @@ impl<'a> Checker<'a> {
         if crate::types::built_in_key(t).is_some() || !self.impls.any_of(role.name()) {
             return None;
         }
-        let key = crate::types::type_key(t)?;
-        (self.implements(role.name(), &key))
-            .then(|| self.impls.method(role.name(), t, role.member(0)))
+        (self.implements(role.name(), t))
+            .then(|| self.impls.method(role.name(), t, role.member(0), self))
             .flatten()
     }
 
@@ -3108,7 +3148,7 @@ impl<'a> Checker<'a> {
     /// run it twice. A type that refers to itself is copied by a walk per type,
     /// which ends because no type grows ([`crate::types::grows`]).
     fn structural_copy(&self, t: &Type, line: usize) -> Result<(), Diagnostic> {
-        let declares = |r: Role, k: &str| self.implements(r.name(), k);
+        let declares = |r: Role, t: &Type| self.implements(r.name(), t);
         if let Some(owned) = crate::declared::uncopied(t, self, &declares) {
             return Err(cerr!(line, CopyOwned, owned = &owned));
         }
@@ -3149,7 +3189,7 @@ impl<'a> Checker<'a> {
         self.reaches(ty, &|t| match t {
             Type::Fn(_, _) => Reach::No,
             t if crate::prelude::built_in(scoped, t) => Reach::Yes,
-            Type::Named(k) | Type::App(Head::Decl(k), _) if self.implements(scoped, k) => {
+            Type::Named(_) | Type::App(Head::Decl(_), _) if self.implements(scoped, t) => {
                 Reach::Yes
             }
             _ => Reach::Parts,
@@ -3631,7 +3671,7 @@ impl<'a> Checker<'a> {
                         let Some(packs) = crate::types::key_packs(&shape, self) else {
                             return Err(cerr!(line, MapKeyFloat, key));
                         };
-                        let member = |r: Role| self.impls.method(r.name(), key, r.member(0));
+                        let member = |r: Role| self.impls.method(r.name(), key, r.member(0), self);
                         let hash = member(Role::Hashable);
                         if hash.is_none() && !self.has_impl(hashable, key) {
                             let part = self.lacking(Role::Hashable, key, true);
@@ -4588,10 +4628,7 @@ impl<'a> Checker<'a> {
             false => vec![ty, &base],
         };
         for t in on {
-            let Some(k) = crate::types::type_key(t) else {
-                continue;
-            };
-            let impls = self.impls.all(protocol, &k);
+            let impls = self.impls.all(protocol, t, self);
             out.extend(
                 impls
                     .filter(|i| dispatches_on(&i.ty, self.types))
@@ -4614,8 +4651,7 @@ impl<'a> Checker<'a> {
     fn ctor_satisfies(&self, c: &Ctor, bound: &str) -> bool {
         match &c.head {
             Head::Param(f) => self.param_has_bound(f, bound),
-            h => crate::types::type_key(&Type::App(h.clone(), Args::NONE))
-                .is_some_and(|k| self.implements(bound, &k)),
+            _ => self.implements(bound, &c.open()),
         }
     }
 
@@ -4706,10 +4742,9 @@ impl<'a> Checker<'a> {
     /// `ty`'s arguments meet, or, where it declares none, an implied one.
     fn conforms(&self, ty: &Type, base: &Type, bound: &str) -> bool {
         // A tuple's implied impl is none of a type that names the tuple.
-        let declared = [ty, base].into_iter().find_map(|t| {
-            let key = crate::types::type_key(t)?;
-            (self.impls.get(bound, &key)).filter(|i| t == ty || !i.implied)
-        });
+        let declared = [ty, base]
+            .into_iter()
+            .find_map(|t| (self.impls.get(bound, t, self)).filter(|i| t == ty || !i.implied));
         match declared {
             Some(i) => {
                 self.declares_an_impl(ty, base, bound)
@@ -4726,10 +4761,8 @@ impl<'a> Checker<'a> {
     /// refinement where no member can make a value its rule does not hold for.
     fn declares_an_impl(&self, ty: &Type, base: &Type, bound: &str) -> bool {
         let declares = |t| {
-            crate::types::type_key(t).is_some_and(|k| {
-                let mut impls = self.impls.all(bound, &k);
-                impls.any(|i| dispatches_on(&i.ty, self.types) && self.is_default(bound, i))
-            })
+            let mut impls = self.impls.all(bound, t, self);
+            impls.any(|i| dispatches_on(&i.ty, self.types) && self.is_default(bound, i))
         };
         let ruled = || crate::types::ruled(ty, self);
         declares(ty) || (declares(base) && (!ruled() || self.only_reads_self(bound)))
@@ -5409,15 +5442,15 @@ impl<'a> Checker<'a> {
             self.dispatch(every);
             return Some(ty.clone());
         }
-        if !self.impls.has_member(name, ty, member) {
+        if !self.impls.has_member(name, ty, member, self) {
             return None;
         }
         // The literal is the value such a member hands back, so no call
         // builds it.
-        if self.impls.builds_nothing(name, ty, member) {
+        if self.impls.builds_nothing(name, ty, member, self) {
             return Some(ty.clone());
         }
-        self.dispatch(self.impls.method(name, ty, member));
+        self.dispatch(self.impls.method(name, ty, member, self));
         Some(ty.clone())
     }
 
@@ -5427,10 +5460,9 @@ impl<'a> Checker<'a> {
     /// is for `ty`.
     #[allow(clippy::type_complexity)]
     fn from_items(&self, ty: &Type) -> Option<(String, Vec<Arg>, Option<i128>)> {
-        let has = |r: &Role| self.impls.has_member(r.name(), ty, r.member(0));
+        let has = |r: &Role| self.impls.has_member(r.name(), ty, r.member(0), self);
         let role = crate::prelude::FROM_LITERAL.into_iter().find(has)?;
-        let key = crate::types::type_key(ty)?;
-        let imp = (self.impls.of_key(&key)).find(|i| i.protocol == role.name())?;
+        let imp = self.impls.get(role.name(), ty, self)?;
         let mut solved = QuickMap::default();
         crate::types::solve_param(&imp.ty, ty, &mut solved);
         let takes = imp.methods.iter().find(|m| m.name == role.member(0))?;
@@ -5456,7 +5488,7 @@ impl<'a> Checker<'a> {
     /// `FromNat` impl.
     fn from_nat(&self, ty: &Type) -> bool {
         let role = crate::prelude::Role::FromNat;
-        self.impls.has_member(role.name(), ty, role.member(0))
+        (self.impls).has_member(role.name(), ty, role.member(0), self)
     }
 
     /// Hands out the first recorded error as the `Err`; the rest stay in
@@ -5868,11 +5900,11 @@ impl<'a> Checker<'a> {
                         (None, t) if let Some((key, _)) = t.map_of() => key.clone(),
                         _ => Type::Int,
                     },
-                    _ if crate::types::lanes_impl(self.impls, &ity).is_some() => Type::Int,
+                    _ if crate::types::lanes_impl(self.impls, &ity, self).is_some() => Type::Int,
                     _ => {
                         // A user container's element is what its `nth` yields,
                         // looked up by the declared type.
-                        match crate::types::iterate_impl(self.impls, &ity) {
+                        match crate::types::iterate_impl(self.impls, &ity, self) {
                             Some((imp, _, nth)) => crate::types::under_head(imp, &ity, &nth.ret),
                             // The typed judgment refuses the loop.
                             None => Type::Err,
@@ -5886,7 +5918,9 @@ impl<'a> Checker<'a> {
                 // A `for` over a user container reads each element through its
                 // `nth`; record that read.
                 if self.recording() {
-                    if let Ok(Some(p)) = self.expansions.for_element(self.impls, &ity, iter, *line)
+                    if let Ok(Some(p)) = self
+                        .expansions
+                        .for_element(self.impls, self, &ity, iter, *line)
                     {
                         self.record_desugar(scope, |c, sc| {
                             let bind = |ty| Binding {
@@ -6077,7 +6111,7 @@ impl<'a> Checker<'a> {
         if let Some((k, i)) = crate::prelude::keyed(Role::IndexStore, &base) {
             return Some((k.take(&mut base), i.take(&mut base), k.names_entry()));
         }
-        let (imp, f) = self.impls.place(ty, "atSet")?;
+        let (imp, f) = self.impls.place(ty, "atSet", self)?;
         let under = |t: &Type| crate::types::under_head(imp, ty, t);
         let key = f.params.get(1).map_or(Type::Int, |p| under(&p.ty));
         Some((key, under(&f.ret), false))
@@ -6096,7 +6130,7 @@ impl<'a> Checker<'a> {
         let Some(mut on) = self.recorded_type(&args[0]) else {
             return;
         };
-        let item = match self.impls.place(&on, "atSet") {
+        let item = match self.impls.place(&on, "atSet", self) {
             Some((imp, f)) => crate::types::under_head(imp, &on, &f.ret),
             None => {
                 on = self.base(&on);
@@ -6123,14 +6157,14 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         line: usize,
     ) -> Result<Option<Type>, Diagnostic> {
-        let Some((_, part)) = self.impls.part(ty, field) else {
+        let Some((_, part)) = self.impls.part(ty, field, self) else {
             return Ok(None);
         };
         let part = std::ptr::from_ref(part) as usize;
         if self.open_parts.borrow().contains(&part) {
             return Err(cerr!(line, PartOfItself, name = field));
         }
-        let place = (self.expansions).part(self.impls, ty, field, at, recv, line);
+        let place = (self.expansions).part(self.impls, self, ty, field, at, recv, line);
         let Some(place) = place else { return Ok(None) };
         self.open_parts.borrow_mut().push(part);
         let mut found = Type::Err;
@@ -6207,7 +6241,7 @@ impl<'a> Checker<'a> {
                 if found.is_some() {
                     self.note_member(&ty, *line, *at);
                     let place = (self.expansions)
-                        .part(self.impls, &ty, field, anchor, &recv, *line)
+                        .part(self.impls, self, &ty, field, anchor, &recv, *line)
                         .expect("it was just expanded");
                     let (_, _, steps) =
                         crate::parser::place_steps(place).expect("a named part is a place");
@@ -6281,7 +6315,7 @@ impl<'a> Checker<'a> {
                 }
                 _ => self.judged().map(|_| None),
             },
-            Step::Index(index) => match self.impls.place(ty, "atSet") {
+            Step::Index(index) => match self.impls.place(ty, "atSet", self) {
                 Some((imp, f)) => {
                     let key = (f.params.get(1))
                         .map_or(Type::Int, |p| crate::types::under_head(imp, ty, &p.ty));
@@ -6524,7 +6558,10 @@ impl<'a> Checker<'a> {
             return;
         }
         let ty = |e: &Expr| self.expr(e, scope, None, fn_ret).ok();
-        if let Ok(Some((_, p))) = self.expansions.modify_site(self.impls, recv, ty, line) {
+        if let Ok(Some((_, p))) = self
+            .expansions
+            .modify_site(self.impls, self, recv, ty, line)
+        {
             self.record_projection(p, scope, fn_ret, |c, sc| {
                 for place in crate::project::arms(&p.place) {
                     c.record_modify_place(place, sc, fn_ret, line);
@@ -6558,6 +6595,7 @@ impl<'a> Checker<'a> {
             let rest: Vec<Step> = path[k + 1..].iter().map(|s| (*s).clone()).collect();
             let found = self.expansions.store_index(
                 self.impls,
+                self,
                 name,
                 &base[..k],
                 index,
@@ -6827,6 +6865,7 @@ impl<'a> Checker<'a> {
                         .map_err(|d| on_name(d, id.col()))?;
                     let sig = Type::Fn(sptys.to_vec(), Box::new(sret.clone()));
                     let source = StoredSource {
+                        here: self.frame.borrow().here.clone(),
                         sig: self.base(&sig),
                         named: Some(name.clone()),
                         lambda: None,
@@ -6988,7 +7027,9 @@ impl<'a> Checker<'a> {
                     Some(o)
                         if ty.is_err()
                             && !o.compares()
-                            && !(self.impls).operands(o.protocol, o.member, &lt).is_empty() =>
+                            && !(self.impls)
+                                .operands(o.protocol, o.member, &lt, self)
+                                .is_empty() =>
                     {
                         let (proto, name) = (o.protocol, o.member);
                         Err(cerr!(
@@ -7152,9 +7193,9 @@ impl<'a> Checker<'a> {
                 // and the type has no field of that name (`LengthFieldAndImpl`).
                 let length = Role::Length;
                 let calls = field == crate::prelude::LENGTH
-                    && self.impls.has_member(length.name(), &ety, field);
+                    && (self.impls).has_member(length.name(), &ety, field, self);
                 if let Some(f) = calls
-                    .then(|| self.impls.method(length.name(), &ety, field))
+                    .then(|| self.impls.method(length.name(), &ety, field, self))
                     .flatten()
                 {
                     let recv = (std::slice::from_ref(&**expr), false);
@@ -7382,8 +7423,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Refuses `verb` on field `field` of `ty` where the field is private and
-    /// this module is not the one that declares `ty`. Code a generator wrote
-    /// reads as its own module, which a banner names.
+    /// this module is not the one that declares `ty`.
     fn field_visible(
         &self,
         ty: &Type,
@@ -7397,19 +7437,7 @@ impl<'a> Checker<'a> {
         let Some(d) = self.decl(n).filter(|d| d.private_field(field)) else {
             return Ok(());
         };
-        let (here, expanding) = {
-            let frame = self.frame.borrow();
-            (frame.here.clone(), frame.expanding)
-        };
-        let written = |m: &Option<Name>| m.as_deref().is_some_and(|m| m.contains("generated by "));
-        // A declaration with no module is the root's, which no module reads,
-        // or the prelude's, whose fields every module reads.
-        if expanding
-            || d.module.is_none()
-            || here == d.module
-            || written(&here)
-            || written(&d.module)
-        {
+        if self.reads_private(d) {
             return Ok(());
         }
         let ty = d.name.rsplit_once('$').map_or(d.name.as_str(), |(_, t)| t);
@@ -7675,7 +7703,8 @@ impl<'a> Checker<'a> {
                 return Some(vs[0].payload.first().cloned().unwrap_or(Type::Unit));
             }
         }
-        let key = crate::types::type_key(ty).filter(|k| self.implements(fallible.name(), k))?;
+        let key = crate::types::type_key(ty)?;
+        self.implements(fallible.name(), ty).then_some(())?;
         let fail = crate::types::impl_method_name(fallible.name(), &key, fallible.member(3));
         let f = &self.functions[self.resolve_fn(&fail)?.index()];
         let mut solved = QuickMap::default();
@@ -8336,7 +8365,7 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         let (mut hold, mut miss) = (Vec::new(), Vec::new());
-        for want in self.impls.operands(protocol, method, recv) {
+        for want in self.impls.operands(protocol, method, recv, self) {
             let base = self.base(&want);
             match self.expr(e, scope, Some(&want), fn_ret) {
                 Ok(t) if t == base => {}
@@ -8954,12 +8983,27 @@ impl<'a> Checker<'a> {
                 if store && !matches!(&args[0], Expr::Var { .. }) {
                     return Err(cerr!(line, VectorStoreTarget, what = what()));
                 }
-                let a = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
+                let held = self.expr(&args[0], scope, None, fn_ret)?;
+                let a = self.base(&held);
                 if matches!(a, Type::Err) {
                     return Ok(Type::Err);
                 }
                 match &a {
-                    t if t.array_of().is_some_and(|inner| self.base(inner) == *lane) => {}
+                    t if t.array_of().is_some_and(|inner| self.base(inner) == *lane) => {
+                        // A store writes the array as a `modify` argument does, and no lane is
+                        // checked against a rule of the element.
+                        let written = match t.array_of() {
+                            Some(e) if crate::types::same(e, lane, self) => a.clone(),
+                            _ => Type::array(lane.clone()),
+                        };
+                        if store {
+                            let called = format!("{vec}.store");
+                            let names = (called.as_str(), called.as_str());
+                            self.check_modify_arg(
+                                names, 0, &args[0], &held, &written, scope, line,
+                            )?;
+                        }
+                    }
                     other => {
                         return Err(cerr!(
                             line,
@@ -9489,7 +9533,7 @@ impl<'a> Checker<'a> {
             let fns = self.owned.by.get(name)?;
             let u = crate::types::one_union(&ty, fns.iter().filter_map(|f| taken(f.2)), self)?;
             let (key, module) = self.home_of(&u)?;
-            Some((self.owned_fn(&key, module, name)?, key.into_owned()))
+            Some((self.owned_fn(&key, module, name)?, key.into_owned(), u))
         };
         // A type over another without its own answers with that type's.
         let of_base = || {
@@ -9497,29 +9541,30 @@ impl<'a> Checker<'a> {
             if matches!(d.base, Type::Record(_) | Type::Enum(_)) {
                 return None;
             }
-            let (key, module) = self.home_of(&self.base(&ty))?;
-            Some((self.owned_fn(&key, module, name)?, key.into_owned()))
+            let base = self.base(&ty);
+            let (key, module) = self.home_of(&base)?;
+            Some((self.owned_fn(&key, module, name)?, key.into_owned(), base))
         };
-        let (callee, other) = match self.owned_fn(&key, module, name) {
-            Some(f) => (f, None),
+        let (callee, other, as_of) = match self.owned_fn(&key, module, name) {
+            Some(f) => (f, None, None),
             None => match of_base().or_else(of_union) {
-                Some((f, of)) => (f, Some(of)),
+                Some((f, of, t)) => (f, Some(of), Some(t)),
                 None => return Ok(None),
             },
         };
         let of = other.as_deref().unwrap_or(&key);
         self.owned_method(callee, of, name, line)?;
-        let answers = |key: &str| {
+        let answers = |t: &Type| {
             (self.protocol_methods.get(name))
-                .find(|(p, _)| self.implements(p, key))
+                .find(|(p, _)| self.implements(p, t))
                 .filter(|_| {
                     let here = self.frame.borrow();
                     (self.spellings).reaches_method(self.protocols, here.here.as_deref(), name)
                 })
         };
-        let protocol = answers(of);
+        let protocol = answers(as_of.as_ref().unwrap_or(&ty));
         // An impl for the type itself is nearer than a function of its base.
-        if protocol.is_none() && other.is_some() && answers(&key).is_some() {
+        if protocol.is_none() && other.is_some() && answers(&ty).is_some() {
             return Ok(None);
         }
         if let Some((protocol, _)) = protocol {
@@ -9580,8 +9625,7 @@ impl<'a> Checker<'a> {
         };
         let ty = self.receiver(recv, scope, fn_ret)?;
         let written = |i: &ImplBlock| (i.methods.iter()).any(|m| m.name == name && !m.is_intrinsic);
-        Ok(param_head(&ty).is_some()
-            || crate::types::type_key(&ty).is_some_and(|k| self.impls.of_key(&k).any(written)))
+        Ok(param_head(&ty).is_some() || self.impls.of(&ty, self).any(written))
     }
 
     /// Refuses a dot call of `callee`, `ty.name`, where it takes no `self`.
@@ -9782,11 +9826,8 @@ impl<'a> Checker<'a> {
         // before its base's members.
         if via.is_none() && candidates.len() > 1 && param_head(&recv).is_none() {
             if let Some(own) = crate::prelude::given_by(self.protocols, &recv, name) {
-                let key = crate::types::type_key(&recv);
                 let other = (candidates.iter()).find(|(p, _)| {
-                    *p != own
-                        && key.as_ref().is_some_and(|k| self.implements(p, k))
-                        && self.reaches_protocol(p)
+                    *p != own && self.implements(p, &recv) && self.reaches_protocol(p)
                 });
                 if let Some((p, _)) = other {
                     let protocols = format!("{own}, {p}");
@@ -9805,10 +9846,9 @@ impl<'a> Checker<'a> {
         // The impl table picks between protocols that declare the same
         // name. With no impl, the first candidate reports below.
         let (proto, sig) = {
-            let key = crate::types::type_key(&recv);
             let matching: Vec<_> = candidates
                 .iter()
-                .filter(|(p, _)| key.as_ref().is_some_and(|k| self.implements(p, k)))
+                .filter(|(p, _)| self.implements(p, &recv))
                 .collect();
             match matching.len() {
                 1 => matching[0].clone(),
@@ -9941,7 +9981,7 @@ impl<'a> Checker<'a> {
         // No impl renders a type the language renders, so its `toString` is
         // the core's `@str` (`Builder::renders`).
         if proto == Role::Show.name()
-            && crate::types::renders_written(self.impls, &recv, &self.base(&recv))
+            && crate::types::renders_written(self.impls, &recv, &self.base(&recv), self)
         {
             return self.check_signature_call(
                 &sig,
@@ -9953,99 +9993,105 @@ impl<'a> Checker<'a> {
                 line,
             );
         }
-        match crate::types::type_key(&recv) {
-            Some(key) if self.implements(&proto, &key) => {
-                let mut impls = self.impls.all(&proto, &key);
-                let mut literal = None;
-                let imp = match (impls.next(), impls.next(), args.get(1)) {
-                    (one, None, _) => one,
-                    // The operand's type picks among several, as in `a * b`.
-                    (_, Some(_), Some(arg)) => {
-                        let operand = self.literal(arg, &recv, scope, fn_ret)?;
-                        let taking = |t| self.impls.taking(&proto, name, &recv, t, self);
-                        let by = match taking(&operand) {
-                            None => {
-                                let at = (arg, scope, fn_ret);
-                                literal = self.read_literal(&proto, name, &recv, at, line)?;
-                                literal.as_ref().and_then(taking)
-                            }
-                            by => by,
-                        };
-                        let (imp, ..) =
-                            by.ok_or_else(|| cerr!(line, NoImplTakes, recv, proto, name, operand))?;
-                        Some(imp)
-                    }
-                    (one, ..) => one,
-                };
-                let mangled = (imp.and_then(|i| i.member(name)))
-                    .ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
-                self.dispatch([mangled.clone()]);
-                // Dispatch ends here; the impl method is read as any
-                // declaration, its receiver's capability at index 0.
-                let (mparams, mret) = self
-                    .sig(&mangled)
-                    .ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
-                let mcaps = self.caps(&mangled);
-                let modifies = mcaps
-                    .as_ref()
-                    .is_some_and(|c| c.first() == Some(&Capability::Modify));
-                if let Some(given) = given.filter(|_| modifies) {
-                    self.check_refined_handoff((&mangled, name), 0, &given, &recv, line)?;
-                    // The write would reach a copy of the case, not the case.
-                    if crate::types::is_union(&recv, self) && !crate::types::is_union(&given, self)
-                    {
-                        let fname = DeclName(name);
-                        return Err(cerr!(
-                            line,
-                            ModifyExactType,
-                            fname,
-                            arg = 1usize,
-                            pty = &recv,
-                            aty = &given
-                        ));
-                    }
+        if self.implements(&proto, &recv) {
+            let mut impls = self.impls.all(&proto, &recv, self);
+            let mut literal = None;
+            let imp = match (impls.next(), impls.next(), args.get(1)) {
+                (one, None, _) => one,
+                // The operand's type picks among several, as in `a * b`.
+                (_, Some(_), Some(arg)) => {
+                    let operand = self.literal(arg, &recv, scope, fn_ret)?;
+                    let taking = |t| self.impls.taking(&proto, name, &recv, t, self);
+                    let by = match taking(&operand) {
+                        None => {
+                            let at = (arg, scope, fn_ret);
+                            literal = self.read_literal(&proto, name, &recv, at, line)?;
+                            literal.as_ref().and_then(taking)
+                        }
+                        by => by,
+                    };
+                    let (imp, ..) =
+                        by.ok_or_else(|| cerr!(line, NoImplTakes, recv, proto, name, operand))?;
+                    Some(imp)
                 }
-                let ret = self.check_declared_call(
-                    &DeclaredCall {
-                        key: mangled.as_str(),
-                        shown: name,
-                        params: mparams,
-                        ret: mret,
-                        type_params: self.type_params(&mangled),
-                        caps: mcaps.as_ref(),
-                        bounds: self.all_bounds.get(mangled.as_str()).copied(),
-                        recv: Some(&recv),
-                        written: given_types,
-                        dot: true,
-                    },
-                    args,
-                    scope,
-                    expected,
-                    fn_ret,
-                    line,
-                );
-                if let Some(want) = &literal {
-                    self.record_type(&args[1], want);
+                (one, ..) => one,
+            };
+            let mangled = (imp.and_then(|i| i.member(name)))
+                .ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
+            self.dispatch([mangled.clone()]);
+            // Dispatch ends here; the impl method is read as any
+            // declaration, its receiver's capability at index 0.
+            let (mparams, mret) = self
+                .sig(&mangled)
+                .ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
+            let mcaps = self.caps(&mangled);
+            let modifies = mcaps
+                .as_ref()
+                .is_some_and(|c| c.first() == Some(&Capability::Modify));
+            if let Some(given) = given.filter(|_| modifies) {
+                self.check_refined_handoff((&mangled, name), 0, &given, &recv, line)?;
+                // The write would reach a copy of the case, not the case.
+                if crate::types::is_union(&recv, self) && !crate::types::is_union(&given, self) {
+                    let fname = DeclName(name);
+                    return Err(cerr!(
+                        line,
+                        ModifyExactType,
+                        fname,
+                        arg = 1usize,
+                        pty = &recv,
+                        aty = &given
+                    ));
                 }
-                return ret;
             }
-            // A member the language gives a built-in type is called by name
-            // as its declaration in std/types/builtins types it; the core lowers
-            // the call as the member's operator or form.
-            _ if crate::prelude::built_in(&proto, &self.base(&recv)) => {
-                if !given_types.is_empty() {
-                    let shown = crate::prelude::method_surface(name);
-                    return Err(cerr!(line, NoTypeParams, shown));
-                }
-                let base = self.base(&recv);
-                let key = crate::types::built_in_key(&base);
-                let f = key.and_then(|k| crate::prelude::built_in_member_of(&proto, k, name));
-                let (imp, f) = f.ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
-                self.check_built_in_member((imp, f), &recv, args, scope, (expected, fn_ret), line)
+            let ret = self.check_declared_call(
+                &DeclaredCall {
+                    key: mangled.as_str(),
+                    shown: name,
+                    params: mparams,
+                    ret: mret,
+                    type_params: self.type_params(&mangled),
+                    caps: mcaps.as_ref(),
+                    bounds: self.all_bounds.get(mangled.as_str()).copied(),
+                    recv: Some(&recv),
+                    written: given_types,
+                    dot: true,
+                },
+                args,
+                scope,
+                expected,
+                fn_ret,
+                line,
+            );
+            if let Some(want) = &literal {
+                self.record_type(&args[1], want);
             }
-            // An implied impl's member is typed by the protocol's
-            // declaration: its body is written once this check has asked.
-            _ if self.has_impl(&proto, &recv) => self.check_signature_call(
+            return ret;
+        }
+        // A member the language gives a built-in type is called by name
+        // as its declaration in std/types/builtins types it; the core lowers
+        // the call as the member's operator or form.
+        if crate::prelude::built_in(&proto, &self.base(&recv)) {
+            if !given_types.is_empty() {
+                let shown = crate::prelude::method_surface(name);
+                return Err(cerr!(line, NoTypeParams, shown));
+            }
+            let base = self.base(&recv);
+            let key = crate::types::built_in_key(&base);
+            let f = key.and_then(|k| crate::prelude::built_in_member_of(&proto, k, name));
+            let (imp, f) = f.ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
+            return self.check_built_in_member(
+                (imp, f),
+                &recv,
+                args,
+                scope,
+                (expected, fn_ret),
+                line,
+            );
+        }
+        // An implied impl's member is typed by the protocol's
+        // declaration: its body is written once this check has asked.
+        if self.has_impl(&proto, &recv) {
+            return self.check_signature_call(
                 &sig,
                 &recv,
                 given_types,
@@ -10053,11 +10099,13 @@ impl<'a> Checker<'a> {
                 scope,
                 (expected, fn_ret),
                 line,
-            ),
-            // `any::declare` refused the type, so its members have no impl.
-            _ if crate::any::of(&recv) == Some(&*proto) => Ok(Type::Err),
-            _ => Err(cerr!(line, NotImplemented, recv, proto, name)),
+            );
         }
+        // `any::declare` refused the type, so its members have no impl.
+        if crate::any::of(&recv) == Some(&*proto) {
+            return Ok(Type::Err);
+        }
+        Err(cerr!(line, NotImplemented, recv, proto, name))
     }
 
     /// The call of the protocol member `sig` on `recv`, typed by its
@@ -10332,7 +10380,7 @@ impl<'a> Checker<'a> {
                         let entry = match &args[0] {
                             Expr::Call { args, .. } if args.len() == 2 => {
                                 let on = self.expr(&args[0], scope, None, fn_ret)?;
-                                self.impls.place(&on, "atSet").is_some()
+                                self.impls.place(&on, "atSet", self).is_some()
                                     || crate::prelude::by_entry(&self.base(&on))
                             }
                             _ => false,
@@ -10373,6 +10421,7 @@ impl<'a> Checker<'a> {
                 if self.recording() {
                     if let Ok(Some(p)) = self.expansions.site(
                         self.impls,
+                        self,
                         Some(&at),
                         "at",
                         &args[0],
@@ -10768,6 +10817,7 @@ impl<'a> Checker<'a> {
                 if self.recording() {
                     if let Ok(Some(p)) = self.expansions.site(
                         self.impls,
+                        self,
                         Some(&recv),
                         name,
                         &args[0],
@@ -11170,7 +11220,7 @@ impl<'a> Checker<'a> {
                         .map(Norm::param),
                     _ => self
                         .impls
-                        .assoc_const(t, name)
+                        .assoc_const(t, name, self)
                         .and_then(Result::ok)
                         .map(Norm::lit),
                 };
@@ -11708,6 +11758,7 @@ impl<'a> Checker<'a> {
             LambdaBody::Block(b) => self.block(b, &ret, &mut inner),
         }
         self.acc.borrow_mut().stored.sources.push(StoredSource {
+            here: self.frame.borrow().here.clone(),
             sig: sig.clone(),
             named: None,
             lambda: Some(StoredLambda {
@@ -11742,6 +11793,7 @@ impl<'a> Checker<'a> {
             ));
         }
         self.acc.borrow_mut().stored.sources.push(StoredSource {
+            here: self.frame.borrow().here.clone(),
             sig: sig.clone(),
             named: Some(name.to_string()),
             lambda: None,
@@ -11755,6 +11807,7 @@ impl<'a> Checker<'a> {
     /// solution, so the concrete signature the instance calls through.
     fn record_arg_fn(&self, sig: &Type, named: Option<&str>, lambda_at: Option<(usize, usize)>) {
         let source = StoredSource {
+            here: self.frame.borrow().here.clone(),
             sig: self.base(sig),
             named: named.map(str::to_string),
             lambda: lambda_at.map(|(line, col)| StoredLambda {
@@ -11864,15 +11917,15 @@ impl<'a> Checker<'a> {
                 if let Some(cs) = ck.caps(name).filter(|_| !method) {
                     return cs.get(k) == Some(&Capability::Consume);
                 }
-                let key = match args.first() {
+                let recv = match args.first() {
                     Some(Expr::Var { name: r, .. }) => {
-                        typed(r).and_then(|t| Some(crate::types::type_key(&t)?.into_owned()))
+                        typed(r).filter(|t| crate::types::type_key(t).is_some())
                     }
                     _ => None,
                 };
                 (ck.protocol_methods.get(name).into_iter())
                     .filter(|(p, _)| via.is_none_or(|v| p == v))
-                    .filter(|(p, _)| key.as_ref().is_none_or(|key| ck.implements(p, key)))
+                    .filter(|(p, _)| recv.as_ref().is_none_or(|t| ck.implements(p, t)))
                     .any(|(_, m)| m.caps().get(k) == Some(&Capability::Consume))
             }
         }
@@ -12993,6 +13046,8 @@ pub struct Fenced {
 /// literal, one defunctionalization variant each, in collection order.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StoredSource {
+    /// The module of the body that stores or passes it; `None` is the root.
+    pub here: Option<Name>,
     /// The `fn(P..) -> R` signature, aliases resolved.
     pub sig: Type,
     pub named: Option<String>,

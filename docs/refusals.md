@@ -238,6 +238,12 @@ the `where` clauses of `{name}` hold under different bounds, and one function ha
 
 [Example](../compiler/vyrn-cli/tests/check/two_modules_cannot_implement_one_protocol_for_one_type.vyrn)
 
+## ImplPart
+
+`{head}` is refused: how a value is released, copied or used up is stated once, for every type argument; write `{whole}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_release_is_stated_for_each_type_argument.vyrn)
+
 ## ImplUnsupported
 
 `impl {protocol} for {ty}` is not supported: {why}
@@ -1589,6 +1595,8 @@ a hole glued to a word writes part of a name, so it takes a `Name`, found {t}
 
 the map is keyed by {key}, but the key here is {k}
 
+[Example](../compiler/vyrn-cli/tests/check/a_map_takes_a_key_of_its_key_type.vyrn)
+
 ## IndexReceiver
 
 indexing needs an Array or String, found {other}
@@ -1618,6 +1626,14 @@ this copies a value of `{owned}`, which has a release and no `impl Copy`, so bot
 - Fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`
 
 [Example](../compiler/vyrn-cli/tests/check/copy_refuses_a_stream.vyrn)
+
+## CopyLent
+
+`{callee}` copies the function it is given, and this one captures a value of `{owned}`, which has a release and no `impl Copy`, so both copies would release it
+
+- Fix: capture the parts you need; a type's own module may declare what a copy means with `impl Copy`
+
+[Example](../compiler/vyrn-cli/tests/check/a_function_its_callee_copies_captures_no_released_value.vyrn)
 
 ## MapOpReceiver
 
@@ -4259,7 +4275,7 @@ internal error: the core cannot state {what} `{detail}`, so `{body}` is not judg
 
 function `{name}` must return {owes} on all paths
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_result_clause_of_a_body_without_a_return.vyrn)
 
 ## LambdaFallsThrough
 
@@ -4479,6 +4495,14 @@ the receiver of `{shown}` expects {pty}, found {aty}
 
 [Example](../compiler/vyrn-cli/tests/check/the_type_to_validate_is_written.vyrn)
 
+## NotMakeable
+
+`{name}` cannot make a value of `{off}`: it makes numbers, `Bool`, `String`, and records, tuples, unions, `Option`, `Result`, arrays and maps of them
+
+- Fix: write a function that calls `{name}` for each part and builds the value
+
+[Example](../compiler/vyrn-cli/tests/check/a_value_no_test_can_make.vyrn)
+
 ## LambdaArgArity
 
 this lambda takes {got} parameter(s), but `{callee}` argument {n} expects {want}
@@ -4601,7 +4625,7 @@ field `{field}` is {fty} but assigned {vty}
 
 `{name}` is keyed by {key}, but the key here is {k}
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_map_takes_a_key_of_its_key_type.vyrn)
 
 ## MapStoreValue
 

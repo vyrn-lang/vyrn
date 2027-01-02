@@ -14,6 +14,7 @@ use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::ast::{self, Capability, FnId, Type, TypeDecl};
 use vyrn_frontend::declared::{Owned, Walk as Kind};
+use vyrn_frontend::effects::{Handed, Kept};
 use vyrn_frontend::floor;
 use vyrn_frontend::own::{StateCall, StateCallees};
 
@@ -118,6 +119,9 @@ pub struct Judged<'a> {
     own_stores: Vec<BTreeSet<vyrn_frontend::ast::Name>>,
     /// Per body, whether it may still read each parameter once it waited.
     late: Vec<Vec<bool>>,
+    /// Per frame, the places among its parameters that take a function of those it keeps a
+    /// copy of.
+    kept: Vec<Vec<usize>>,
     /// Every global declared `mut`, which a wait may store into.
     globals: &'a [&'a str],
     /// The frames a host import may call back.
@@ -394,6 +398,20 @@ impl Judged<'_> {
                     user
                 );
                 Some((c.line, rule))
+            })
+        })
+    }
+
+    /// Each call of frame `i` whose callee copies a function that captures a value no copy
+    /// may be made of, with its line.
+    pub fn kept_rules(&self, i: usize) -> impl Iterator<Item = (usize, Rule)> + '_ {
+        let f = self.frames[i];
+        f.lent.iter().filter_map(move |l| {
+            let call = &f.calls[l.call];
+            let k = self.resolved[i][l.call];
+            keeps(&self.kept, &self.callees[k], l.function).then(|| {
+                let callee = DeclName(&call.callee);
+                (call.line, rule!(CopyLent, callee, owned = &l.ty))
             })
         })
     }
@@ -861,6 +879,66 @@ fn late(frames: &[&Walked], resolved: &[Vec<usize>], callees: &[Callee]) -> Vec<
     late
 }
 
+/// Per frame, the parameters whose function it copies into a value of its own: its own rows
+/// do, or a call it hands the function to. A function that gives itself a lambda over its
+/// parameter makes a value of the parameter after the first turn
+/// ([`crate::core::bind_targets`]), which is a copy too.
+fn kept(frames: &[&Walked], resolved: &[Vec<usize>], callees: &[Callee]) -> Vec<Vec<usize>> {
+    let handed = |i: usize, k: &Kept| -> Vec<(usize, Handed)> {
+        let bodies = |h: &Handed| match &callees[resolved[i][h.call]] {
+            Callee::Bodies(idx) | Callee::Dispatched(idx) => idx.to_vec(),
+            Callee::Pure | Callee::Empty | Callee::Atom(_) | Callee::Unknown => Vec::new(),
+        };
+        let each = |h: &Handed| bodies(h).into_iter().map(|j| (j, *h)).collect::<Vec<_>>();
+        k.into.iter().flat_map(each).collect()
+    };
+    let turns = |i: usize, k: &Kept| {
+        let wrapped = handed(i, k).into_iter().filter(|(_, h)| h.wrapped);
+        let mut met: Vec<(usize, usize)> = wrapped.map(|(j, h)| (j, h.function)).collect();
+        let mut at = 0;
+        while let Some(&(j, function)) = met.get(at) {
+            at += 1;
+            for k in frames[j].kept.iter().filter(|k| k.function == function) {
+                for (j, h) in handed(j, k) {
+                    if !met.contains(&(j, h.function)) {
+                        met.push((j, h.function));
+                    }
+                }
+            }
+        }
+        met.contains(&(i, k.function))
+    };
+    let mut kept: Vec<Vec<usize>> = (frames.iter().enumerate())
+        .map(|(i, f)| {
+            let own = f.kept.iter().filter(|k| k.own || turns(i, k));
+            own.map(|k| k.function).collect()
+        })
+        .collect();
+    // Each round but the last adds a parameter, and no round removes one.
+    let mut grew = true;
+    while std::mem::take(&mut grew) {
+        for (i, f) in frames.iter().enumerate() {
+            for k in &f.kept {
+                let keeps = |h: &Handed| keeps(&kept, &callees[resolved[i][h.call]], h.function);
+                if !kept[i].contains(&k.function) && k.into.iter().any(keeps) {
+                    kept[i].push(k.function);
+                    grew = true;
+                }
+            }
+        }
+    }
+    kept
+}
+
+/// Whether `callee` copies the function its parameter `at` takes, counted among those that
+/// take one. An intrinsic takes what it keeps as `consume`, which is a move.
+fn keeps(kept: &[Vec<usize>], callee: &Callee, at: usize) -> bool {
+    match callee {
+        Callee::Bodies(idx) | Callee::Dispatched(idx) => idx.iter().any(|j| kept[*j].contains(&at)),
+        Callee::Pure | Callee::Empty | Callee::Atom(_) | Callee::Unknown => false,
+    }
+}
+
 /// Walks every frame of `bodies`, on every thread. A body's lambdas are
 /// joined only when their frames are in `bodies`, and each comes after the
 /// frame that builds it, as [`Body::frames`] lists them. A call of a function in
@@ -1104,6 +1182,7 @@ pub fn judge<'a>(
     }
     let mut own_stores: Vec<BTreeSet<_>> = solved.iter().map(|f| f.1.clone()).collect();
     let late = late(frames, &resolved, &callees);
+    let kept = kept(frames, &resolved, &callees);
     let reentered: BTreeSet<_> = (doors.iter())
         .flat_map(|d| solved[*d].3.iter().cloned())
         .collect();
@@ -1149,6 +1228,7 @@ pub fn judge<'a>(
         solved,
         own_stores,
         late,
+        kept,
         globals,
         doors,
         restored,
@@ -1289,6 +1369,7 @@ fn walk<'a>(b: &'a Body, own: &'a Owned, differs: Option<&'a QuickSet<&'a str>>)
         .map(|(i, _)| i)
         .collect();
     w.out.held = crate::held::held(b, &marked);
+    (w.out.kept, w.out.lent) = crate::held::kept(b, &w.targets, own);
     w
 }
 
@@ -1304,6 +1385,8 @@ struct Walk<'a> {
     /// The generic functions whose instances may differ in effects: a bound calls
     /// the impl of each one's type, and `await` may wait or not.
     differs: Option<&'a QuickSet<&'a str>>,
+    /// Each call that gives its callee functions, as a place in `out.calls`.
+    targets: Vec<(usize, &'a [Target])>,
     out: Walked,
 }
 
@@ -1315,6 +1398,7 @@ impl<'a> Walk<'a> {
             bounded: Vec::new(),
             opened: None,
             differs: None,
+            targets: Vec::new(),
             out: Walked {
                 name: body.name.as_str().into(),
                 own: Effects::PURE,
@@ -1324,6 +1408,8 @@ impl<'a> Walk<'a> {
                 bounds: Vec::new(),
                 bounded: Vec::new(),
                 held: Vec::new(),
+                kept: Vec::new(),
+                lent: Vec::new(),
             },
         }
     }
@@ -1468,6 +1554,9 @@ impl<'a> Walk<'a> {
             crate::spell(callee, &given).into()
         });
         let callee = (callee.as_str(), instance);
+        if !targets.is_empty() {
+            self.targets.push((self.out.calls.len(), targets));
+        }
         self.call(callee, (through, most), line, (born, passes), mark, lends);
     }
 

@@ -131,6 +131,7 @@ impl Given {
                 for s in &e.sources {
                     let mut s = s.clone();
                     source_names(&mut s, &mut |n| rename(&names, n));
+                    s.here = Some(owner.into());
                     out.sources.push(s);
                 }
                 for (p, ty) in &e.entered {
@@ -668,9 +669,22 @@ impl Entry {
             instances.push((f.name.to_string(), args, stored(judgment, fenced)));
         }
         let record = &world.ownership.record.stored;
-        let mut sources: Vec<StoredSource> = record.every_source().cloned().collect();
+        // A module on the writers' stack is checked here too, and has an entry of its own:
+        // a source of it would make this entry depend on which load came first.
+        let ours = |here: &Option<Name>| {
+            (here.as_deref()).is_none_or(|k| loader::generated_importer(k) == Some(root))
+        };
+        let sources = record.every_source().filter(|s| ours(&s.here));
+        let mut sources: Vec<StoredSource> = sources.cloned().collect();
+        sources.iter_mut().for_each(|s| s.here = None);
         once_each(&mut sources);
-        let mut entered = world.ownership.record.entered.clone();
+        let entered = world.ownership.record.entered.iter();
+        let mut entered: Vec<any::Entry> = entered
+            .filter(|(here, _)| ours(here))
+            .map(|(_, e)| e.clone())
+            .collect();
+        entered.sort_by_cached_key(|e| format!("{e:?}"));
+        entered.dedup();
         // Every name the rows and sources hold that a declaration answers to.
         let decl = |n: &str| -> Option<(String, String)> {
             let full = vyrn_frontend::ast::full_name(n).unwrap_or(n);
@@ -1270,6 +1284,20 @@ impl<'a> Enc<'a> {
                     [*call, kind, at].into_iter().for_each(|n| e.u(n));
                 });
             });
+            e.list(f.kept.iter(), |e, k| {
+                e.u(k.function);
+                e.u(usize::from(k.own));
+                e.list(k.into.iter(), |e, h| {
+                    e.u(h.call);
+                    e.u(h.function);
+                    e.u(usize::from(h.wrapped));
+                });
+            });
+            e.list(f.lent.iter(), |e, l| {
+                e.u(l.call);
+                e.u(l.function);
+                e.ty(&l.ty);
+            });
             e.list(state.iter(), |e, c| {
                 e.s(&c.callee);
                 e.list(c.stores.iter(), |e, g| e.s(g));
@@ -1559,6 +1587,26 @@ impl<'t> Dec<'t> {
                     })?,
                 })
             })?,
+            kept: self.list(|d| {
+                Some(effects::Kept {
+                    function: d.u()?,
+                    own: d.u()? != 0,
+                    into: d.list(|d| {
+                        Some(effects::Handed {
+                            call: d.u()?,
+                            function: d.u()?,
+                            wrapped: d.u()? != 0,
+                        })
+                    })?,
+                })
+            })?,
+            lent: self.list(|d| {
+                Some(effects::Lent {
+                    call: d.u()?,
+                    function: d.u()?,
+                    ty: d.ty()?,
+                })
+            })?,
         };
         let answer = self.list(|d| {
             Some(vyrn_frontend::own::StateCall {
@@ -1614,7 +1662,12 @@ impl<'t> Dec<'t> {
                 col: d.u()?,
             })
         })?;
-        Some(StoredSource { sig, named, lambda })
+        Some(StoredSource {
+            here: None,
+            sig,
+            named,
+            lambda,
+        })
     }
 }
 

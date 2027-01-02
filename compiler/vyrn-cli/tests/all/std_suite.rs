@@ -64,6 +64,8 @@ fn every_test_block_in_std_runs_and_passes() {
         let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
             .arg("test")
             .arg(loader_path(&path))
+            // A module that keeps memory once its tests passed fails.
+            .env("VYRN_LEAK_CHECK", "1")
             .output()
             .expect("spawn vyrn test");
         let combined = String::from_utf8_lossy(&out.stdout).to_string()

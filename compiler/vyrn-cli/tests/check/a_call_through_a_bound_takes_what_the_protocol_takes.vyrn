@@ -1,0 +1,104 @@
+// One instance of each function reads what the other takes, as the two impls do. Each call
+// gives the value up, so one plan of releases fits both.
+import { print } from "std/io"
+
+type Box<T> = { at: T, n: Int64 }
+
+fn twice<F<_>: Mappable>(a: consume F<String>) -> F<String> {
+    let mut acc = a
+    for i in 0..2 {
+        acc = acc.map(x -> x + "!")
+    }
+    return acc
+}
+
+fn made<F<_>: Mappable>(a: F<String>) -> F<Int64> {
+    return a.copy().map(x -> x + "?").map(x -> x.byteLength)
+}
+
+fn field<F<_>: Mappable>(b: consume Box<F<String>>) -> F<String> {
+    let c = b
+    return (consume c.at).map(x -> x + "#")
+}
+
+fn maybe(n: Int64) -> Option<String> { return if n > 0 { Some("m\{n}") } else { None } }
+
+fn folded<F<_>: Foldable>(a: consume F<String>, n: Int64) -> Option<String> {
+    return Some(a.fold(maybe(n)?, (x, y) -> x + y))
+}
+
+fn first<F<_>: Mappable>(a: consume F<String>, other: consume F<String>, go: Bool) -> F<String> {
+    if go { return a.map(x -> x + "~") }
+    return other
+}
+
+protocol Eats { fn eat(consume self, other: consume String) -> Int64 }
+type A = { s: String }
+type B = { s: String }
+
+impl Eats for A {
+    fn eat(self, other: String) -> Int64 { return self.s.byteLength + other.byteLength }
+}
+
+impl Eats for B {
+    fn eat(consume self, other: consume String) -> Int64 {
+        let t = consume self.s
+        return t.byteLength + other.byteLength * 100
+    }
+}
+
+fn run<T: Eats>(x: consume T, n: Int64) -> Option<Int64> {
+    let other = "o\{n}"
+    let more: Option<String> = if n > 1 { None } else { Some("\{n}") }
+    if n == 7 { return Some(x.eat(other)) }
+    return Some(x.eat(other + more?))
+}
+
+fn each<T: Eats>(xs: consume Array<T>) -> Int64 {
+    let mut sum = 0
+    for x in consume xs { sum = sum + x.eat("q\{sum}") }
+    return sum
+}
+
+protocol Makes { fn size(s: consume String) -> Int64 }
+
+impl Makes for A {
+    fn size(s: String) -> Int64 { return s.byteLength }
+}
+
+impl Makes for B {
+    fn size(s: consume String) -> Int64 {
+        let t = s
+        return t.byteLength * 100
+    }
+}
+
+fn sized<T: Makes>(x: T, n: Int64) -> Int64 {
+    let other = "o\{n}"
+    return T.size(other)
+}
+
+test "a generic function reads or takes" {
+    print("\{twice(["a".copy()])} \{twice(Some("a".copy()))}")
+    print("\{made(["ab".copy()])} \{made(Some("a".copy()))}")
+    let p: Box<Array<String>> = Box { at: ["ab".copy()], n: 1 }
+    let q: Box<Option<String>> = Box { at: Some("a".copy()), n: 2 }
+    print("\{field(p)} \{field(q)}")
+    for n in 0..2 {
+        print("\{folded(["ab".copy(), "c".copy()], n)} \{folded(Some("a".copy()), n)}")
+        print(
+            "\{first(["ab".copy()], ["z".copy()], n == 0)} \{first(Some("a".copy()), None, n == 0)}",
+        )
+    }
+    for n in [0, 1, 2, 7] {
+        print("\{run(A { s: "a".copy() }, n)} \{run(B { s: "bb".copy() }, n)}")
+    }
+    print("\{each([A { s: "a".copy() }, A { s: "a".copy() }])} \{each([B { s: "bb".copy() }])}")
+    for n in [0, 10] {
+        print("\{sized(A { s: "a".copy() }, n)} \{sized(B { s: "bb".copy() }, n)}")
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -1,0 +1,3 @@
+a_release_is_stated_for_each_type_argument.vyrn:3:1: `impl Owned for Handle<Int64>` is refused: how a value is released, copied or used up is stated once, for every type argument; write `impl<T> Owned for Handle<T>`
+a_release_is_stated_for_each_type_argument.vyrn:9:1: `impl Copy for Pair<Int64, String>` is refused: how a value is released, copied or used up is stated once, for every type argument; write `impl<T, U> Copy for Pair<T, U>`
+a_release_is_stated_for_each_type_argument.vyrn:15:1: `impl<T> MustUse for Pair<T, T>` is refused: how a value is released, copied or used up is stated once, for every type argument; write `impl<T, U> MustUse for Pair<T, U>`

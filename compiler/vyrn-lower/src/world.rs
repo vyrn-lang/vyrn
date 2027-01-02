@@ -1804,13 +1804,15 @@ impl World {
             .collect()
     }
 
-    /// The must-use rows of [`World::refusal_diagnostics`] in source order,
-    /// the only kernel refusals a generator's program prints.
-    pub fn owed_diagnostics(&self) -> Vec<Diagnostic> {
-        let mut owed = self.refusal_diagnostics();
-        owed.retain(|d| crate::rules::owed(d).is_some());
-        vyrn_frontend::movecheck::in_source_order(&mut owed);
-        owed
+    /// The typed judgment's refusals, or else the kernel's, in source order: what stops a
+    /// generator's program before it runs.
+    pub fn stopping(&self) -> Vec<Diagnostic> {
+        let mut all = match self.typed_diagnostics() {
+            [] => self.refusal_diagnostics(),
+            typed => return typed.to_vec(),
+        };
+        vyrn_frontend::movecheck::in_source_order(&mut all);
+        all
     }
 
     /// Asserts the invariants the World holds when [`analyze`] returns it.

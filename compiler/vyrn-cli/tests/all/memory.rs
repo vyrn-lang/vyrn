@@ -719,6 +719,15 @@ const ROWS: &[Row] = &[
               names",
     },
     Row {
+        export: "regionReturn",
+        today: Shape::Steady,
+        why: "a `return` and a `?` out of a region left its blocks for the program's end, \
+              because the value may point into them. An `Int64` or an `Option<Int64>` \
+              does not, so the arena is freed there as at the closing brace. Measured \
+              before the fix, over 400,000 calls with a 2,000-byte String each: 2,059 MB \
+              against 106 MB",
+    },
+    Row {
         export: "regionRebind",
         today: Shape::Steady,
         why: "the other half of the row above, and it was the one place this rule was \
@@ -1121,6 +1130,26 @@ export extern fn regionCopy() {{
         let s = tag() + "!"
         let t = s.copy()
         seen = seen + Int64(t.byteLength)
+    }}
+}}
+
+/// A region left by a `return` and by a `?`, whose values hold no heap.
+export extern fn regionReturn() {{
+    seen = seen + measured() + (tried() ?? 0)
+}}
+
+fn measured() -> Int64 {{
+    region {{
+        let s = tag() + "!"
+        return s.byteLength
+    }}
+}}
+
+fn tried() -> Option<Int64> {{
+    region {{
+        let s = tag() + "?"
+        let n = Int64.parse(s)?
+        return Some(n)
     }}
 }}
 

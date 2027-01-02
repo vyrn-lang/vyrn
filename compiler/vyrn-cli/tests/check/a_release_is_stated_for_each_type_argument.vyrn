@@ -1,0 +1,19 @@
+type Handle<T> = { at: T }
+
+impl Owned for Handle<Int64> {
+    fn release(consume self) {}
+}
+
+type Pair<A, B> = { a: A, b: B }
+
+impl Copy for Pair<Int64, String> {
+    fn copy(self) -> Pair<Int64, String> {
+        return Pair { a: self.a, b: self.b.copy() }
+    }
+}
+
+impl<T> MustUse for Pair<T, T> {}
+
+fn main() -> Int64 {
+    return 0
+}

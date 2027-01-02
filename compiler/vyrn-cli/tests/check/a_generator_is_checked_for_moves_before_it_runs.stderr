@@ -1,0 +1,3 @@
+a_generator_is_checked_for_moves_before_it_runs_lib.vyrn:5:18: `first` was moved here into the binding `second`
+line 6: ... and `first` is used again here
+  fix: `first.copy()` if both sides need a value

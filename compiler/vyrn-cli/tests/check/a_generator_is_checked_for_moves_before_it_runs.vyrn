@@ -1,0 +1,7 @@
+// A generator that reads what it moved is refused before it runs, so its panic is not printed.
+import { spell } from "./a_generator_is_checked_for_moves_before_it_runs_lib"
+import { one } from spell("zzzz")
+
+fn main() -> Int64 {
+    return one()
+}

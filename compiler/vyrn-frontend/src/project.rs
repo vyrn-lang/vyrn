@@ -11,7 +11,7 @@ use crate::ast::{
     Stmt, Type, TypeDecl,
 };
 use crate::hash::{QuickMap, QuickSet};
-use crate::types::{Bound, Impls};
+use crate::types::{Bound, Decls, Impls};
 use std::borrow::Cow;
 
 /// The element-place primitive `@slot(container, index)`: the element or the
@@ -314,13 +314,14 @@ impl Expansions {
     pub fn site(
         &self,
         impls: &Impls,
+        decls: &dyn Decls,
         recv: Option<&Type>,
         method: &str,
         recv_expr: &Expr,
         args: &[Expr],
         line: usize,
     ) -> Result<Option<&'static Projection>, String> {
-        let m = member(impls, recv, method);
+        let m = member(impls, decls, recv, method);
         self.site_at(recv_expr.id(), m, method, recv_expr, args, line)
     }
 
@@ -329,13 +330,14 @@ impl Expansions {
     pub fn part(
         &self,
         impls: &Impls,
+        decls: &dyn Decls,
         ty: &Type,
         field: &str,
         anchor: NodeId,
         recv: &Expr,
         line: usize,
     ) -> Option<&'static Expr> {
-        let m = member_of(impls.part(ty, field)?, ty)?;
+        let m = member_of(impls.part(ty, field, decls)?, ty)?;
         let p = self.site_at(anchor, Some(m), field, recv, &[], line);
         p.ok().flatten().map(|p| &p.place)
     }
@@ -389,13 +391,15 @@ impl Expansions {
     pub fn optional_site(
         &self,
         impls: &Impls,
+        decls: &dyn Decls,
         recv: Option<&Type>,
         method: &str,
         recv_expr: &Expr,
         args: &[Expr],
         line: usize,
     ) -> Result<Option<&'static OptionalProjection>, String> {
-        let Some((key, m)) = member(impls, recv, method).filter(|(_, m)| is_optional(m.f)) else {
+        let Some((key, m)) = member(impls, decls, recv, method).filter(|(_, m)| is_optional(m.f))
+        else {
             return Ok(None);
         };
         memo(
@@ -570,6 +574,7 @@ impl Expansions {
     pub fn store_index(
         &self,
         impls: &Impls,
+        decls: &dyn Decls,
         name: &str,
         prefix: &[Step],
         index: &Expr,
@@ -598,7 +603,7 @@ impl Expansions {
                 }
                 Step::Member(_) => unreachable!("a store through a member is [`store_member`]'s"),
             });
-        let m = member(impls, Some(aty), "atSet");
+        let m = member(impls, decls, Some(aty), "atSet");
         let args = std::slice::from_ref(index);
         let Some(p) = self.site_at(index.id(), m, "atSet", &recv, args, line)? else {
             return Ok(None);
@@ -606,7 +611,7 @@ impl Expansions {
         let mut before = p.prologue.clone();
         // Each arm of a picked place stores the one scalar.
         let held = (choice(&p.place).is_some() && rest.is_empty())
-            .then(|| member(impls, Some(aty), "atSet")?.1.gives())
+            .then(|| member(impls, decls, Some(aty), "atSet")?.1.gives())
             .flatten()
             .filter(|t| t.is_scalar() && !t.is_string() && !is_plain(value))
             .map(|ty| {
@@ -720,13 +725,15 @@ impl Expansions {
     pub fn modify_site(
         &self,
         impls: &Impls,
+        decls: &dyn Decls,
         recv: &Expr,
         ty: impl Fn(&Expr) -> Option<Type>,
         line: usize,
     ) -> Result<Option<(usize, &'static Projection)>, String> {
         for (after, member, args) in given(recv) {
             if let Some(t) = ty(&args[0]) {
-                let site = self.site(impls, Some(&t), member, &args[0], &args[1..], line)?;
+                let site =
+                    self.site(impls, decls, Some(&t), member, &args[0], &args[1..], line)?;
                 if let Some(p) = site {
                     return Ok(Some((after, p)));
                 }
@@ -741,11 +748,12 @@ impl Expansions {
     pub fn modified(
         &self,
         impls: &Impls,
+        decls: &dyn Decls,
         recv: &Expr,
         ty: impl Fn(&Expr) -> Option<Type>,
     ) -> Option<&'static Projection> {
         given(recv).find_map(|(_, name, args)| {
-            let (key, _) = member(impls, Some(&ty(&args[0])?), name)?;
+            let (key, _) = member(impls, decls, Some(&ty(&args[0])?), name)?;
             let at = (args[0].id(), key, name.to_string());
             self.read().sites.get(&at).copied()
         })
@@ -777,6 +785,7 @@ impl Expansions {
     pub fn for_element(
         &self,
         impls: &Impls,
+        decls: &dyn Decls,
         ty: &Type,
         iter: &Expr,
         line: usize,
@@ -789,6 +798,7 @@ impl Expansions {
         let nth = crate::prelude::Role::Iterate.member(1);
         self.site(
             impls,
+            decls,
             Some(ty),
             nth,
             &var(FOR_RECV),
@@ -840,8 +850,13 @@ pub(crate) fn stored_at(place: &Expr, rest: &[Step], value: &Expr, line: usize) 
 
 /// The receiver's type key and its user projection named `method`; `None`
 /// for a builtin container, which indexes through the seeded row.
-fn member<'a>(impls: &'a Impls, recv: Option<&Type>, method: &str) -> Option<(String, Member<'a>)> {
-    member_of(impls.place(recv?, method)?, recv?)
+fn member<'a>(
+    impls: &'a Impls,
+    decls: &dyn Decls,
+    recv: Option<&Type>,
+    method: &str,
+) -> Option<(String, Member<'a>)> {
+    member_of(impls.place(recv?, method, decls)?, recv?)
 }
 
 /// [`member`] of the projection `f` of `imp`.
@@ -1640,7 +1655,15 @@ mod tests {
         );
         let recv = Expr::var("r", 1);
         let ring = Type::Named("Ring".into());
-        ex.site(&p.impls, Some(&ring), "at", &recv, &[Expr::int(0)], 1)
+        ex.site(
+            &p.impls,
+            &p.type_decls,
+            Some(&ring),
+            "at",
+            &recv,
+            &[Expr::int(0)],
+            1,
+        )
     }
 
     #[test]
@@ -1668,7 +1691,10 @@ mod tests {
              }\n\
              fn main() { print(1) }\n",
         );
-        let (_, f) = p.impls.place(&Type::Named("Ring".into()), "at").unwrap();
+        let (_, f) = p
+            .impls
+            .place(&Type::Named("Ring".into()), "at", &p.type_decls)
+            .unwrap();
         let recv = Expr::var("r", 1);
         let idx = Expr::Binary {
             id: Id::NEW,
@@ -1706,7 +1732,10 @@ mod tests {
              }\n\
              fn main() { print(1) }\n",
         );
-        let (_, f) = p.impls.place(&Type::Named("Ring".into()), "at").unwrap();
+        let (_, f) = p
+            .impls
+            .place(&Type::Named("Ring".into()), "at", &p.type_decls)
+            .unwrap();
         let pr = inline(
             &Member { f, of: None },
             &Expr::var("r", 5),
@@ -1736,15 +1765,31 @@ mod tests {
         ] {
             for method in ["at", "atSet"] {
                 assert!(
-                    (ex.site(&Impls::default(), Some(&ty), method, &recv, &args, 3))
-                        .unwrap()
-                        .is_none(),
+                    (ex.site(
+                        &Impls::default(),
+                        &Vec::<TypeDecl>::new(),
+                        Some(&ty),
+                        method,
+                        &recv,
+                        &args,
+                        3
+                    ))
+                    .unwrap()
+                    .is_none(),
                     "{ty} took an expansion at `{method}`"
                 );
             }
         }
         assert!(ex
-            .site(&Impls::default(), None, "at", &recv, &args, 3)
+            .site(
+                &Impls::default(),
+                &Vec::<TypeDecl>::new(),
+                None,
+                "at",
+                &recv,
+                &args,
+                3
+            )
             .unwrap()
             .is_none());
     }
@@ -1758,7 +1803,10 @@ mod tests {
              }\n\
              fn main() { print(1) }\n",
         );
-        assert!(crate::types::iterate_impl(&p.impls, &Type::Named("Ring".into())).is_none());
+        assert!(
+            crate::types::iterate_impl(&p.impls, &Type::Named("Ring".into()), &p.type_decls)
+                .is_none()
+        );
     }
 
     #[test]
@@ -1773,7 +1821,10 @@ mod tests {
              }\n\
              fn main() { print(1) }\n",
         );
-        let (_, f) = p.impls.place(&Type::Named("Ring".into()), "at").unwrap();
+        let (_, f) = p
+            .impls
+            .place(&Type::Named("Ring".into()), "at", &p.type_decls)
+            .unwrap();
         let pr = inline(
             &Member { f, of: None },
             &Expr::var("r", 1),
@@ -1800,7 +1851,10 @@ mod tests {
              }\n\
              fn main() { print(1) }\n",
         );
-        let (_, f) = p.impls.place(&Type::Named("Ring".into()), "at").unwrap();
+        let (_, f) = p
+            .impls
+            .place(&Type::Named("Ring".into()), "at", &p.type_decls)
+            .unwrap();
         let mut pr = inline(
             &Member { f, of: None },
             &Expr::var("r", 1),

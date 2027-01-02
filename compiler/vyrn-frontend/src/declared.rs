@@ -432,9 +432,12 @@ impl Owned {
 
     /// [`uncopied`] by this table's impls.
     pub fn uncopied(&self, ty: &Type) -> Option<Type> {
-        let declares = |r: Role, k: &str| match r {
-            Role::Copy => self.copies.contains_key(k),
-            _ => self.impls.contains_key(k),
+        let declares = |r: Role, t: &Type| {
+            let table = match r {
+                Role::Copy => &self.copies,
+                _ => &self.impls,
+            };
+            crate::types::type_key(t).is_some_and(|k| table.contains_key(&*k))
         };
         uncopied(ty, &*self.types, &declares)
     }
@@ -590,28 +593,26 @@ impl Owned {
 /// The first type in `ty`, itself or a part, that has a release and no copy: it
 /// declares `impl Owned`, or its home does, without `impl Copy`. A copy of `ty`
 /// would release what it holds twice. A type with an `impl Copy` is copied by
-/// it, whatever it holds. `declares` answers whether the program's impl of a
-/// role is keyed by a type's key. Do not bound the depth; the refusal has no
+/// it, whatever it holds. `declares` answers whether the program has
+/// an impl of a role for a type. Do not bound the depth; the refusal has no
 /// bound. A declared type answers its key as a named type, so a sentence spells
 /// it as its module wrote it.
 pub fn uncopied(
     ty: &Type,
     types: &dyn Decls,
-    declares: &dyn Fn(Role, &str) -> bool,
+    declares: &dyn Fn(Role, &Type) -> bool,
 ) -> Option<Type> {
     fn go(
         ty: &Type,
         types: &dyn Decls,
-        declares: &dyn Fn(Role, &str) -> bool,
+        declares: &dyn Fn(Role, &Type) -> bool,
         seen: &mut Vec<Type>,
     ) -> Option<Type> {
-        if let Some(k) = crate::types::type_key(ty) {
-            if declares(Role::Copy, &k) {
-                return None;
-            }
-            if declares(Role::Owned, &k) {
-                return Some(ty.clone());
-            }
+        if declares(Role::Copy, ty) {
+            return None;
+        }
+        if declares(Role::Owned, ty) {
+            return Some(ty.clone());
         }
         // Only a declaration can close a cycle. It is met at its arguments: a
         // bare constructor would let `Option<Int64>` mask `Option<Ring>`.
@@ -661,9 +662,10 @@ fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
             if seen.contains(ty) {
                 return true;
             }
-            // An undeclared name owns nothing. `Code` is such a name: a handle
-            // into the generator's piece arena, with nothing guest-side to free.
-            let Some(d) = types.decl(n) else {
+            // No program declares a record of generation alone. Any other undeclared name
+            // owns nothing: `Code` is a handle into the generator's piece arena, with
+            // nothing guest-side to free.
+            let Some(d) = types.decl(n).or_else(|| crate::prelude::gen_record(n)) else {
                 return false;
             };
             // What its `release` ends counts as heap: a file, a socket or a C

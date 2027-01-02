@@ -402,6 +402,44 @@ pub struct Walked {
     /// What it still reads of each parameter once it may have waited. Empty for a
     /// frame that marks no `await`.
     pub held: Vec<Held>,
+    /// What becomes of each function it is lent that it may keep a copy of.
+    pub kept: Vec<Kept>,
+    /// The values its calls lend a callee in a function, which no copy may be made of.
+    pub lent: Vec<Lent>,
+}
+
+/// A parameter of a `fn` type whose function the frame may copy into a value of its own,
+/// and then what the function captures with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    /// Its place among the parameters that take a function.
+    pub function: usize,
+    /// Whether the frame's own rows copy it.
+    pub own: bool,
+    /// The calls that get it.
+    pub into: Vec<Handed>,
+}
+
+/// A call that gets a function its frame was lent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Handed {
+    /// The call, as a place in [`Walked::calls`].
+    pub call: usize,
+    /// The place among the callee's parameters that take a function.
+    pub function: usize,
+    /// Whether a lambda that captures the function is given in its place.
+    pub wrapped: bool,
+}
+
+/// A lambda given to a parameter of a `fn` type that captures a value with a release and
+/// no copy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lent {
+    /// The call, as a place in [`Walked::calls`].
+    pub call: usize,
+    /// The place among the callee's parameters that take a function.
+    pub function: usize,
+    pub ty: crate::ast::Type,
 }
 
 /// What a frame still reads of one parameter once it may have waited.

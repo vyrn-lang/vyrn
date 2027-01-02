@@ -363,16 +363,11 @@ pub fn gen_reach(
 ///
 /// # Errors
 ///
-/// [`GenError::Refused`] when the typed judgment refused the program, whether or not it would
+/// [`GenError::Refused`] when a judgment refused the program, whether or not it would
 /// run, so no engine caches a module for it; [`GenError::Failed`] when a body has no lowering.
 pub fn compile_gen_host(program: &Program) -> Result<Vec<u8>, GenError> {
     let world = vyrn_lower::analyze(program);
-    // The typed judgment's refusals, else the must-use rows: the kernel's
-    // other refusals of a generator's program are not the reader's.
-    let refused = match world.typed_diagnostics() {
-        [] => world.owed_diagnostics(),
-        typed => typed.to_vec(),
-    };
+    let refused = world.stopping();
     match refused.is_empty() {
         true => (compile_inner(program, world, For::Run, &no_translator))
             .map(|made| made.0)
@@ -1052,6 +1047,7 @@ fn compile_linked(
         Some(_) => Some(run_queue("mainEnd")?),
         None => None,
     };
+    let tests = program.host.test;
     // Whether the first teardown ran.
     let torn = first_teardown.map(|_| m.reserve(4, 4));
     // What follows `main`, with its exit code on the stack: `_start` runs it after a `main`
@@ -1060,7 +1056,8 @@ fn compile_linked(
     let tail = |b: &mut Frame, ran: Option<u32>| {
         // Both trap paths write to fd 2 first, so need no flush.
         flush(b, cx.rt.write_all);
-        if let (Some(at), Some(end), Some(ti)) = (torn, main_end, first_teardown) {
+        if let (Some(at), Some(end), Some(ti)) = (torn, main_end, first_teardown.filter(|_| !tests))
+        {
             // A normal build has no teardown, so nothing here is the program's own work.
             let (code, from) = (b.local(ValType::I64), b.here());
             b.ins(&Instruction::LocalSet(code))
@@ -1085,8 +1082,9 @@ fn compile_linked(
             b.instrument_since(from);
         }
         // After the flush, so a leaking program's output precedes the report, and before the
-        // exit, because the report replaces the exit code with 135.
-        if let Some(ti) = teardown_index {
+        // exit, because the report replaces the exit code with 135. The tests of a test host
+        // run after this, so its host asks for both once they have ([`crate::wasm::LEFT_EXPORT`]).
+        if let Some(ti) = teardown_index.filter(|_| !tests) {
             let from = b.here();
             // The run queue is freed here too, and a host that gives up a wake asks it what
             // is left. `taskTrapped` reads this word first. Only a wake is given up: a host
@@ -1099,7 +1097,7 @@ fn compile_linked(
             b.ins(&Instruction::Call(ti));
             b.instrument_since(from);
         }
-        if let Some((_, exit, _)) = audit {
+        if let Some((_, exit, _)) = audit.filter(|_| !tests) {
             b.ins(&Instruction::Call(exit));
             b.instrument_since(b.here() - 1);
         }
@@ -1215,6 +1213,15 @@ fn compile_linked(
         .ins(&Instruction::Unreachable);
     });
     m.export(crate::wasm::STOP_EXPORT, stop);
+    if let Some((_, exit, _)) = audit.filter(|_| tests) {
+        let left = m.func(&[], &[], &[], 0, |b| {
+            for ti in first_teardown.into_iter().chain(teardown_index) {
+                b.ins(&Instruction::Call(ti));
+            }
+            b.ins(&Instruction::Call(exit));
+        });
+        m.export(crate::wasm::LEFT_EXPORT, left);
+    }
     // An `export extern fn`, under its own name. An export is also a sweep root. One that waits
     // is exported as a step that starts its task, the root after `main`'s: it takes the host's id
     // for the task before the declared parameters and returns nothing, and its root's end hands
@@ -7569,6 +7576,14 @@ impl<'p> Fn_<'_, 'p> {
                 line,
             );
         }
+        // `vyrn_lower::effects` refuses each, except under a target too deep to specialize.
+        let proto = &self.cx.world.ownership.proto;
+        if let Some(t) = cap_tys.iter().find_map(|t| proto.uncopied(&self.cx.sub(t))) {
+            return unsupported(
+                &format!("a function value that copies the `{t}` it captures"),
+                line,
+            );
+        }
         let tag = self.register_fnval(m, sig_ty, &target);
         let Repr::Agg(l) = self.cx.repr(sig_ty, line)? else {
             return internal("a function value that is not an aggregate", line);
@@ -8098,7 +8113,6 @@ impl<'p> Fn_<'_, 'p> {
                     .addr(b, 0)
                     .ok_or_else(|| defect("a boxed payload with no address", line))?;
                 self.box_value(b, t, line)?;
-                b.ins(&Instruction::I64ExtendI32U);
             }
         }
         b.ins(&Instruction::I64Store(at(0)));
@@ -13878,7 +13892,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     };
                     let src = self.core_addr_local(b, *s, line)?;
                     let r = self.cx.repr(&elem, line)?;
+                    let from = b.mark();
                     let place = self.place_for(b, &r, line)?;
+                    if let Place::Slot(_) = place {
+                        self.core_w.slot.set(*n, Some((from, b.mark())));
+                    }
                     let has = self.stream_next(m, b, src, place, &elem, line)?;
                     self.core_w.pulled[n.index()] = Some((place, elem));
                     self.core_bind(b, *n, Place::Local(has), Type::Bool);
@@ -13887,8 +13905,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     if self.core_pulls(s) =>
                 {
                     let line = body.names[n.index()].line;
+                    // The element's slot is its name's from here on.
                     let Some((place, ty)) = (match c {
-                        Val::Name(c) => self.core_w.pulled[c.index()].take(),
+                        Val::Name(c) => {
+                            let slot = self.core_w.slot.take(*c);
+                            self.core_w.slot.set(*n, slot);
+                            self.core_w.pulled[c.index()].take()
+                        }
                         Val::Lit(_) => None,
                     }) else {
                         return internal("an element read of a stream no pull wrote", line);
@@ -14522,9 +14545,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         }
                     }
                     self.core_releases(m, b)?;
-                    // Every region scope this return leaves pops rather than frees: a value
-                    // built in a region points into the arena, and the caller owns it.
-                    self.exit_regions_above(b, 0, false)?;
+                    // A value built in a region points into the arena, and the caller owns it,
+                    // so a region this return leaves is freed only where the value owns no
+                    // heap.
+                    let frees = !self.owns_heap(&self.ret_ty);
+                    self.exit_regions_above(b, 0, frees)?;
                     b.ins(&Instruction::Br(self.depth));
                 }
                 // An exit's releases run after the read it hands back: the value is on the

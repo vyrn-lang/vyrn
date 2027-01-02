@@ -3168,8 +3168,17 @@ impl<'b> Kernel<'b> {
                 arms,
                 consuming,
                 carries,
+                owns,
                 ..
             } => {
+                // The arms free the boxes of what they own, so nobody else may release it.
+                if let (Val::Name(n), true, false) = (on, *owns, *consuming) {
+                    let info = &self.body.names[n.index()];
+                    if info.borrow || info.releases {
+                        let what = format!("a switch that frees the boxes of {}", self.info(*n));
+                        return Err(self.refuse(self.here, rule!(KernelDefect, what)));
+                    }
+                }
                 if *consuming {
                     match on {
                         Val::Name(n) if self.body.released == Some(*n) => {

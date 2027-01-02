@@ -156,6 +156,8 @@ pub struct Extra {
     /// line 0 the table's address.
     checks: Arc<Vec<String>>,
     waits: Waits,
+    /// Whether a call trapped, which leaves its heap blocks allocated.
+    trapped: bool,
     /// The samples of a guest under [`Gauge::Time`], and what makes them come.
     sampler: Option<(Sampler, Ticker)>,
     /// What moves the epoch of a guest under [`Gauge::Limit`].
@@ -584,6 +586,7 @@ fn guarded(
             let _ = sp.set(&mut *store, top);
             mem.data_mut(&mut *store)[at..at + 4].copy_from_slice(&nesting);
         }
+        store.data_mut().x.trapped = true;
         let mut host = [Val::I64(0)];
         if let Some(trapped) = inst.get_func(&mut *store, TRAPPED) {
             let _ = enter(&mut *store, trapped, &[], &mut host);
@@ -921,6 +924,7 @@ fn open(
     let extra = Extra {
         checks: module.checks.clone(),
         waits: Waits::new(run),
+        trapped: false,
         sampler: None,
         limiter: None,
         record: run.record.clone().map(|keep| Record {
@@ -2089,6 +2093,11 @@ impl Resident {
             let _ = self.release(p);
         }
         out.map(|_| ()).map_err(|e| self.trapped(door, e))
+    }
+
+    /// Whether a call so far trapped, so that heap blocks it held stay allocated.
+    pub fn has_trapped(&self) -> bool {
+        self.store.data().x.trapped
     }
 
     /// Each file the guest opened under [`Run::log_opens`], and whether to write.

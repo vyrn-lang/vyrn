@@ -33,7 +33,7 @@ fn unfolded(
             let recv = arg(1).filter(|a| a.part.is_none())?;
             let Val::Name(n) = recv.of else { return None };
             let ty = &f.params.get(n.index().checked_sub(1)?)?.ty;
-            program.impls.method(role.name(), ty, role.member(0))
+            program.impls.method(role.name(), ty, role.member(0), decls)
         });
         let h = member.as_ref().unwrap_or(h);
         let g = (program.functions.iter()).find(|g| g.name.as_str() == h.as_str())?;

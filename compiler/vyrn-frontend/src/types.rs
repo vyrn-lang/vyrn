@@ -254,8 +254,20 @@ pub struct Impls {
 }
 
 impl Impls {
-    /// Returns the impls declared for the type key `key`, in source order.
+    /// Returns the impls that serve `ty`, in source order ([`ImplBlock::covers`]).
     /// Every question about a type's impls asks this.
+    pub fn of<'s, 'q>(
+        &'s self,
+        ty: &'q Type,
+        decls: &'q dyn Decls,
+    ) -> impl Iterator<Item = &'s ImplBlock> + use<'s, 'q> {
+        (type_key(ty).into_iter())
+            .flat_map(|k| self.of_key(&k))
+            .filter(move |i| i.covers(ty, decls))
+    }
+
+    /// Returns the impls of the type constructor keyed `key`, in source order, each at
+    /// whatever arguments its head writes. A value's impl is one of [`Impls::of`].
     pub fn of_key(&self, key: &str) -> impl Iterator<Item = &ImplBlock> {
         let by_key = self.by_key.get_or_init(|| {
             let mut by_key: QuickMap<String, Vec<usize>> = QuickMap::default();
@@ -269,10 +281,14 @@ impl Impls {
         (by_key.get(key).into_iter().flatten()).map(|&i| &self.blocks[i])
     }
 
-    /// Returns the first `impl protocol` for `key`, the one the parser
-    /// flattens.
-    pub fn get(&self, protocol: &str, key: &str) -> Option<&ImplBlock> {
-        self.of_key(key).find(|i| i.protocol == protocol)
+    /// Whether the constructor keyed `key` has an `impl protocol` at any arguments.
+    pub fn declares(&self, protocol: &str, key: &str) -> bool {
+        self.of_key(key).any(|i| i.protocol == protocol)
+    }
+
+    /// Returns the first `impl protocol` that serves `ty`.
+    pub fn get(&self, protocol: &str, ty: &Type, decls: &dyn Decls) -> Option<&ImplBlock> {
+        self.of(ty, decls).find(|i| i.protocol == protocol)
     }
 
     /// The type a `ty` is read as where the member `name` is called on it, of `via` where
@@ -290,7 +306,7 @@ impl Impls {
         let has = |i: &&ImplBlock| {
             via.is_none_or(|p| i.protocol == p) && i.methods.iter().any(|m| m.name == name)
         };
-        let answers = |t: &Type| type_key(t).is_some_and(|k| self.of_key(&k).any(|i| has(&i)));
+        let answers = |t: &Type| self.of(t, decls).any(|i| has(&i));
         if answers(ty) {
             return Some(Cow::Borrowed(ty));
         }
@@ -304,17 +320,28 @@ impl Impls {
 
     /// Returns the flattened name of `method` in `impl protocol for ty`, or
     /// `None` where `ty` has no such impl or the impl no such method.
-    pub fn method(&self, protocol: &str, ty: &Type, method: &str) -> Option<String> {
-        let imp = self.get(protocol, &type_key(ty)?)?;
+    pub fn method(
+        &self,
+        protocol: &str,
+        ty: &Type,
+        method: &str,
+        decls: &dyn Decls,
+    ) -> Option<String> {
+        let imp = self.get(protocol, ty, decls)?;
         (imp.methods.iter().any(|m| m.name == method))
             .then(|| imp.member(method))
             .flatten()
     }
 
-    /// The impls of `protocol` for the type keyed `key`: more than one where
-    /// their members take different operands ([`ImplBlock::selector`]).
-    pub fn all<'s>(&'s self, protocol: &'s str, key: &str) -> impl Iterator<Item = &'s ImplBlock> {
-        self.of_key(key).filter(move |i| i.protocol == protocol)
+    /// The impls of `protocol` that serve `ty`: more than one where their
+    /// members take different operands ([`ImplBlock::selector`]).
+    pub fn all<'s, 'q>(
+        &'s self,
+        protocol: &'q str,
+        ty: &'q Type,
+        decls: &'q dyn Decls,
+    ) -> impl Iterator<Item = &'s ImplBlock> + use<'s, 'q> {
+        self.of(ty, decls).filter(move |i| i.protocol == protocol)
     }
 
     /// The impl of `protocol` whose `method` takes `recv` and `operand`, that
@@ -333,7 +360,7 @@ impl Impls {
             return None;
         }
         first_reading(recv, operand, decls, |recv, operand| {
-            self.all(protocol, &type_key(recv)?).find_map(|i| {
+            self.all(protocol, recv, decls).find_map(|i| {
                 let f = i.methods.iter().find(|m| m.name == method)?;
                 let solved = i.takes(f, recv, operand)?;
                 Some((i, f, substitute(&f.ret, &solved)))
@@ -354,7 +381,7 @@ impl Impls {
             return None;
         }
         let of = |recv: &Type| {
-            let i = self.get(protocol, &type_key(recv)?)?;
+            let i = self.get(protocol, recv, decls)?;
             let f = i.methods.iter().find(|m| m.name == method)?;
             Some((i, f, under_head(i, recv, &f.ret)))
         };
@@ -373,9 +400,8 @@ impl Impls {
         operand: impl FnOnce() -> Option<Type>,
         decls: &dyn Decls,
     ) -> Option<&ImplBlock> {
-        let key = type_key(recv)?;
         let member = |i: &'_ ImplBlock| i.methods.iter().position(|m| m.name == name);
-        let mut held = (self.of_key(&key))
+        let mut held = (self.of(recv, decls))
             .filter(|i| protocol.is_none_or(|p| i.protocol == p) && member(i).is_some());
         let (first, second) = (held.next()?, held.next());
         let Some(second) = second else {
@@ -395,12 +421,14 @@ impl Impls {
 
     /// The type each impl of `protocol` for `recv` takes as the operand of
     /// `method`.
-    pub fn operands(&self, protocol: &str, method: &str, recv: &Type) -> Vec<Type> {
-        let key = (self.any_of(protocol)).then(|| type_key(recv)).flatten();
-        let impls = key
-            .into_iter()
-            .flat_map(|k| self.of_key(&k).collect::<Vec<_>>());
-        (impls.filter(|i| i.protocol == protocol))
+    pub fn operands(
+        &self,
+        protocol: &str,
+        method: &str,
+        recv: &Type,
+        decls: &dyn Decls,
+    ) -> Vec<Type> {
+        self.all(protocol, recv, decls)
             .filter_map(|i| {
                 let f = i.methods.iter().find(|m| m.name == method)?;
                 Some(under_head(i, recv, &f.operands().first()?.ty))
@@ -413,11 +441,17 @@ impl Impls {
     /// the impl's body, or from the ambient home's where the program holds the
     /// impl cut of its body ([`crate::prelude::ambient_members`]). A call of
     /// such a member is the value it is handed, so it costs nothing.
-    pub fn builds_nothing(&self, protocol: &str, ty: &Type, method: &str) -> bool {
+    pub fn builds_nothing(
+        &self,
+        protocol: &str,
+        ty: &Type,
+        method: &str,
+        decls: &dyn Decls,
+    ) -> bool {
         let (Type::Named(k) | Type::App(Head::Decl(k), _)) = ty else {
             return false;
         };
-        let own = (self.of_key(k).find(|i| i.protocol == protocol))
+        let own = (self.get(protocol, ty, decls))
             .and_then(|i| i.methods.iter().find(|m| m.name == method));
         let written = own.filter(|f| f.body.written().is_some());
         let ambient = || {
@@ -432,19 +466,21 @@ impl Impls {
 
     /// Whether the declared type `ty` has an `impl protocol` with the member
     /// `method`. It allocates nothing, so a path may ask it of every operator.
-    pub fn has_member(&self, protocol: &str, ty: &Type, method: &str) -> bool {
-        let (Type::Named(k) | Type::App(Head::Decl(k), _)) = ty else {
-            return false;
-        };
-        (self.of_key(k))
-            .any(|i| i.protocol == protocol && i.methods.iter().any(|m| m.name == method))
+    pub fn has_member(&self, protocol: &str, ty: &Type, method: &str, decls: &dyn Decls) -> bool {
+        matches!(ty, Type::Named(_) | Type::App(Head::Decl(_), _))
+            && (self.of(ty, decls))
+                .any(|i| i.protocol == protocol && i.methods.iter().any(|m| m.name == method))
     }
 
     /// The value the impl of `ty` binds to its associated constant `name`,
     /// folded ([`assoc_value`]); `None` where no impl of `ty` binds it.
-    pub fn assoc_const(&self, ty: &Type, name: &str) -> Option<Result<i128, crate::rules::Rule>> {
-        let key = type_key(ty)?;
-        let mut consts = self.of_key(&key).flat_map(|i| &i.consts);
+    pub fn assoc_const(
+        &self,
+        ty: &Type,
+        name: &str,
+        decls: &dyn Decls,
+    ) -> Option<Result<i128, crate::rules::Rule>> {
+        let mut consts = self.of(ty, decls).flat_map(|i| &i.consts);
         let (_, t, e) = consts.find(|(c, ..)| c == name)?;
         Some(assoc_value(name, t, e))
     }
@@ -466,24 +502,23 @@ impl Impls {
         name: &str,
         decls: &dyn Decls,
     ) -> Option<(String, QuickMap<String, Bound>)> {
-        let on = match b {
-            Bound::Type(ty) => self.read_as(ty, decls, name, None)?,
-            Bound::Ctor(c) => Cow::Owned(Type::App(c.head.clone(), crate::ast::Args::NONE)),
+        let mut fixed = QuickMap::default();
+        let imp = match b {
+            Bound::Type(ty) => {
+                let on = self.read_as(ty, decls, name, None)?;
+                let imp = (self.of(&on, decls)).find(|i| i.has_static(name))?;
+                solve_param(&imp.ty, &on, &mut fixed);
+                imp
+            }
+            Bound::Ctor(c) => (self.of(&c.open(), decls)).find(|i| i.has_static(name))?,
             _ => return None,
         };
-        let imp = self.statics(&type_key(&on)?, name).next()?;
-        let mut fixed = QuickMap::default();
-        if let Bound::Type(_) = b {
-            solve_param(&imp.ty, &on, &mut fixed);
-        }
         Some((imp.member(name)?, fixed))
     }
 
-    /// The impls of the type keyed `key` with a static member `name`, one
-    /// with no `self`.
+    /// The impls of the constructor keyed `key` with a static member `name`.
     pub fn statics<'s>(&'s self, key: &str, name: &'s str) -> impl Iterator<Item = &'s ImplBlock> {
-        let fixed = |m: &crate::ast::Function| m.params.first().is_none_or(|p| p.name != "self");
-        (self.of_key(key)).filter(move |i| i.methods.iter().any(|m| m.name == name && fixed(m)))
+        self.of_key(key).filter(move |i| i.has_static(name))
     }
 
     /// Whether `x.name(..)` on a `ty` may dispatch to a protocol member rather
@@ -494,27 +529,40 @@ impl Impls {
         matches!(
             ty,
             Type::Param(_) | Type::App(Head::Param(_), _) | Type::Err
-        ) || type_key(ty).is_some_and(|k| {
-            self.of_key(&k)
-                .any(|i| i.methods.iter().any(|m| m.name == name))
-        }) || crate::prelude::gives(&resolved(ty, decls), name)
+        ) || (self.of(ty, decls)).any(|i| i.methods.iter().any(|m| m.name == name))
+            || crate::prelude::gives(&resolved(ty, decls), name)
     }
 
     /// The named part `name` of `ty`, `fn x(modify self) -> modify T` of an `impl T`.
-    pub fn part(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {
-        self.in_places(ty, name, true)
+    pub fn part(
+        &self,
+        ty: &Type,
+        name: &str,
+        decls: &dyn Decls,
+    ) -> Option<(&ImplBlock, &Function)> {
+        self.in_places(ty, name, true, decls)
     }
 
     /// The projection `name` of `ty` that an impl of a protocol holds.
-    pub fn place(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {
-        self.in_places(ty, name, false)
+    pub fn place(
+        &self,
+        ty: &Type,
+        name: &str,
+        decls: &dyn Decls,
+    ) -> Option<(&ImplBlock, &Function)> {
+        self.in_places(ty, name, false, decls)
     }
 
-    fn in_places(&self, ty: &Type, name: &str, part: bool) -> Option<(&ImplBlock, &Function)> {
-        let key = type_key(ty)?;
+    fn in_places(
+        &self,
+        ty: &Type,
+        name: &str,
+        part: bool,
+        decls: &dyn Decls,
+    ) -> Option<(&ImplBlock, &Function)> {
         let of = |own: bool| {
             (self
-                .of_key(&key)
+                .of(ty, decls)
                 .filter(move |i| i.is_own() == own && i.holds_parts() == part))
             .find_map(|i| Some((i, i.places.iter().find(|f| f.name == name)?)))
         };
@@ -619,21 +667,27 @@ pub fn show_key(t: &Type) -> Option<String> {
 /// Whether the language renders a value written `written`, of resolved type
 /// `base`: [`renders`] asks `base`, so `type Email = String` renders as a
 /// String, unless `written` is a refinement type its home implements `Show` for.
-pub fn renders_written(impls: &Impls, written: &Type, base: &Type) -> bool {
+pub fn renders_written(impls: &Impls, written: &Type, base: &Type, decls: &dyn Decls) -> bool {
     use crate::prelude::Role::Show;
     renders(base)
-        && (written == base || impls.method(Show.name(), written, Show.member(0)).is_none())
+        && (written == base
+            || (impls.method(Show.name(), written, Show.member(0), decls)).is_none())
 }
 
 /// The `impl Show` method a value renders through, or `None` where the
 /// language renders it ([`renders_written`]) or nothing is declared. The impl
 /// is keyed by `written`, else by `base`.
-pub fn show_dispatch(impls: &Impls, written: &Type, base: &Type) -> Option<String> {
-    if renders_written(impls, written, base) {
+pub fn show_dispatch(
+    impls: &Impls,
+    written: &Type,
+    base: &Type,
+    decls: &dyn Decls,
+) -> Option<String> {
+    if renders_written(impls, written, base, decls) {
         return None;
     }
     use crate::prelude::Role::Show;
-    let of = |t| impls.method(Show.name(), t, Show.member(0));
+    let of = |t| impls.method(Show.name(), t, Show.member(0), decls);
     of(written).or_else(|| of(base))
 }
 
@@ -642,10 +696,11 @@ pub fn show_dispatch(impls: &Impls, written: &Type, base: &Type) -> Option<Strin
 pub fn iterate_impl<'a>(
     impls: &'a Impls,
     ty: &Type,
+    decls: &dyn Decls,
 ) -> Option<(&'a ImplBlock, String, &'a Function)> {
     use crate::prelude::Role::Iterate;
     let key = type_key(ty)?;
-    let imp = impls.get(Iterate.name(), &key)?;
+    let imp = impls.get(Iterate.name(), ty, decls)?;
     let nth = imp.places.iter().find(|f| f.name == Iterate.member(1))?;
     imp.methods.iter().find(|m| m.name == Iterate.member(0))?;
     Some((
@@ -657,10 +712,14 @@ pub fn iterate_impl<'a>(
 
 /// The flattened `turns` and `jobs` of the `impl Lanes` of `ty`: a `for` over such a value
 /// counts its turns, which may run at once.
-pub fn lanes_impl<'a>(impls: &'a Impls, ty: &Type) -> Option<(&'a ImplBlock, [String; 2])> {
+pub fn lanes_impl<'a>(
+    impls: &'a Impls,
+    ty: &Type,
+    decls: &dyn Decls,
+) -> Option<(&'a ImplBlock, [String; 2])> {
     use crate::prelude::Role::Lanes;
     let key = type_key(ty)?;
-    let imp = impls.get(Lanes.name(), &key)?;
+    let imp = impls.get(Lanes.name(), ty, decls)?;
     let has = |i| imp.methods.iter().any(|m| m.name == Lanes.member(i));
     let name = |i| impl_method_name(Lanes.name(), &key, Lanes.member(i));
     (has(0) && has(1)).then(|| (imp, [name(0), name(1)]))
@@ -1960,6 +2019,11 @@ impl Ctor {
         }
     }
 
+    /// This constructor as an impl head writes it, `Result<_, E>`.
+    pub fn open(&self) -> Type {
+        self.apply(vec![Arg::Type(Type::Named(HOLE.into()))])
+    }
+
     /// The type this constructor makes of `args`, the hole's: its head over
     /// `before ++ args ++ after`, a sum's in its enum form.
     pub fn apply(&self, args: Vec<Arg>) -> Type {
@@ -1987,9 +2051,7 @@ impl Ctor {
     /// `Result<_, E>`; `None` for a head with no hole there.
     pub fn of_head(ty: &Type) -> Option<Ctor> {
         let (head, args) = applied(ty)?;
-        let at = args
-            .iter()
-            .position(|a| matches!(a, Arg::Type(Type::Named(h)) if h == HOLE))?;
+        let at = args.iter().position(|a| a.ty().is_some_and(is_hole))?;
         Some(Ctor::split(head, args, at).0)
     }
 
@@ -2331,6 +2393,17 @@ pub trait Decls {
         false
     }
 
+    /// Whether the code being read may name the private fields of `d`. A table reads for
+    /// no module, so it refuses nothing the checker took.
+    fn reads_private(&self, _d: &TypeDecl) -> bool {
+        true
+    }
+
+    /// Whether an `impl Owned` states the release of `d`.
+    fn released(&self, d: &TypeDecl) -> bool {
+        d.released
+    }
+
     /// Notes that [`assignable`] or [`interchangeable`] took a record of type
     /// `from` where a record of type `to` is expected, by width or by an equal
     /// field set. The checker records each pair ([`record_node`]).
@@ -2396,6 +2469,14 @@ impl<T: Decls + ?Sized> Decls for &T {
         (**self).within(module)
     }
 
+    fn reads_private(&self, d: &TypeDecl) -> bool {
+        (**self).reads_private(d)
+    }
+
+    fn released(&self, d: &TypeDecl) -> bool {
+        (**self).released(d)
+    }
+
     fn coerced(&self, from: &Type, to: &Type) {
         (**self).coerced(from, to)
     }
@@ -2426,6 +2507,14 @@ impl Decls for Read<'_> {
 
     fn within(&self, module: Option<&str>) -> bool {
         self.module == module
+    }
+
+    fn reads_private(&self, d: &TypeDecl) -> bool {
+        d.private_to(self.module)
+    }
+
+    fn released(&self, d: &TypeDecl) -> bool {
+        self.types.released(d)
     }
 
     fn coerced(&self, from: &Type, to: &Type) {
@@ -2473,10 +2562,13 @@ pub const HOLE: &str = "_";
 /// How many holes `ty` writes, at any depth.
 pub fn holes(ty: &Type) -> usize {
     let mut n = 0;
-    walk_type(ty, &mut |t| {
-        n += usize::from(matches!(t, Type::Named(h) if h == HOLE))
-    });
+    walk_type(ty, &mut |t| n += usize::from(is_hole(t)));
     n
+}
+
+/// Whether `ty` is the hole of a constructor impl's head.
+pub fn is_hole(ty: &Type) -> bool {
+    matches!(ty, Type::Named(h) if h == HOLE)
 }
 
 /// The node record type `ty` is in the coercion graph [`Decls::coerced`]
@@ -3093,6 +3185,33 @@ fn lists(ty: &Type, n: &str, types: &dyn Decls, depth: usize) -> bool {
     }
 }
 
+/// Whether the shape of two record types says too little for one to stand for the other:
+/// the code being read may not build `to`, or may not read what `to` takes of `from`; or
+/// one declares its release, which the other would skip or run for a value it is not of.
+fn shut(from: &Type, to: &Type, types: &dyn Decls) -> bool {
+    let (f, t) = (decl_name(from), decl_name(to));
+    if f == t {
+        return false;
+    }
+    let of = |n: Option<&str>| {
+        (n.and_then(|n| types.decl(n))).filter(|d| matches!(d.base, Type::Record(_)))
+    };
+    let (f, t) = (of(f), of(t));
+    let owns = |d: Option<&TypeDecl>| d.is_some_and(|d| types.released(d) || d.library.is_some());
+    if owns(f) || owns(t) {
+        return true;
+    }
+    let hides = |d: &&TypeDecl| d.first_private_field().is_some() && !types.reads_private(d);
+    if t.is_some_and(|t| hides(&t)) {
+        return true;
+    }
+    f.filter(hides)
+        .is_some_and(|f| match &*resolved(to, types) {
+            Type::Record(fields) => fields.iter().any(|x| f.private_field(&x.name)),
+            _ => false,
+        })
+}
+
 const MAX_ASSIGNABLE_DEPTH: usize = 64;
 
 /// [`assignable`] with its descent depth, and `width` true at the top of a
@@ -3170,6 +3289,9 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     }
     if let Some(base) = aliased(from, types) {
         return assignable_d(&base, to, width, depth + 1, types);
+    }
+    if shut(from, to, types) {
+        return false;
     }
     // A named type decays to its base scalar, and a refinement to its base.
     if let Type::Named(n) = from {
@@ -3251,6 +3373,9 @@ pub fn coercible(from: &Type, to: &Type, types: &dyn Decls) -> bool {
         return true;
     }
     if let Some(d) = decl_name(to).and_then(|n| types.decl(n)) {
+        if shut(from, to, types) {
+            return false;
+        }
         // No build checks a rule `proved` marks ([`TypeDecl::proved`]).
         if d.predicate.is_some() && !d.proved {
             return assignable(from, &resolved(to, types), types);

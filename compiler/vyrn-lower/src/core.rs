@@ -2920,7 +2920,12 @@ impl<'a> Builder<'a> {
             && self.frame.rebound.contains(name)
             && self.owns(ty)
             && (self.program.impls)
-                .method(Role::Copy.name(), ty, Role::Copy.member(0))
+                .method(
+                    Role::Copy.name(),
+                    ty,
+                    Role::Copy.member(0),
+                    self.proto.types(),
+                )
                 .is_none()
     }
 
@@ -3050,7 +3055,7 @@ impl<'a> Builder<'a> {
         // No projection of the name: no type key to build.
         self.projection(name)?;
         let rty = self.ty_of(recv?).ok()?;
-        (self.program.impls.place(&rty, name)).map(|(_, f)| f)
+        (self.program.impls.place(&rty, name, self.proto.types())).map(|(_, f)| f)
     }
 
     /// Whether `e` reads a place its owner keeps: one named in full, or one that a
@@ -3104,6 +3109,7 @@ impl<'a> Builder<'a> {
         // name.
         let p = match self.program.expansions.site(
             &self.program.impls,
+            self.proto.types(),
             Some(&rty),
             method,
             recv,
@@ -3148,7 +3154,7 @@ impl<'a> Builder<'a> {
         if self.program.expansions.is_shared() {
             return;
         }
-        if let Some((_, f)) = self.program.impls.place(of, "at") {
+        if let Some((_, f)) = self.program.impls.place(of, "at", self.proto.types()) {
             let col = recv.col();
             self.body.indexed.push(((line, col), projection_id(f)));
         }
@@ -3184,7 +3190,7 @@ impl<'a> Builder<'a> {
         let Ok(rty) = self.ty_of(recv) else {
             return Ok(false);
         };
-        let Some((_, f)) = self.program.impls.place(&rty, name) else {
+        let Some((_, f)) = self.program.impls.place(&rty, name, self.proto.types()) else {
             return Ok(false);
         };
         if !vyrn_frontend::project::is_optional(f) {
@@ -3192,6 +3198,7 @@ impl<'a> Builder<'a> {
         }
         let p = match self.program.expansions.optional_site(
             &self.program.impls,
+            self.proto.types(),
             Some(&rty),
             name,
             recv,
@@ -4136,10 +4143,12 @@ impl<'a> Builder<'a> {
                 };
                 let p = self.projection(name).unwrap();
                 let rty = self.ty_of(&args[0])?;
-                Ok(Cow::Owned(match self.program.impls.place(&rty, name) {
-                    Some((imp, f)) => vyrn_frontend::types::under_head(imp, &rty, &f.ret),
-                    None => p.ret.clone(),
-                }))
+                Ok(Cow::Owned(
+                    match self.program.impls.place(&rty, name, self.proto.types()) {
+                        Some((imp, f)) => vyrn_frontend::types::under_head(imp, &rty, &f.ret),
+                        None => p.ret.clone(),
+                    },
+                ))
             }
             None => gap_d(
                 "an expression the checker did not type",
@@ -4296,7 +4305,7 @@ impl<'a> Builder<'a> {
                 let mid = e.id();
                 let (sv, consuming) =
                     self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
-                let owns = self.owns_boxes(scrutinee, mid, consuming);
+                let owns = self.owns_boxes(scrutinee, mid, (&sv, consuming));
                 let held = self.frame.held.len();
                 let mut core_arms = Vec::new();
                 for (i, arm) in arms.iter().enumerate() {
@@ -4354,10 +4363,12 @@ impl<'a> Builder<'a> {
     /// One arm of a returned `if` or `match`: its value, and the return that
     /// carries it out. A nested `if`/`match` carries the exit on down.
     fn arm_returns(&mut self, e: &'a Expr, line: usize, out: &mut Vec<St>) -> Result<(), Gap> {
+        // What this arm holds for its exits is none of the next one's.
+        let held = self.frame.held.len();
         if self.return_through(e, line, out)? {
+            self.frame.held.truncate(held);
             return Ok(());
         }
-        let held = self.frame.held.len();
         let v = self.arm_value(e, line, out)?;
         self.frame.held.truncate(held);
         self.return_exit(Some(v), e.id(), line, out)
@@ -4860,10 +4871,13 @@ impl<'a> Builder<'a> {
             return gap("a `modify` argument that is no place", line);
         };
         let ty = |e: &Expr| self.ty_of(e).ok().map(Cow::into_owned);
-        let site = self
-            .program
-            .expansions
-            .modify_site(&self.program.impls, recv, ty, line);
+        let site = self.program.expansions.modify_site(
+            &self.program.impls,
+            self.proto.types(),
+            recv,
+            ty,
+            line,
+        );
         let (place, ty, steps) = match site {
             Ok(Some((after, p))) => {
                 // The branch that picks an arm ran what stands before it.
@@ -4900,7 +4914,13 @@ impl<'a> Builder<'a> {
         let mut ty = ty.clone();
         for step in steps {
             let decls = self.proto.types();
-            if matches!(step, At::Index(_)) && self.program.impls.place(&ty, "atSet").is_none() {
+            if matches!(step, At::Index(_))
+                && self
+                    .program
+                    .impls
+                    .place(&ty, "atSet", self.proto.types())
+                    .is_none()
+            {
                 let shape = vyrn_frontend::types::resolve(&ty, decls);
                 let refusal = match prelude::keyed(Role::IndexStore, &shape) {
                     _ if shape == Type::Err => None,
@@ -4931,7 +4951,7 @@ impl<'a> Builder<'a> {
                 // which only a store expanded at its projected step states
                 // ([`Builder::store`]); elsewhere it is judged as the element
                 // place it names.
-                let next = match self.program.impls.place(ty, "atSet") {
+                let next = match self.program.impls.place(ty, "atSet", self.proto.types()) {
                     Some((imp, f)) => vyrn_frontend::types::under_head(imp, ty, &f.ret),
                     None => self.elem_ty(ty, line)?,
                 };
@@ -5527,7 +5547,8 @@ impl<'a> Builder<'a> {
                 if let Some(ends) = iter.as_range() {
                     return self.for_range(var, ends, ity, body, *line, sid, out);
                 }
-                let lanes = vyrn_frontend::types::lanes_impl(&self.program.impls, &ity);
+                let lanes =
+                    vyrn_frontend::types::lanes_impl(&self.program.impls, &ity, self.proto.types());
                 if let (Turns::AtOnce | Turns::Awaited, None)
                 | (Turns::Borrow | Turns::Consume, Some(_)) = (turns, &lanes)
                 {
@@ -6332,7 +6353,7 @@ impl<'a> Builder<'a> {
             _ => {
                 let (key, elem) = match keyed {
                     Some((kp, ip)) => (kp.take(&mut shape), ip.take(&mut shape)),
-                    None => match self.program.impls.place(bty, "atSet") {
+                    None => match self.program.impls.place(bty, "atSet", self.proto.types()) {
                         Some((imp, f)) => (
                             (f.params.get(1)).map_or(Type::Int, |p| {
                                 vyrn_frontend::types::under_head(imp, bty, &p.ty)
@@ -6799,11 +6820,13 @@ impl<'a> Builder<'a> {
         if !self.program.expansions.is_shared() {
             return Ok(Place::Elem(Box::new(Place::Name(it)), Val::Name(i)));
         }
-        let p = match self
-            .program
-            .expansions
-            .for_element(&self.program.impls, ity, iter, line)
-        {
+        let p = match self.program.expansions.for_element(
+            &self.program.impls,
+            self.proto.types(),
+            ity,
+            iter,
+            line,
+        ) {
             Ok(Some(p)) => p,
             Ok(None) => return gap("a `for` over a container with no `nth`", line),
             Err(e) => return gap_d("a projection this site cannot inline", &e, line),
@@ -6855,7 +6878,11 @@ impl<'a> Builder<'a> {
             t if t.is_seq() || matches!(t, Type::App(Head::Intrinsic(Intrinsic::Map), _)) => {
                 field(prelude::LENGTH)
             }
-            _ => match vyrn_frontend::types::iterate_impl(&self.program.impls, ity) {
+            _ => match vyrn_frontend::types::iterate_impl(
+                &self.program.impls,
+                ity,
+                self.proto.types(),
+            ) {
                 Some((_, size, _)) => match self.plain(&size, ity) {
                     Some(e) => self.state_plain(&e, &Place::Name(it), line, out),
                     None => self.counted(size, Val::Name(it), ity),
@@ -7078,13 +7105,16 @@ impl<'a> Builder<'a> {
     }
 
     fn projected_elem(&self, ity: &Type) -> Option<Type> {
-        let (imp, nth) = self.program.impls.place(ity, "nth")?;
+        let (imp, nth) = self.program.impls.place(ity, "nth", self.proto.types())?;
         Some(vyrn_frontend::types::under_head(imp, ity, &nth.ret))
     }
 
     /// Whether a projection answers for `ty`'s element place.
     fn projected(&self, ty: &Type) -> bool {
-        self.program.impls.place(ty, "atSet").is_some()
+        self.program
+            .impls
+            .place(ty, "atSet", self.proto.types())
+            .is_some()
     }
 
     /// The type arguments of a call to `f`, a function `imp` flattened, on a
@@ -7122,7 +7152,7 @@ impl<'a> Builder<'a> {
                 .flatten()
                 .map(|(p, b)| (p.clone(), b.clone())),
         );
-        crate::solve_consts(g, &self.program.impls, &mut subst);
+        crate::solve_consts(g, &self.program.impls, self.proto.types(), &mut subst);
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
             .collect()
@@ -7177,12 +7207,14 @@ impl<'a> Builder<'a> {
 
     /// Whether a construct owns the boxes its binders come out of
     /// ([`St::Switch`]'s `owns`): it took a named scrutinee, or it switches
-    /// on a value the frame made.
-    fn owns_boxes(&self, e: &'a Expr, site: NodeId, consuming: bool) -> bool {
+    /// on a value the frame made. A branch may yield a part of another value, and the
+    /// value `v` it made is then a borrow.
+    fn owns_boxes(&self, e: &'a Expr, site: NodeId, (v, consuming): (&Val, bool)) -> bool {
         // A value the frame releases whole after the construct, or after the last
         // read of what the construct lent, frees its boxes then.
         let whole = || self.ty_of(e).is_ok_and(|t| self.kept_whole(&t));
-        consuming || self.made_scrutinee(e) && !self.seed.contains(&site.made()) && !whole()
+        let made = || self.made_scrutinee(e) && !self.borrows(v);
+        consuming || made() && !self.seed.contains(&site.made()) && !whole()
     }
 
     /// Whether the frame made the value a construct switches on: anything but
@@ -7363,12 +7395,11 @@ impl<'a> Builder<'a> {
     /// moved into the arms' binders and the boxes were freed there. Where it
     /// did not, the binders borrowed and the value is released whole. Records
     /// the candidate; only a site [`last_owner`] seeded takes.
+    /// A value that is a borrow in the first build may be the frame's in the second
+    /// ([`Cand::Elem`]), so the candidate is recorded for both.
     fn taken_by(&mut self, t: Name, construct: NodeId) -> bool {
-        if !self.body.names[t.index()].releases {
-            return false;
-        }
         self.body.cands.push((construct, t, Cand::Switch));
-        self.seed.contains(&construct)
+        self.body.names[t.index()].releases && self.seed.contains(&construct)
     }
 
     /// [`Builder::taken_by`] at a `for`: whether the loop is the last owner of
@@ -8157,7 +8188,7 @@ impl<'a> Builder<'a> {
         let tid = d.id();
         let res = self.temp(ret.clone(), line);
         let (sv, consuming) = self.scrutinee(recv, tid, Takes::Never, false, out)?;
-        let owns = self.owns_boxes(recv, tid, consuming);
+        let owns = self.owns_boxes(recv, tid, (&sv, consuming));
         let mut arms = Vec::new();
         for tag in [0u32, 1] {
             let mut body = Vec::new();
@@ -8171,8 +8202,9 @@ impl<'a> Builder<'a> {
             };
             let mut binds = Vec::new();
             let value = match reads {
-                None => Val::Lit(Lit::Bool(tag == 1)),
-                Some(true) => {
+                None if !consuming => Val::Lit(Lit::Bool(tag == 1)),
+                // The arm of a taken value binds its part, so that it releases it.
+                None | Some(true) => {
                     let binder = Binder {
                         id: Id::of(recv.id()),
                         ..Binder::synthetic("@part")
@@ -8185,6 +8217,7 @@ impl<'a> Builder<'a> {
                     binds =
                         self.bind_pattern(&pattern, &ity, &r, consuming, line, from, &mut body)?;
                     match binds.first() {
+                        _ if m == 0 => Val::Lit(Lit::Bool(tag == 1)),
                         Some(&b) if self.owns(&ret) => {
                             let copy = self.copy_rhs(Val::Name(b), d)?;
                             let c = self.temp(ret.clone(), line);
@@ -8829,10 +8862,12 @@ impl<'a> Builder<'a> {
         let ty = self.ty_of(e).ok()?;
         let (role, impls) = (Role::FromString, &self.program.impls);
         let (name, member) = (role.name(), role.member(0));
-        if !impls.has_member(name, &ty, member) || impls.builds_nothing(name, &ty, member) {
+        if !impls.has_member(name, &ty, member, self.proto.types())
+            || impls.builds_nothing(name, &ty, member, self.proto.types())
+        {
             return None;
         }
-        impls.method(name, &ty, member)
+        impls.method(name, &ty, member, self.proto.types())
     }
 
     /// The call that builds the array literal `e`, where its type has a
@@ -8880,7 +8915,7 @@ impl<'a> Builder<'a> {
         if field != prelude::LENGTH || !impls.any_of(length) {
             return None;
         }
-        impls.method(length, &*self.ty_of(expr).ok()?, field)
+        impls.method(length, &*self.ty_of(expr).ok()?, field, self.proto.types())
     }
 
     /// The value of `recv.length` where `recv` is a place and [`Builder::plain`]
@@ -10049,7 +10084,7 @@ impl<'a> Builder<'a> {
         }
         let t = self.ty_of(a).ok()?;
         let base = vyrn_frontend::types::resolve(&t, self.proto.types());
-        vyrn_frontend::types::show_dispatch(&self.program.impls, &t, &base)
+        vyrn_frontend::types::show_dispatch(&self.program.impls, &t, &base, self.proto.types())
             .filter(|f| self.declared(f).is_some())
     }
 
@@ -10183,7 +10218,12 @@ impl<'a> Builder<'a> {
             && self.ty_of(e).is_ok_and(|t| {
                 self.owns(&t)
                     && ((self.program.impls)
-                        .method(Role::Copy.name(), &t, Role::Copy.member(0))
+                        .method(
+                            Role::Copy.name(),
+                            &t,
+                            Role::Copy.member(0),
+                            self.proto.types(),
+                        )
                         .is_none()
                         || (std::ptr::eq(at, e) && self.frame.scrutinee != Some(e.id())))
             })
@@ -10333,7 +10373,12 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let ty = |e: &Expr| self.ty_of(e).ok().map(Cow::into_owned);
-            let p = (self.program.expansions).modified(&self.program.impls, at, ty)?;
+            let p = (self.program.expansions).modified(
+                &self.program.impls,
+                self.proto.types(),
+                at,
+                ty,
+            )?;
             before.extend(&p.prologue);
             at = &p.place;
         }
@@ -10349,7 +10394,12 @@ impl<'a> Builder<'a> {
             if self.frame.picked.contains_key(&at.id()) {
                 return true;
             }
-            match (self.program.expansions).modified(&self.program.impls, at, ty) {
+            match (self.program.expansions).modified(
+                &self.program.impls,
+                self.proto.types(),
+                at,
+                ty,
+            ) {
                 Some(p) => at = &p.place,
                 None => return false,
             }
@@ -11142,7 +11192,8 @@ impl<'a> Builder<'a> {
                 let res = self.temp(ty.clone(), *line);
                 let (sv, consuming) =
                     self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
-                let owns = self.owns_boxes(scrutinee, mid, consuming);
+                let entry = self.frame.entry.take();
+                let owns = self.owns_boxes(scrutinee, mid, (&sv, consuming));
                 let outer = self.body.names.len();
                 let held = self.frame.held.len();
                 let mut core_arms = Vec::new();
@@ -11225,7 +11276,7 @@ impl<'a> Builder<'a> {
                 let tid = e.id();
                 let res = self.temp(ty, *line);
                 let (sv, consuming) = self.scrutinee(expr, tid, Takes::Never, false, out)?;
-                let owns = self.owns_boxes(expr, tid, consuming);
+                let owns = self.owns_boxes(expr, tid, (&sv, consuming));
                 let decls = self.proto.types();
                 // An intrinsic impl tests the tag; any other asks its own.
                 let r = vyrn_frontend::types::resolve(&ity, &decls);
@@ -11424,7 +11475,9 @@ impl<'a> Builder<'a> {
         };
         let (success, is_success_name) = (method(1), method(0));
         let (Some(_), Some(is_success), Some(success_id)) = (
-            self.program.impls.get(fallible.name(), &key),
+            self.program
+                .impls
+                .get(fallible.name(), &ity, self.proto.types()),
             self.fn_id(&is_success_name),
             self.fn_id(&success),
         ) else {
@@ -11552,7 +11605,8 @@ impl<'a> Builder<'a> {
             ],
             consuming: false,
             carries: false,
-            owns,
+            // Each arm releases the operand whole, and binds no part of it.
+            owns: false,
             site: tid,
             line,
         });
@@ -11779,6 +11833,7 @@ impl<'a> Builder<'a> {
         // a `fn read` the program declares.
         let bounded =
             (stat.filter(|_| named.is_none())).and_then(|f| self.bounded_member(name, f, None));
+        let promised = stat.and_then(|f| self.bounded_member(name, f, None));
         let name = named.as_ref().map_or(name, |(f, _)| f.as_str());
         let decls = self.proto.types();
         let via = match dest {
@@ -12025,6 +12080,17 @@ impl<'a> Builder<'a> {
         };
         if caps.len() < args.len() {
             return gap("a call with more arguments than parameters", line);
+        }
+        // One plan serves every instance of a generic body, so a call through a bound takes
+        // what the protocol's member takes. An impl may only read it: the call is then the
+        // last that holds the value, and releases it once it has run.
+        let promised = promised.or_else(|| self.protocol_member(name, args.first()?, via));
+        let (mut spent, mut given_up) = (vec![false; args.len()], Vec::new());
+        for (k, p) in promised.into_iter().flat_map(|(_, m)| m.caps()).enumerate() {
+            if let (Capability::Consume, Some(c @ Capability::Read)) = (p, caps.get_mut(k)) {
+                *c = Capability::Consume;
+                spent[k] = true;
+            }
         }
         // The capability row an argument's release reads: the impl a method
         // call dispatches to, the protocol member it resolved, else the name.
@@ -12281,7 +12347,10 @@ impl<'a> Builder<'a> {
                 }
             }
             let taken = *cap == Capability::Consume && kind.declared();
-            let cap = match taken && self.copied_in(a, &v) {
+            if let (Val::Name(n), true) = (&v, spent[k]) {
+                given_up.push(*n);
+            }
+            let cap = match spent[k] || taken && self.copied_in(a, &v) {
                 true => Capability::Read,
                 false => *cap,
             };
@@ -12338,6 +12407,23 @@ impl<'a> Builder<'a> {
             }
         }
         vs.extend(forwarded);
+        for (a, _) in &mut vs {
+            let Arg::Val(Val::Name(n)) = a else {
+                continue;
+            };
+            if !given_up.contains(n) {
+                continue;
+            }
+            let info = &self.body.names[n.index()];
+            if info.binding.is_some() {
+                let (t, v) = (self.temp(info.ty.clone(), line), Val::Name(*n));
+                self.bind(t, Rhs::Val(v), out);
+                *n = t;
+            }
+            if self.body.names[n.index()].releases {
+                temps_to_drop.push(*n);
+            }
+        }
         if drains {
             self.frame.drain -= 1;
         }
@@ -12486,7 +12572,7 @@ impl<'a> Builder<'a> {
         }
         let decls = self.proto.types();
         self.ty_of(recv)
-            .is_ok_and(|t| renders_written(&self.program.impls, &t, &resolved(&t, decls)))
+            .is_ok_and(|t| renders_written(&self.program.impls, &t, &resolved(&t, decls), decls))
     }
 
     /// The member of `role` with a body that `recv`'s type declares an impl
@@ -12498,7 +12584,7 @@ impl<'a> Builder<'a> {
             return None;
         }
         let rty = self.ty_of(recv).ok()?;
-        let f = impls.method(role.name(), &rty, role.member(0))?;
+        let f = impls.method(role.name(), &rty, role.member(0), self.proto.types())?;
         let id = self.fn_id(&f)?;
         let solved = self.impl_args(&f, [Some(rty)], None, &[])?;
         Some((id, f, solved))
@@ -14309,7 +14395,7 @@ fn typed(
 ) -> bool {
     let global_mutable = |g: &str| program.globals.iter().any(|d| d.name == g && d.mutable);
     let global_ty = |g: &str| global_ty(program, own, g);
-    let projected = |t: &Type| program.impls.place(t, "atSet").is_some();
+    let projected = |t: &Type| program.impls.place(t, "atSet", own.proto.types()).is_some();
     let ruled_within = |t: &Type, path: &[&Place]| ruled_within(&own.proto, t, path);
     let grouped = |t: &Type, path: &[&Place]| grouped(&own.proto, t, path);
     let refined = |t: &Type| {
@@ -14934,6 +15020,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                         say(&mut waiting, file(f, body), (line, 0), rule);
                     }
                     for (line, rule) in judged.lend_rules(i) {
+                        say(&mut waiting, file(f, body), (line, 0), rule);
+                    }
+                    for (line, rule) in judged.kept_rules(i) {
                         say(&mut waiting, file(f, body), (line, 0), rule);
                     }
                     for (line, rule) in judged.bound_rules(i, &sources) {

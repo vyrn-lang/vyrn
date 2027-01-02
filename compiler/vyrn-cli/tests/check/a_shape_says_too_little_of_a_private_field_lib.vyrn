@@ -1,0 +1,18 @@
+// A type whose only field other modules may not name, and one that shows a part.
+export type Permit = { gate: Int64 }
+
+export type Held = { export id: Int64, secret: Int64 }
+
+type Same = { gate: Int64 }
+
+export fn permit() -> Permit {
+    return Same { gate: 1 }
+}
+
+export fn held() -> Held {
+    return Held { id: 1, secret: 2 }
+}
+
+export fn giveBack(p: Permit) -> Int64 {
+    return p.gate
+}
