@@ -7,7 +7,7 @@ export module to "std/web/http-client", "std/web/websocket-client"
 import { assertEq } from "std/assert"
 import { NoReply, lengthOf, part } from "std/web/http-messages"
 import { Header, headerOf } from "std/http"
-import { Connection, NetError, NotTrusted, Socket } from "std/sockets"
+import { Connection, Directions, Input, NetError, NotTrusted, Output, Socket } from "std/sockets"
 import { stringFromBytes } from "std/text"
 import { TlsConnection } from "std/tls"
 
@@ -30,7 +30,7 @@ export to "std/web/http-client" fn answerHeadLimit() -> Int64 {
 
 /// What a connection said: the bytes of `held` from `at` on are not read yet.
 export to "std/web/http-client", "std/web/websocket-client" type Reader = {
-    export wire: any Socket,
+    export wire: any Input,
     export held: Array<UInt8>,
     export at: Int64,
     export heard: Bool,
@@ -153,22 +153,22 @@ export to "std/web/http-client", "std/web/websocket-client" fn whyOf(e: NetError
 
 export to "std/web/http-client", "std/web/websocket-client" fn openWire(
     to: Address,
-) -> Result<any Socket, NoReply> {
+) -> Result<Directions, NoReply> {
     if to.tls {
         return match await TlsConnection.open(to.host, to.port) {
-            Ok(c) => Ok(c),
+            Ok(c) => Ok(c.directions()),
             Err(e) => Err(whyOf(e)),
         }
     }
     return match await Connection.open(to.host, to.port) {
-        Ok(c) => Ok(c),
+        Ok(c) => Ok(c.directions()),
         Err(e) => Err(whyOf(e)),
     }
 }
 
 /// The next bytes of `w`, none at its end.
 export to "std/web/http-client", "std/web/websocket-client" fn hear(
-    w: any Socket,
+    w: any Input,
 ) -> Result<Array<UInt8>, NoReply> {
     return match await w.read(65536) {
         Ok(b) => Ok(b),
@@ -176,8 +176,8 @@ export to "std/web/http-client", "std/web/websocket-client" fn hear(
     }
 }
 
-export to "std/web/http-client", "std/web/websocket-client" fn say(
-    w: any Socket,
+export to "std/web/websocket-client" fn say(
+    w: any Output,
     b: Array<UInt8>,
 ) -> Result<Bool, NoReply> {
     return match await w.write(b) {
