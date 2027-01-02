@@ -5641,6 +5641,45 @@ impl<'p> Fn_<'_, 'p> {
         Ok(ty)
     }
 
+    /// `filled(x)`: an inline array with a copy of `x` as each element, in a slot of the call's own.
+    /// Each copy of bytes doubles what is there.
+    fn filled(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        x: &Val,
+        ret: Option<&Type>,
+        line: usize,
+    ) -> Result<Type, String> {
+        let Some(ty) = ret.map(|t| self.cx.resolve(t)) else {
+            return internal("a filled array the checker did not type", line);
+        };
+        let Some((Intrinsic::ArrayN, inner, n)) = ty.as_inline() else {
+            return internal("a `filled` that is no fixed array", line);
+        };
+        let l = self.cx.layout(&ty, line)?;
+        let off = b.alloc(l.size, l.align);
+        let (all, mut done) = (self.extent(inner, n, line)?, self.stride(inner, line)?);
+        if n > 0 {
+            self.fixed_elems(m, b, Dest::Slot(off), inner, std::slice::from_ref(x), line)?;
+        }
+        while done < all {
+            let more = done.min(all - done);
+            b.slot(off + done);
+            b.slot(off);
+            b.copy(more);
+            done += more;
+        }
+        if self.dups(&ty) {
+            let at = b.addr_local();
+            b.slot(off);
+            b.ins(&Instruction::LocalSet(at));
+            self.copy_at(m, b, at, &ty, line)?;
+        }
+        b.slot(off);
+        Ok(ty)
+    }
+
     /// `bytes(s)` and `bytes(s, start, end)`: a call to `std/runtime`'s `bytesOf`, which copies.
     /// The one-argument form is the range `0..s.byteLength`. `row` is the three-argument form's
     /// check, which runs here before the copy; `None` when a pass proved it.
@@ -16155,6 +16194,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     ("concat", [(x, _), (y, _)]) => self.concat(m, b, x, y, line),
                     ("bounded", [(v, _)]) => self.bounded(m, b, v, ret, hint, line),
                     ("heaped", [(v, _), (more, _)]) => self.heaped(m, b, v, more, line),
+                    ("filled", [(v, _)]) => self.filled(m, b, v, ret, line),
                     ("stringOf", _) => self.string_of(m, b, range, args, line),
                     ("fromArray", [(v, _)]) => {
                         let aty = self.core_ty(v, &Type::Int);

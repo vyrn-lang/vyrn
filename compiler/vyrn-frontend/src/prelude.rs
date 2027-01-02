@@ -2003,6 +2003,8 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("bounded", Spec::Builds),
             // Its `heaped`: the elements of a `BoundedArray`, moved into a block.
             op("heaped", Spec::Builds),
+            // Its `filled`: an inline array of copies of one value.
+            op("filled", Spec::Builds),
             op("panic", Spec::Traps(None)),
             op("exit", Spec::Traps(Some("runtime$exitV"))),
             op("task$hostSleep", Spec::HostWait(Unit)),
